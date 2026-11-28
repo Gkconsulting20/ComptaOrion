@@ -317,40 +317,34 @@ export async function initializeSyscohadaForEnterprise(entrepriseId) {
     };
   }
 
-  // Insérer tous les comptes SYSCOHADA
-  let insertedCount = 0;
-  for (const compte of PLAN_SYSCOHADA) {
-    try {
-      await db.insert(comptesComptables).values({
-        entrepriseId: eId,
-        numero: compte.numero,
-        nom: compte.nom,
-        type: compte.categorie.toLowerCase(),
-        classe: compte.classe,
-        actif: true
-      });
-      insertedCount++;
-    } catch (err) {
-      // Ignorer les doublons
-    }
-  }
+  // Insérer tous les comptes SYSCOHADA en UNE seule requête (28 nov. 2026) :
+  // ~270 insertions séquentielles coûtaient ~100 s via Neon (un aller-retour
+  // par ligne) à chaque création d'entreprise ou de démo. L'insertion par
+  // lots avec ON CONFLICT DO NOTHING garde la même tolérance aux doublons
+  // que l'ancienne boucle try/catch par ligne.
+  const insertedComptes = await db.insert(comptesComptables).values(
+    PLAN_SYSCOHADA.map((compte) => ({
+      entrepriseId: eId,
+      numero: compte.numero,
+      nom: compte.nom,
+      type: compte.categorie.toLowerCase(),
+      classe: compte.classe,
+      actif: true,
+    })),
+  ).onConflictDoNothing().returning({ id: comptesComptables.id });
+  const insertedCount = insertedComptes.length;
 
-  // Créer les journaux de base
-  let journauxCount = 0;
-  for (const journal of JOURNAUX_BASE) {
-    try {
-      await db.insert(journaux).values({
-        entrepriseId: eId,
-        code: journal.code,
-        nom: journal.nom,
-        type: journal.type,
-        actif: true
-      });
-      journauxCount++;
-    } catch (err) {
-      // Ignorer les doublons
-    }
-  }
+  // Créer les journaux de base (même regroupement par lots).
+  const insertedJournaux = await db.insert(journaux).values(
+    JOURNAUX_BASE.map((journal) => ({
+      entrepriseId: eId,
+      code: journal.code,
+      nom: journal.nom,
+      type: journal.type,
+      actif: true,
+    })),
+  ).onConflictDoNothing().returning({ id: journaux.id });
+  const journauxCount = insertedJournaux.length;
 
   console.log(`Plan comptable SYSCOHADA initialisé: ${insertedCount} comptes, ${journauxCount} journaux`);
   

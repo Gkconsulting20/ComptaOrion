@@ -4,6 +4,35 @@ import { createRequestDatabase } from '../backend/src/db.js';
 import { runtimeContext } from '../backend/src/runtime-context.js';
 import { purgeExpiredTrials } from '../backend/src/services/trialLifecycle.js';
 
+// ---------------------------------------------------------------------------
+// Réutilisation du pool Neon entre requêtes (28 nov. 2026, perf. point 6a).
+// Chaque requête /api créait un NeonPool neuf puis le fermait (pool.end) :
+// connexion WebSocket + TLS + authentification Postgres vers Francfort à
+// chaque fois, soit ~1 s par appel API (ex. /api/public/plans ~1,2 s).
+// Le pool est désormais conservé en mémoire de l'isolate et réutilisé par
+// les requêtes suivantes ; un SELECT 1 vérifie qu'il est toujours vivant
+// (après une mise en veille Neon de ~5 min, la socket est morte : le pool
+// est alors jeté et reconstruit, sans 500 visible pour l'utilisateur).
+// Le cron garde son propre pool frais (créé + fermé à chaque exécution).
+// ---------------------------------------------------------------------------
+const requestDatabases = new Map();
+
+async function getLiveRequestDatabase(connectionString) {
+  let cached = requestDatabases.get(connectionString);
+  if (cached) {
+    try {
+      await cached.pool.query('SELECT 1');
+      return cached;
+    } catch {
+      requestDatabases.delete(connectionString);
+      try { await cached.pool.end(); } catch { /* pool déjà mort */ }
+    }
+  }
+  cached = createRequestDatabase(connectionString);
+  requestDatabases.set(connectionString, cached);
+  return cached;
+}
+
 app.listen(3000);
 const server = httpServerHandler({ port: 3000 });
 
@@ -65,13 +94,9 @@ export default {
       if (!connectionString || !env.JWT_SECRET || !env.JWT_REFRESH_SECRET) {
         return Response.json({ error: 'Configuration serveur incomplète' }, { status: 503 });
       }
-      const database = createRequestDatabase(connectionString);
+      const database = await getLiveRequestDatabase(connectionString);
       return runtimeContext.run({ ...database, uploads: env.UPLOADS }, async () => {
-        try {
-          return await server.fetch(request, env, ctx);
-        } finally {
-          ctx.waitUntil(database.pool.end());
-        }
+        return await server.fetch(request, env, ctx);
       });
     }
     return env.ASSETS.fetch(request);

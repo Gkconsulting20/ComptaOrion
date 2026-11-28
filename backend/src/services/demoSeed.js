@@ -13,7 +13,7 @@
 // L'exercice est équilibré par construction : chaque écriture est créée par
 // createEcritureComptable, qui refuse une écriture déséquilibrée.
 import { db } from '../db.js';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { withTenantTransaction } from '../utils/rlsPolicies.js';
@@ -162,23 +162,29 @@ async function configureComptesAutomatiques(tx, entrepriseId) {
   // obtenus) n'existent pas dans le plan — ils ne servent que pour les plans
   // personnalisés. On configure les rôles couverts et on ignore les autres
   // (le plan SYSCOHADA, lui, ne doit jamais être modifié).
+  // Regroupement par lots (28 nov. 2026) : 1 SELECT + 1 INSERT au lieu
+  // d'un SELECT + INSERT par rôle (~46 allers-retours Neon).
+  const numeros = ACCOUNTING_ACCOUNT_ROLES.map((role) => role.defaultNumber);
+  const comptes = await tx.select({ id: comptesComptables.id, numero: comptesComptables.numero })
+    .from(comptesComptables)
+    .where(and(
+      eq(comptesComptables.entrepriseId, entrepriseId),
+      inArray(comptesComptables.numero, numeros),
+    ));
+  const byNumero = new Map(comptes.map((compte) => [compte.numero, compte.id]));
   const configured = [];
+  const values = [];
   for (const role of ACCOUNTING_ACCOUNT_ROLES) {
-    const [compte] = await tx.select({ id: comptesComptables.id })
-      .from(comptesComptables)
-      .where(and(
-        eq(comptesComptables.entrepriseId, entrepriseId),
-        eq(comptesComptables.numero, role.defaultNumber),
-      ))
-      .limit(1);
-    if (!compte) {
+    const compteId = byNumero.get(role.defaultNumber);
+    if (!compteId) {
       console.warn(`Compte automatique ${role.key} (${role.defaultNumber}) absent du plan SYSCOHADA — rôle ignoré pour la démo ${entrepriseId}.`);
       continue;
     }
-    await tx.insert(comptesAutomatiques).values({
-      entrepriseId, roleKey: role.key, compteComptableId: compte.id,
-    }).onConflictDoNothing();
+    values.push({ entrepriseId, roleKey: role.key, compteComptableId: compteId });
     configured.push(role.key);
+  }
+  if (values.length > 0) {
+    await tx.insert(comptesAutomatiques).values(values).onConflictDoNothing();
   }
   return configured;
 }
@@ -561,56 +567,74 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
     await configureComptesAutomatiques(tx, eid);
 
     // --- Trésorerie ---------------------------------------------------------
+    // Regroupement par lots (28 nov. 2026) : 1 INSERT pour les 2 comptes.
     const compteBanque = await getCompteId(tx, eid, '521');
     const compteCaisse = await getCompteId(tx, eid, '571');
-    const [banque] = await tx.insert(comptesBancaires).values({
-      entrepriseId: eid, nomCompte: 'Banque principale — Démo', numeroCompte: 'TG-ECB-0001-DEMO',
-      banque: 'Ecobank Togo (démo)', soldeInitial: '500000.00', soldeActuel: '500000.00',
-      type: 'banque', compteComptableId: compteBanque,
-    }).returning();
-    const [caisse] = await tx.insert(comptesBancaires).values({
-      entrepriseId: eid, nomCompte: 'Caisse — Démo', numeroCompte: 'CAISSE-DEMO',
-      banque: 'Caisse (démo)', soldeInitial: '150000.00', soldeActuel: '150000.00',
-      type: 'caisse', compteComptableId: compteCaisse,
-    }).returning();
+    const [banque, caisse] = await tx.insert(comptesBancaires).values([
+      {
+        entrepriseId: eid, nomCompte: 'Banque principale — Démo', numeroCompte: 'TG-ECB-0001-DEMO',
+        banque: 'Ecobank Togo (démo)', soldeInitial: '500000.00', soldeActuel: '500000.00',
+        type: 'banque', compteComptableId: compteBanque,
+      },
+      {
+        entrepriseId: eid, nomCompte: 'Caisse — Démo', numeroCompte: 'CAISSE-DEMO',
+        banque: 'Caisse (démo)', soldeInitial: '150000.00', soldeActuel: '150000.00',
+        type: 'caisse', compteComptableId: compteCaisse,
+      },
+    ]).returning();
 
     // --- Tiers ---------------------------------------------------------------
-    const [cliAgriSud] = await tx.insert(clients).values({
-      entrepriseId: eid, numeroClient: `${p}-CLI-001`, nom: 'Coopérative Agri-Sud — Kpalimé (démo)',
-      type: 'entreprise', email: 'contact-agrisud@demo.invalid', telephone: '+228 90 11 22 33',
-      adresse: 'Quartier Avédji, Kpalimé (démo)', ville: 'Kpalimé', pays: 'Togo', delaiPaiement: 30,
-    }).returning();
-    const [cliPlateaux] = await tx.insert(clients).values({
-      entrepriseId: eid, numeroClient: `${p}-CLI-002`, nom: 'Ferme des Plateaux — Atakpamé (démo)',
-      type: 'entreprise', email: 'contact-plateaux@demo.invalid', telephone: '+228 91 22 33 44',
-      adresse: 'Route de Sokodé, Atakpamé (démo)', ville: 'Atakpamé', pays: 'Togo', delaiPaiement: 30,
-    }).returning();
-    const [cliAmeyo] = await tx.insert(clients).values({
-      entrepriseId: eid, numeroClient: `${p}-CLI-003`, nom: 'Établissements Améyo — Lomé (démo)',
-      type: 'entreprise', email: 'contact-ameyo@demo.invalid', telephone: '+228 92 33 44 55',
-      adresse: 'Hédzranawoé, Lomé (démo)', ville: 'Lomé', pays: 'Togo', delaiPaiement: 7,
-    }).returning();
-    const [cliQuincaillerie] = await tx.insert(clients).values({
-      entrepriseId: eid, numeroClient: `${p}-CLI-004`, nom: 'Quincaillerie Moderne — Sokodé (démo)',
-      type: 'entreprise', email: 'contact-quincaillerie@demo.invalid', telephone: '+228 93 44 55 66',
-      adresse: 'Centre-ville, Sokodé (démo)', ville: 'Sokodé', pays: 'Togo', delaiPaiement: 30,
-    }).returning();
+    // Regroupement par lots (28 nov. 2026) : 1 INSERT pour les 4 clients,
+    // 1 INSERT pour les 3 fournisseurs (repérés ensuite par leur numéro).
+    const clientsSeed = await tx.insert(clients).values([
+      {
+        entrepriseId: eid, numeroClient: `${p}-CLI-001`, nom: 'Coopérative Agri-Sud — Kpalimé (démo)',
+        type: 'entreprise', email: 'contact-agrisud@demo.invalid', telephone: '+228 90 11 22 33',
+        adresse: 'Quartier Avédji, Kpalimé (démo)', ville: 'Kpalimé', pays: 'Togo', delaiPaiement: 30,
+      },
+      {
+        entrepriseId: eid, numeroClient: `${p}-CLI-002`, nom: 'Ferme des Plateaux — Atakpamé (démo)',
+        type: 'entreprise', email: 'contact-plateaux@demo.invalid', telephone: '+228 91 22 33 44',
+        adresse: 'Route de Sokodé, Atakpamé (démo)', ville: 'Atakpamé', pays: 'Togo', delaiPaiement: 30,
+      },
+      {
+        entrepriseId: eid, numeroClient: `${p}-CLI-003`, nom: 'Établissements Améyo — Lomé (démo)',
+        type: 'entreprise', email: 'contact-ameyo@demo.invalid', telephone: '+228 92 33 44 55',
+        adresse: 'Hédzranawoé, Lomé (démo)', ville: 'Lomé', pays: 'Togo', delaiPaiement: 7,
+      },
+      {
+        entrepriseId: eid, numeroClient: `${p}-CLI-004`, nom: 'Quincaillerie Moderne — Sokodé (démo)',
+        type: 'entreprise', email: 'contact-quincaillerie@demo.invalid', telephone: '+228 93 44 55 66',
+        adresse: 'Centre-ville, Sokodé (démo)', ville: 'Sokodé', pays: 'Togo', delaiPaiement: 30,
+      },
+    ]).returning();
+    const clientByNumero = new Map(clientsSeed.map((client) => [client.numeroClient, client]));
+    const cliAgriSud = clientByNumero.get(`${p}-CLI-001`);
+    const cliPlateaux = clientByNumero.get(`${p}-CLI-002`);
+    const cliAmeyo = clientByNumero.get(`${p}-CLI-003`);
+    const cliQuincaillerie = clientByNumero.get(`${p}-CLI-004`);
 
-    const [fouAgroParts] = await tx.insert(fournisseurs).values({
-      entrepriseId: eid, numeroFournisseur: `${p}-FOU-001`, raisonSociale: 'AgroParts Import (démo)',
-      contactPrincipal: 'M. Kossi Agbeko', email: 'contact-agroparts@demo.invalid',
-      telephone: '+228 96 11 22 33', adresse: 'Zone portuaire, Lomé (démo)', delaiPaiement: 30,
-    }).returning();
-    const [fouTransport] = await tx.insert(fournisseurs).values({
-      entrepriseId: eid, numeroFournisseur: `${p}-FOU-002`, raisonSociale: 'Transport Horizon (démo)',
-      contactPrincipal: 'Mme Afi Lawson', email: 'contact-horizon@demo.invalid',
-      telephone: '+228 97 22 33 44', adresse: 'Bè, Lomé (démo)', delaiPaiement: 15,
-    }).returning();
-    const [fouEmballages] = await tx.insert(fournisseurs).values({
-      entrepriseId: eid, numeroFournisseur: `${p}-FOU-003`, raisonSociale: 'Emballages du Golfe (démo)',
-      contactPrincipal: 'M. Yao Mensah', email: 'contact-emballages@demo.invalid',
-      telephone: '+228 98 33 44 55', adresse: 'Agoè, Lomé (démo)', delaiPaiement: 30,
-    }).returning();
+    const fournisseursSeed = await tx.insert(fournisseurs).values([
+      {
+        entrepriseId: eid, numeroFournisseur: `${p}-FOU-001`, raisonSociale: 'AgroParts Import (démo)',
+        contactPrincipal: 'M. Kossi Agbeko', email: 'contact-agroparts@demo.invalid',
+        telephone: '+228 96 11 22 33', adresse: 'Zone portuaire, Lomé (démo)', delaiPaiement: 30,
+      },
+      {
+        entrepriseId: eid, numeroFournisseur: `${p}-FOU-002`, raisonSociale: 'Transport Horizon (démo)',
+        contactPrincipal: 'Mme Afi Lawson', email: 'contact-horizon@demo.invalid',
+        telephone: '+228 97 22 33 44', adresse: 'Bè, Lomé (démo)', delaiPaiement: 15,
+      },
+      {
+        entrepriseId: eid, numeroFournisseur: `${p}-FOU-003`, raisonSociale: 'Emballages du Golfe (démo)',
+        contactPrincipal: 'M. Yao Mensah', email: 'contact-emballages@demo.invalid',
+        telephone: '+228 98 33 44 55', adresse: 'Agoè, Lomé (démo)', delaiPaiement: 30,
+      },
+    ]).returning();
+    const fournisseurByNumero = new Map(fournisseursSeed.map((fournisseur) => [fournisseur.numeroFournisseur, fournisseur]));
+    const fouAgroParts = fournisseurByNumero.get(`${p}-FOU-001`);
+    const fouTransport = fournisseurByNumero.get(`${p}-FOU-002`);
+    const fouEmballages = fournisseurByNumero.get(`${p}-FOU-003`);
 
     const [entrepot] = await tx.insert(entrepots).values({
       entrepriseId: eid, nom: 'Entrepôt principal (démo)', adresse: 'Agoè, Lomé (démo)',
@@ -624,24 +648,36 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
       { reference: `${p}-PRD-HUILE`, nom: 'Huile 5 L', cout: 6500, prix: 9000, stock: 60, unite: 'bidon' },
       { reference: `${p}-PRD-CIMENT`, nom: 'Ciment 50 kg', cout: 3800, prix: 5000, stock: 100, unite: 'sac' },
     ];
+    // Regroupement par lots (28 nov. 2026) : 1 INSERT pour les 3 produits,
+    // 1 pour les 3 lignes de stock, 1 pour les 3 mouvements d'ouverture.
+    // Les écritures d'ouverture et les couches de valorisation restent
+    // séquentielles par produit (elles dépendent du produit créé).
+    const produitsSeed = await tx.insert(produits).values(marchandises.map((m) => ({
+      entrepriseId: eid, reference: m.reference, nom: m.nom, uniteMesure: m.unite,
+      quantite: String(m.stock), prixAchat: fmt2(m.cout), prixVente: fmt2(m.prix),
+      coutMoyen: fmt2(m.cout), valorisationMethod: 'CMP', fournisseurId: fouAgroParts.id,
+    }))).returning();
+    const produitByReference = new Map(produitsSeed.map((produit) => [produit.reference, produit]));
     const produitsMarchandises = {};
-    for (const m of marchandises) {
-      const [produit] = await tx.insert(produits).values({
-        entrepriseId: eid, reference: m.reference, nom: m.nom, uniteMesure: m.unite,
-        quantite: String(m.stock), prixAchat: fmt2(m.cout), prixVente: fmt2(m.prix),
-        coutMoyen: fmt2(m.cout), valorisationMethod: 'CMP', fournisseurId: fouAgroParts.id,
-      }).returning();
-      produitsMarchandises[m.nom] = produit;
-      await tx.insert(stockParEntrepot).values({
+    for (const m of marchandises) produitsMarchandises[m.nom] = produitByReference.get(m.reference);
+    await tx.insert(stockParEntrepot).values(marchandises.map((m) => {
+      const produit = produitByReference.get(m.reference);
+      return {
         entrepriseId: eid, produitId: produit.id, entrepotId: entrepot.id,
         quantitePresente: String(m.stock), quantiteReservee: '0', quantiteDisponible: String(m.stock),
         emplacement: `A-${m.nom.slice(0, 3).toUpperCase()}`,
-      });
-      await tx.insert(mouvementsStock).values({
+      };
+    }));
+    await tx.insert(mouvementsStock).values(marchandises.map((m) => {
+      const produit = produitByReference.get(m.reference);
+      return {
         entrepriseId: eid, produitId: produit.id, type: 'entree', quantite: String(m.stock),
         prixUnitaire: fmt2(m.cout), reference: 'Stock initial (démo)',
         notes: 'Stock d’ouverture de la démonstration', userId: demoUserId,
-      });
+      };
+    }));
+    for (const m of marchandises) {
+      const produit = produitsMarchandises[m.nom];
       await createEcritureOuvertureStock({
         entrepriseId: eid, produitId: produit.id, produitNom: produit.nom,
         reference: produit.reference, montant: m.stock * m.cout, executor: tx,
