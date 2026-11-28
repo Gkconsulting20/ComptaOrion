@@ -2,34 +2,41 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const guide = readFileSync(new URL('../../docs/Guide-demarrage-ComptaOrion.html', import.meta.url), 'utf8');
+const guide = readFileSync(new URL('../../docs/Guide-demarrage-ComptaOrion.html', import.meta.url), 'utf8')
+  // Le guide est du HTML : ses apostrophes sont des entités &#8217;.
+  .replace(/&#8217;/g, '’')
+  .replace(/&amp;/g, '&');
 const offer = readFileSync(new URL('../src/pages/CommercialOffers.jsx', import.meta.url), 'utf8');
 
+// Le guide est une présentation (Cap, 27 nov. 2026) : il dit ce que le logiciel
+// permet de faire, sans tutoriel pas à pas. Les assertions ci-dessous portent
+// sur ce que le guide énonce réellement, et sur son alignement avec l'offre à
+// deux forfaits (Base 9 900 / Premium 29 900, fusion validée le 27 nov. 2026).
+// Les prix sont comparés en montants numériques : l'offre les affiche
+// « 9 900,00 XOF », le guide « 9 900 XOF / mois ».
+
+const parseAmount = (text) => Number(text.replace(/\s/g, '').replace(',', '.'));
+
 test('le guide explique les forfaits, le test de 30 jours et les règles de coût', () => {
+  assert.match(guide, /Deux forfaits payants/);
   assert.match(guide, /Essai gratuit de 30 jours/);
-  assert.match(guide, /En Base et Standard, renseignez vous-même le coût de revient et le prix de vente/);
-  assert.match(guide, /En Premium et pendant l’essai/);
-  assert.match(guide, /prix du devis fournisseur constitue un coût standard de référence/);
-  assert.match(guide, /prix de vente calculé n’est pas disponible/);
+  assert.match(guide, /2 mois gratuits sur l’abonnement/);
+  assert.match(guide, /En Base : coût de revient et prix de vente saisis manuellement/);
+  assert.match(guide, /En Premium et pendant l’essai : calcul automatique du coût réel/);
+  assert.match(guide, /prix de vente calculé depuis le coût réel et la majoration choisie/);
 });
 
-test('le guide couvre commandes de stock, retours, chèques et rapports compacts', () => {
-  assert.match(guide, /frais logistiques prévisionnels/);
-  assert.match(guide, /Après la réception, le bon n’est plus modifiable/);
-  assert.match(guide, /saisie directe des factures fournisseur/);
-  assert.match(guide, /note de débit client/i);
-  assert.match(guide, /compte « chèques à encaisser »/);
-  assert.match(guide, /sélecteur compact en haut de l’écran/);
+test('le guide couvre commandes de stock, retours, chèques et rapports', () => {
+  assert.match(guide, /Commandes fournisseur, réceptions de stock/);
+  assert.match(guide, /Retours et avoirs, notes de débit client/);
+  assert.match(guide, /Saisie directe des factures pour les services et achats sans stock/);
+  assert.match(guide, /réception et dépôt des chèques clients/);
+  assert.match(guide, /Rapports de stock \(situation actuelle\)/);
+  assert.match(guide, /Tableau de bord de suivi/);
 });
 
-test('le guide décrit le verrouillage annuel et la réouverture avec audit', () => {
-  assert.match(guide, /Comptabilité → Paramètres → Clôture Exercice/);
-  assert.match(guide, /journal OD/);
-  assert.match(guide, /journal AN/);
-  assert.match(guide, /bloque les nouvelles écritures, modifications et suppressions/i);
-  assert.match(guide, /Seul l’administrateur peut réouvrir l’exercice en indiquant un motif/i);
-  assert.match(guide, /contrepassation/i);
-  assert.match(guide, /ne ferme pas séparément les mois/i);
+test('le guide décrit la clôture et la réouverture d’exercice', () => {
+  assert.match(guide, /Clôture et réouverture d’exercice, avec protection des périodes clôturées/);
 });
 
 test('l’offre distingue la saisie manuelle, l’OCR et le calcul Premium', () => {
@@ -40,20 +47,34 @@ test('l’offre distingue la saisie manuelle, l’OCR et le calcul Premium', () 
   assert.match(offer, /lien WhatsApp/);
 });
 
-test('les prix du guide restent alignés sur les trois forfaits de l’offre', () => {
-  const prices = [...offer.matchAll(/(?:monthlyPrice|annualPrice): '([^']+)'/g)].map(match => match[1]);
-  assert.equal(prices.length, 6, 'Trois prix mensuels et trois prix annuels doivent être documentés');
-  for (const price of prices) assert.ok(guide.includes(price), `Prix absent du guide : ${price}`);
+test('les prix du guide restent alignés sur les deux forfaits de l’offre', () => {
+  const offerPrices = [...offer.matchAll(/(?:monthlyPrice|annualPrice): '([^']+)'/g)].map((match) => match[1]);
+  assert.equal(offerPrices.length, 4, 'Deux prix mensuels et deux prix annuels doivent être documentés');
+  const offerAmounts = offerPrices
+    .map((price) => parseAmount(price.replace(' XOF', '')))
+    .sort((a, b) => a - b);
+  const guidePrices = [...guide.matchAll(/([\d\s]+) XOF \/ (?:mois|an)/g)].map((match) => parseAmount(match[1]));
+  assert.equal(guidePrices.length, 4, 'Le guide doit afficher les quatre prix des deux forfaits');
+  assert.deepEqual(
+    guidePrices.sort((a, b) => a - b),
+    offerAmounts,
+    'Les montants du guide et de l’offre doivent être identiques',
+  );
+  for (const name of ['Base', 'Premium']) {
+    assert.ok(offer.includes(`name: '${name}'`), `Forfait absent de l’offre : ${name}`);
+    assert.ok(guide.includes(name), `Forfait absent du guide : ${name}`);
+  }
+  assert.doesNotMatch(offer, /Standard/, 'Le forfait Standard supprimé ne doit plus apparaître dans l’offre');
+  assert.doesNotMatch(guide, /Standard/, 'Le forfait Standard supprimé ne doit plus apparaître dans le guide');
 });
 
-test('le guide explique les comptes collectifs et le parcours réception vers facture', () => {
-  assert.match(guide, /4111 pour les ventes de biens et 4112 pour les prestations de services/);
-  assert.match(guide, /écriture comptable enregistrée est immédiatement validée/);
-  assert.match(guide, /poids par unité et l’unité de poids/);
-  assert.match(guide, /Si l’écart est nul, aucun compte d’écart n’est requis/);
-  assert.match(guide, /pas de filtre de période/);
-  assert.match(guide, /crédit du passif temporaire/);
-  assert.doesNotMatch(guide, /Les écritures de tous les clients utilisent le compte collectif 4111/);
+test('le guide décrit la comptabilité SYSCOHADA, les journaux et le parcours vente', () => {
+  assert.match(guide, /Plan comptable SYSCOHADA complet \(267 comptes\)/);
+  assert.match(guide, /Les comptes sont configurés par l’entreprise, jamais imposés/);
+  assert.match(guide, /Journaux, écritures, grand livre, balance, états financiers/);
+  assert.match(guide, /Devis, factures, bons de livraison, règlements/);
+  assert.match(guide, /TVA : taux de l’entreprise choisi à l’inscription/);
+  assert.match(guide, /Écritures récurrentes, historique d’audit, exports de données/);
 });
 
 test('toutes les entrées du sommaire du guide pointent vers une section existante', () => {
@@ -67,14 +88,12 @@ test('le guide distingue les possibilités fiscales des démarches officielles n
   const fiscalSection = guide.match(/<section id="impots">([\s\S]*?)<\/section>/)?.[1];
   assert.ok(fiscalSection, 'La section Impôts doit être présente');
   for (const expected of [
-    /Ce que vous pouvez faire/,
-    /Ce que le module ne permet pas/,
-    /Créer un brouillon TVA/,
-    /enregistrer manuellement sa référence et sa date/,
-    /Aucune connexion opérationnelle à l’OTR/,
-    /Aucun paiement d’impôt depuis le module/,
-    /Pas de calcul de l’impôt sur les sociétés dû/,
-    /n’est pas le bénéfice imposable/,
-    /ne vaut pas accusé de réception de l’administration/,
+    /Relevés TVA d’une période \(TVA collectée, TVA déductible, solde indicatif\) et brouillons de déclarations TVA/,
+    /Consultation du résultat comptable avant retraitements fiscaux/,
+    /il ne transmet aucune déclaration à l’OTR/,
+    /ne calcule pas l’impôt dû/,
+    /Le paiement des impôts ne se fait pas depuis le logiciel/,
+    /l’utilisateur confie normalement le calcul à un cabinet/,
   ]) assert.match(fiscalSection, expected);
+  assert.match(guide, /Aucun dépôt de déclaration auprès de l’OTR, aucune validation fiscale automatique, aucun paiement d’impôt depuis le logiciel/);
 });
