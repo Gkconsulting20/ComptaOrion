@@ -265,6 +265,11 @@ const DELETE_STEPS = [
   { table: 'lignes_ecriture', where: byEntrepriseId },
   { table: 'notes_credit_items', where: byEntrepriseId },
   { table: 'facture_items', where: byEntrepriseId },
+  // Liens de partage de factures (28 nov. 2026) : avant `factures` (FK
+  // facture_id). Oublié à la création de la table, ce qui bloquait TOUTE
+  // suppression d'entreprise (quit/reset démo, purge) — assertDeleteCoverage
+  // refuse la suppression tant qu'une table tenant n'est pas couverte.
+  { table: 'liens_factures', where: byEntrepriseId },
   { table: 'facture_achat_items', where: byEntrepriseId },
   { table: 'devis_items', where: byEntrepriseId },
   { table: 'commande_items', where: byEntrepriseId },
