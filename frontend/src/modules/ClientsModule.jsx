@@ -831,6 +831,25 @@ function FacturesClientTab() {
     }
   };
 
+  // Envoi de la facture par e-mail (28 nov. 2026) : le webhook Make ne
+  // transporte pas de pièce jointe — l'e-mail contient un lien sécurisé
+  // de téléchargement (une seule facture, 30 jours) vers la page imprimable.
+  const handleEnvoyerFactureParEmail = async (facture) => {
+    if (!facture.client?.email) return alert('Ce client n’a pas d’adresse e-mail renseignée.');
+    if (!confirm(`Envoyer la facture ${facture.numeroFacture} par e-mail à ${facture.client.email} ?\nLe client recevra un lien sécurisé (valable 30 jours) pour télécharger sa facture en PDF.`)) return;
+    try {
+      const response = await api.post(`/factures/${facture.id}/send-email`, {});
+      const payload = response?.data || response;
+      if (payload?.success === false) return alert(`E-mail non envoyé : ${payload.message || payload.error || 'erreur inconnue'}`);
+      alert(payload?.downloadUrl
+        ? `E-mail envoyé à ${facture.client.email}.\nLien de téléchargement (valable 30 jours) : ${payload.downloadUrl}`
+        : (payload?.message || 'E-mail envoyé.'));
+      loadData();
+    } catch (error) {
+      alert('Erreur: ' + error.message);
+    }
+  };
+
   const handleOpenAvoir = async facture => {
     try {
       const response = await api.get(`/factures/${facture.id}`);
@@ -1000,6 +1019,11 @@ function FacturesClientTab() {
         actions={true}
         customActions={(facture) => (
           <div style={{ display: 'flex', gap: '5px' }}>
+            {facture.statut !== 'annulee' && facture.client?.email && (
+              <Button size="small" variant="secondary" onClick={() => handleEnvoyerFactureParEmail(facture)}>
+                ✉️ Envoyer par e-mail
+              </Button>
+            )}
             {!['brouillon', 'annulee'].includes(facture.statut) && (
               <>
                 <Button size="small" variant="secondary" onClick={() => handleOpenAvoir(facture)}>

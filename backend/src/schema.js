@@ -1582,6 +1582,24 @@ export const historiqueEmails = pgTable('historique_emails', {
 });
 
 // ==========================================
+// LIENS DE PARTAGE DE FACTURES (28 nov. 2026)
+// ==========================================
+// Le webhook Make ne transporte pas de pièces jointes : une facture envoyée
+// par e-mail part sans PDF. L'e-mail contient donc un lien de téléchargement
+// sécurisé : jeton aléatoire 256 bits, seul son hash SHA-256 est stocké,
+// périmètre d'une seule facture, validité 30 jours. Le lien ouvre la facture
+// en page imprimable (le client l'enregistre en PDF depuis son navigateur).
+export const liensFactures = pgTable('liens_factures', {
+  id: serial('id').primaryKey(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull().unique(),
+  factureId: integer('facture_id').references(() => factures.id).notNull(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  telechargements: integer('telechargements').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// ==========================================
 // INSCRIPTIONS EN ATTENTE (FedaPay)
 // ==========================================
 // Table pour persister les inscriptions en attente et lier transaction_id à l'intention

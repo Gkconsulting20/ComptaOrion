@@ -24,6 +24,7 @@ import ecrituresRecurrentesRoutes from './routes/ecritures-recurrentes.js';
 import iaAssistantRoutes from './routes/ia-assistant.js';
 import publicInscriptionRoutes from './routes/public-inscription.js';
 import publicDemoRoutes from './routes/public-demo.js';
+import publicFactureRoutes from './routes/public-facture.js';
 import commercialPortalRoutes from './routes/commercial-portal.js';
 import impotsRoutes from './routes/impots.js';
 import integrationsRoutes from './routes/integrations.js';
@@ -74,6 +75,9 @@ app.use('/api/public', publicAccountantInvitationRoutes);
 // Démonstration publique : POST /api/public/demo (sans auth) ; reset/quit
 // protégés par authMiddleware dans le routeur lui-même.
 app.use('/api/public', publicDemoRoutes);
+// Facture partagée par lien sécurisé : GET /api/public/factures/partage/:token
+// (sans auth — le jeton est l'autorisation, une seule facture, 30 jours).
+app.use('/api/public', publicFactureRoutes);
 
 // Espace commercial (authentification séparée via JWT commercial)
 app.use('/api/commercial', commercialPortalRoutes);

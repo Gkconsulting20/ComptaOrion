@@ -249,18 +249,22 @@ class EmailService {
   }
 
   /**
-   * Envoie une facture par email
+   * Envoie une facture par email. Le webhook Make ne transporte pas de
+   * pièce jointe : `downloadUrl` (lien sécurisé de partage, 30 jours)
+   * est donc inclus dans le corps — c'est par ce lien que le client
+   * télécharge / imprime sa facture en PDF.
    */
-  async sendInvoiceEmail({ 
-    facture, 
-    client, 
-    entreprise, 
-    pdfBase64, 
-    userId 
+  async sendInvoiceEmail({
+    facture,
+    client,
+    entreprise,
+    pdfBase64,
+    downloadUrl,
+    userId
   }) {
     const subject = `Facture ${facture.numeroFacture} - ${entreprise.nom}`;
-    const html = this.getInvoiceEmailTemplate(facture, client, entreprise);
-    
+    const html = this.getInvoiceEmailTemplate(facture, client, entreprise, downloadUrl);
+
     const attachments = pdfBase64 ? [{
       content: pdfBase64,
       filename: `Facture_${facture.numeroFacture}.pdf`,
@@ -282,7 +286,7 @@ class EmailService {
   /**
    * Template HTML pour les factures
    */
-  getInvoiceEmailTemplate(facture, client, entreprise) {
+  getInvoiceEmailTemplate(facture, client, entreprise, downloadUrl = null) {
     const couleurPrincipale = entreprise.factureCouleurPrincipale || '#3498db';
     const deviseBrute = String(entreprise.devise || 'XOF').toUpperCase();
     const devise = deviseBrute === 'FCFA' ? 'XOF' : deviseBrute;
@@ -323,9 +327,23 @@ class EmailService {
               <h2 style="color: #333333; margin-top: 0;">Bonjour ${client.nom},</h2>
               
               <p style="color: #666666; font-size: 16px; line-height: 1.6;">
-                Veuillez trouver ci-joint votre facture <strong>${facture.numeroFacture}</strong> 
-                d'un montant de <strong style="color: ${couleurPrincipale};">${montantFormate}</strong>.
+                ${downloadUrl
+                  ? `Votre facture <strong>${facture.numeroFacture}</strong> d'un montant de <strong style="color: ${couleurPrincipale};">${montantFormate}</strong> est disponible via le lien sécurisé ci-dessous.`
+                  : `Veuillez trouver ci-joint votre facture <strong>${facture.numeroFacture}</strong>
+                d'un montant de <strong style="color: ${couleurPrincipale};">${montantFormate}</strong>.`}
               </p>
+
+              ${downloadUrl ? `
+              <p style="text-align: center; margin: 30px 0;">
+                <a href="${downloadUrl}" style="display: inline-block; background-color: ${couleurPrincipale}; color: #ffffff; padding: 15px 30px; text-decoration: none; border-radius: 5px; font-weight: bold;">Télécharger la facture (PDF)</a>
+              </p>
+              <p style="color: #666666; font-size: 14px; line-height: 1.6; text-align: center;">
+                Lien sécurisé valable 30 jours — il donne accès à cette facture uniquement.<br>
+                Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>
+                <span style="word-break: break-all;">${downloadUrl}</span><br>
+                Sur la page, utilisez « Télécharger / imprimer en PDF » (ou « Enregistrer au format PDF » dans la fenêtre d'impression).
+              </p>
+              ` : ''}
               
               <table width="100%" cellpadding="15" cellspacing="0" style="margin: 30px 0; background-color: #f8f9fa; border-radius: 6px;">
                 <tr>

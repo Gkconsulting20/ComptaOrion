@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import { factures, factureItems, paiements, clients, produits, transactionsTresorerie, comptesBancaires, ecritures, lignesEcritures, journaux, comptesComptables, mouvementsStock, entreprises, notesCredit, notesCreditItems } from '../schema.js';
 import { eq, and, desc, sql, inArray } from 'drizzle-orm';
 import emailService from '../services/emailService.js';
+import { createFactureShareLink, deleteFactureShareLink } from '../services/factureShare.js';
 import {
   createEcritureCoutVente,
   createEcritureFactureVente,
@@ -1002,15 +1003,32 @@ router.post('/:id/send-email', async (req, res) => {
       });
     }
 
+    // Lien de téléchargement sécurisé (28 nov. 2026) : le webhook Make ne
+    // transporte pas de pièce jointe — l'e-mail part sans PDF, mais avec un
+    // lien à jeton (une seule facture, 30 jours) vers la page imprimable.
+    // Si l'e-mail ne part pas, le lien est supprimé (pas de lien orphelin).
+    const appBaseUrl = (process.env.FRONTEND_URL || 'https://comptaorion.com').replace(/\/$/, '');
+    const shareLink = await createFactureShareLink(db, {
+      factureId: factureData.facture.id,
+      entrepriseId: req.entrepriseId,
+    });
+    const downloadUrl = `${appBaseUrl}/api/public/factures/partage/${shareLink.token}`;
+
     const result = await emailService.sendInvoiceEmail({
       facture: factureData.facture,
       client: factureData.client,
       entreprise: entrepriseData,
       pdfBase64: null,
+      downloadUrl,
       userId,
     });
 
-    res.json(result);
+    if (!result.success) {
+      await deleteFactureShareLink(db, shareLink.linkId).catch(() => {});
+      return res.json(result);
+    }
+
+    res.json({ ...result, downloadUrl, downloadExpiresAt: shareLink.expiresAt.toISOString() });
   } catch (error) {
     console.error('Erreur POST /api/factures/:id/send-email:', error);
     res.status(500).json({
