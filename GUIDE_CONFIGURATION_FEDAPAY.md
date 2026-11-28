@@ -1,5 +1,53 @@
 # Guide de Configuration FedaPay pour ComptaOrion
 
+> ⚠️ ÉTAT AU 28 NOV. 2026 (à lire avant ce guide) — Le parcours payant
+> n'est PAS encore opérationnel, et ce guide décrit par endroits un flux
+> qui n'existe pas :
+> - **Il n'existe AUCUN endpoint d'initiation du paiement** : rien ne crée
+>   l'inscription en attente (`inscriptions_en_attente`) ni la transaction
+>   FedaPay, et l'interface ne propose aucun bouton « Procéder au
+>   Paiement ». Sans cet endpoint, aucun webhook ne peut jamais se
+>   déclencher. Le construire (mouvement d'argent) exige l'approbation
+>   explicite de Cap.
+> - **Secrets manquants en production** : le Worker Cloudflare ne contient
+>   ni `FEDAPAY_SECRET_KEY` ni `FEDAPAY_WEBHOOK_SECRET` (vérifié le 28 nov. :
+>   `POST /api/public/webhook/fedapay` répond 500 « FedaPay non configuré »).
+> - **Vérification de signature corrigée le 28 nov.** : FedaPay signe
+>   l'en-tête `X-FEDAPAY-SIGNATURE` au format `t=<timestamp>,s=<signature>`
+>   avec le **secret propre à l'endpoint** (`wh_sandbox…` / `wh_…`), PAS
+>   avec la clé secrète API ; l'ancien code lisait le schéma `v1` et
+>   signait avec la clé API, donc aucun vrai webhook ne passait. La
+>   vérification utilise désormais le SDK officiel
+>   (`fedapay.Webhook.constructEvent`). Il faut donc configurer DEUX
+>   secrets (voir §3 ci-dessous).
+> - **Le webhook, une fois les secrets posés, a encore 3 écarts connus** :
+>   (1) il ne crée pas le plan comptable SYSCOHADA de la nouvelle
+>   entreprise (l'inscription gratuite, elle, le fait) ; (2) il n'applique
+>   pas les 2 mois gratuits (décision du 20 nov. : `moisGratuits=2`,
+>   facturation au 3e mois, commission sur les mois payés uniquement) —
+>   l'abonnement et la vente sont créés au montant complet ; (3) le
+>   renouvellement insère un NOUVEL abonnement alors que
+>   `abonnements.entreprise_id` est UNIQUE → 500. À corriger avec la
+>   décision de Cap (passage essai → payant).
+> - **Ce qui fonctionne déjà** : l'e-mail de code de vérification (le mot
+>   de passe temporaire n'est plus envoyé ; le client définit son mot de
+>   passe via « Mot de passe oublié », qui fonctionne pour un compte non
+>   vérifié) et la vérification ne touche pas l'abonnement payant (seul
+>   l'abonnement d'essai voit ses dates réinitialisées).
+>
+> ### 3bis. Configurer le secret du webhook (obligatoire)
+>
+> 1. Dans le tableau de bord FedaPay : **Webhooks** → sélectionnez
+>    l'endpoint `https://comptaorion.com/api/public/webhook/fedapay` →
+>    **Copy key** (clé `wh_sandbox…` en test, `wh_…` en production — une
+>    clé différente par endpoint et par environnement).
+> 2. Ajoutez-la comme secret du Worker (elle n'est PAS la clé API) :
+>    `FEDAPAY_WEBHOOK_SECRET=<clé wh_…>`.
+> 3. Sans elle, le webhook répond 500 ; avec une mauvaise clé, 403.
+>    Test local de la signature : `backend/test/fedapay-webhook.test.js`
+>    (événement simulé, 7 tests).
+
+
 ## 📋 Présentation
 
 ComptaOrion supporte maintenant un **système hybride de ventes** :

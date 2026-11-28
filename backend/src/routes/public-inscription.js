@@ -23,6 +23,7 @@ import { parseTauxTva } from '../utils/tauxTva.js';
 
 const FedaPay = fedapayModule.FedaPay;
 const Transaction = fedapayModule.Transaction;
+const Webhook = fedapayModule.Webhook;
 
 const router = express.Router();
 
@@ -30,6 +31,14 @@ const router = express.Router();
 const FEDAPAY_SECRET_KEY = process.env.FEDAPAY_SECRET_KEY;
 const FEDAPAY_PUBLIC_KEY = process.env.FEDAPAY_PUBLIC_KEY;
 const FEDAPAY_ENVIRONMENT = process.env.FEDAPAY_ENVIRONMENT || 'sandbox'; // sandbox ou live
+// Secret du webhook (28 nov. 2026) : ce N'EST PAS la clé secrète API —
+// c'est le secret propre à l'endpoint, « wh_sandbox… » / « wh_… », copié
+// dans le tableau de bord FedaPay (Webhooks → endpoint → Copy key).
+// L'ancien code vérifiait la signature avec la clé API et le schéma « v1 » :
+// FedaPay signe en « t=…,s=… » avec le secret d'endpoint, donc AUCUN vrai
+// webhook ne pouvait passer (403 systématique). Vérification désormais
+// déléguée au SDK officiel (fedapay.Webhook.constructEvent).
+const FEDAPAY_WEBHOOK_SECRET = process.env.FEDAPAY_WEBHOOK_SECRET;
 
 if (FEDAPAY_SECRET_KEY) {
   FedaPay.setApiKey(FEDAPAY_SECRET_KEY);
@@ -461,78 +470,62 @@ router.post('/renvoyer-code', async (req, res) => {
   }
 });
 
-// Fonction de vérification de signature HMAC FedaPay
-function verifyFedaPaySignature(signatureHeader, payload, secret) {
-  if (!signatureHeader) {
-    return false;
-  }
-
-  try {
-    // Parse signature header: t=timestamp,v1=signature
-    const sigParts = {};
-    signatureHeader.split(',').forEach(item => {
-      const [key, value] = item.split('=');
-      sigParts[key] = value;
-    });
-
-    const timestamp = sigParts.t;
-    const signature = sigParts.v1;
-
-    if (!timestamp || !signature) {
-      return false;
-    }
-
-    // Vérifier timestamp (prévenir les attaques par rejeu - tolérance 5 minutes)
-    const TOLERANCE = 300; // 5 minutes
-    const currentTime = Math.floor(Date.now() / 1000);
-    if (Math.abs(currentTime - parseInt(timestamp)) > TOLERANCE) {
-      console.log('⚠️ Timestamp trop ancien - possible attaque par rejeu');
-      return false;
-    }
-
-    // Calculer la signature attendue
-    const signedPayload = `${timestamp}.${payload}`;
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(signedPayload)
-      .digest('hex');
-
-    // Comparaison sécurisée contre les attaques temporelles
-    return crypto.timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(expectedSignature)
-    );
-  } catch (error) {
-    console.error('Erreur vérification signature:', error);
-    return false;
-  }
+// Vérification d'un événement webhook FedaPay (28 nov. 2026).
+// Déléguée au SDK officiel : l'en-tête est « t=<timestamp>,s=<signature> »
+// (schéma « s », tolérance 5 min) et le secret est celui de l'endpoint
+// webhook (« wh_… »), pas la clé API. Lève une exception si la signature
+// est invalide ou si le corps n'est pas du JSON. Retourne
+// { transactionId, status } extraits de l'événement — la forme exacte du
+// JSON FedaPay n'étant pas documentée au-delà de `name`, l'extraction est
+// tolérante (champs de premier niveau ou imbriqués) ; la transaction est
+// de toute façon re-vérifiée auprès de FedaPay par son id ensuite.
+// Exportée pour les tests (backend/test/fedapay-webhook.test.js).
+export function parseFedaPayEvent(rawBody, signatureHeader, secret) {
+  if (!secret) throw new Error('Secret webhook FedaPay manquant.');
+  if (!rawBody) throw new Error('Corps brut manquant.');
+  const event = Webhook.constructEvent(rawBody, signatureHeader, secret);
+  const transactionId = event?.transaction_id
+    ?? event?.transaction?.id
+    ?? event?.data?.transaction_id
+    ?? event?.object?.id
+    ?? null;
+  let status = event?.status ?? event?.transaction?.status ?? null;
+  if (event?.name === 'transaction.approved') status = 'approved';
+  else if (event?.name === 'transaction.canceled') status = 'canceled';
+  else if (event?.name === 'transaction.created') status = 'created';
+  return { transactionId, status, eventName: event?.name ?? null };
 }
 
 // POST /api/public/webhook/fedapay - Webhook FedaPay
 router.post('/webhook/fedapay', async (req, res) => {
   try {
-    const { transaction_id, status } = req.body;
-
-    console.log('Webhook FedaPay reçu:', { transaction_id, status });
-
-    // SÉCURITÉ : Vérifier que la requête vient bien de FedaPay
-    if (!FEDAPAY_SECRET_KEY) {
-      console.error('FedaPay non configuré - webhook rejeté');
+    // SÉCURITÉ : vérifier que la requête vient bien de FedaPay (SDK
+    // officiel : en-tête « t=…,s=… », secret d'endpoint « wh_… »).
+    if (!FEDAPAY_SECRET_KEY || !FEDAPAY_WEBHOOK_SECRET) {
+      console.error('FedaPay non configuré - webhook rejeté (clé API ou secret webhook manquant)');
       return res.status(500).json({ error: 'FedaPay non configuré' });
     }
 
-    // Vérifier la signature HMAC du webhook (protection contre falsification)
-    const signatureHeader = req.headers['x-fedapay-signature'];
-    
     // Vérification stricte : req.rawBody DOIT être défini
     if (!req.rawBody) {
       console.error('❌ rawBody manquant - webhook rejeté (middleware non configuré correctement)');
       return res.status(500).json({ error: 'Configuration serveur invalide' });
     }
-    
-    if (!verifyFedaPaySignature(signatureHeader, req.rawBody, FEDAPAY_SECRET_KEY)) {
-      console.error('❌ Signature FedaPay invalide - webhook rejeté');
+
+    let transactionId;
+    let status;
+    try {
+      ({ transactionId, status } = parseFedaPayEvent(req.rawBody, req.headers['x-fedapay-signature'], FEDAPAY_WEBHOOK_SECRET));
+    } catch (signatureError) {
+      console.error('❌ Signature FedaPay invalide - webhook rejeté:', signatureError?.message);
       return res.status(403).json({ error: 'Signature invalide' });
+    }
+
+    console.log('Webhook FedaPay reçu:', { transaction_id: transactionId, status });
+
+    if (!transactionId) {
+      console.error('❌ Événement FedaPay sans transaction_id');
+      return res.status(400).json({ error: 'Transaction introuvable dans l’événement' });
     }
 
     console.log('✅ Signature FedaPay vérifiée');
@@ -540,7 +533,7 @@ router.post('/webhook/fedapay', async (req, res) => {
     // Récupérer la transaction depuis FedaPay pour double vérification
     let transaction;
     try {
-      transaction = await FedaPay.Transaction.retrieve(transaction_id);
+      transaction = await FedaPay.Transaction.retrieve(transactionId);
     } catch (fedapayError) {
       console.error('Transaction FedaPay invalide:', fedapayError);
       return res.status(400).json({ error: 'Transaction invalide' });
@@ -556,17 +549,17 @@ router.post('/webhook/fedapay', async (req, res) => {
       // Récupérer l'inscription en attente depuis la table
       const [inscriptionEnAttente] = await db.select()
         .from(inscriptionsEnAttente)
-        .where(eq(inscriptionsEnAttente.transactionId, transaction_id))
+        .where(eq(inscriptionsEnAttente.transactionId, transactionId))
         .limit(1);
 
       if (!inscriptionEnAttente) {
-        console.error('Inscription en attente non trouvée pour transaction:', transaction_id);
+        console.error('Inscription en attente non trouvée pour transaction:', transactionId);
         return res.status(400).json({ error: 'Inscription non trouvée' });
       }
 
       // Vérifier si c'est un doublon (déjà traité)
       if (inscriptionEnAttente.traitee) {
-        console.log(`Transaction ${transaction_id} déjà traitée - webhook ignoré (idempotence)`);
+        console.log(`Transaction ${transactionId} déjà traitée - webhook ignoré (idempotence)`);
         return res.json({ success: true, message: 'Transaction déjà traitée' });
       }
 
@@ -623,7 +616,7 @@ router.post('/webhook/fedapay', async (req, res) => {
           commission: 0,
           statut: 'confirmée',
           source: 'web',
-          notes: `Renouvellement web - FedaPay ${transaction_id}`
+          notes: `Renouvellement web - FedaPay ${transactionId}`
         });
         
         // Marquer comme traitée
@@ -700,8 +693,8 @@ router.post('/webhook/fedapay', async (req, res) => {
         statut: 'actif',
         source: commercialData ? 'commercial' : 'web',
         notes: commercialData 
-          ? `Inscription via lien parrainage ${commercialData.nom} ${commercialData.prenom} - FedaPay ${transaction_id}`
-          : `Inscription web - Paiement FedaPay ${transaction_id}`
+          ? `Inscription via lien parrainage ${commercialData.nom} ${commercialData.prenom} - FedaPay ${transactionId}`
+          : `Inscription web - Paiement FedaPay ${transactionId}`
       }).returning();
 
       // Créer l'abonnement
@@ -736,8 +729,8 @@ router.post('/webhook/fedapay', async (req, res) => {
         statut: 'confirmée',
         source: commercialData ? 'commercial' : 'web',
         notes: commercialData 
-          ? `Vente via lien parrainage ${commercialData.nom} ${commercialData.prenom} - FedaPay ${transaction_id}`
-          : `Inscription web - FedaPay ${transaction_id}`
+          ? `Vente via lien parrainage ${commercialData.nom} ${commercialData.prenom} - FedaPay ${transactionId}`
+          : `Inscription web - FedaPay ${transactionId}`
       });
       
       // Marquer comme traitée

@@ -47,7 +47,7 @@ ComptaOrion est un ERP léger et complet spécialement conçu pour le marché af
 - ✅ Conversion devis → facture (1 clic)
 - ✅ Numérotation automatique (FACT-2025-0001)
 - ✅ Multi-articles avec calcul TVA automatique
-- ✅ **Envoi par email via SendGrid** (HTML professionnel)
+- ✅ **Envoi par e-mail** (bouton « ✉️ Envoyer par e-mail » sur chaque facture, 28 nov. 2026) : via le webhook Make (SendGrid abandonné) — le webhook ne transporte pas de pièce jointe, donc l'e-mail contient un **lien sécurisé de téléchargement** (jeton 256 bits, une seule facture, valable 30 jours) vers la facture en page imprimable, que le client enregistre en PDF depuis son navigateur.
 - ✅ **Personnalisation complète** (logo, couleurs, pied de page)
 - ✅ **Click-to-view details** : Cliquer sur une facture pour voir tous les détails
 - ✅ Statuts : Brouillon, Envoyée, Payée, Retard, Annulée, Partiellement Payée
