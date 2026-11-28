@@ -3,13 +3,15 @@ import { db } from '../db.js';
 import crypto from 'crypto';
 import { users, sessions, auditConnexions, passwordResetTokens, permissions, entreprises, abonnements } from '../schema.js';
 import { generateToken, generateRefreshToken, verifyRefreshToken, hashPassword, comparePassword, authMiddleware, saasAdminOnly, readCookie, setAuthCookies, clearAuthCookies, REFRESH_TOKEN_COOKIE } from '../auth.js';
-import { eq, and, gt, isNull } from 'drizzle-orm';
+import { eq, and, gt, isNull, sql } from 'drizzle-orm';
+import emailService from '../services/emailService.js';
 import { resolveModulePermissions } from '../../../shared/access-policy.js';
 import { withTenantTransaction } from '../utils/rlsPolicies.js';
 import {
   getTrialExpirationTimestamp,
   TRIAL_SUBSCRIPTION_NOTE,
 } from '../services/trialSubscription.js';
+import { isEmailVerificationRequired } from '../services/emailVerification.js';
 
 const router = express.Router();
 const TRIAL_EXPIRED_MESSAGE = 'La période d’essai gratuit de 30 jours est terminée. Contactez ComptaOrion pour réactiver le compte.';
@@ -105,6 +107,28 @@ router.post('/login', async (req, res) => {
         raison: 'Mot de passe incorrect'
       });
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
+    }
+
+    // Vérification e-mail (28 nov. 2026) : après validation du mot de passe,
+    // un compte non vérifié ne peut pas se connecter. Comptes ORIONEXA
+    // (entreprise 1) jamais bloqués, démos exclues par construction.
+    const [userEntreprise] = await db.select({ isDemo: entreprises.isDemo })
+      .from(entreprises).where(eq(entreprises.id, user.entrepriseId)).limit(1);
+    if (isEmailVerificationRequired(user, { isDemoEntreprise: userEntreprise?.isDemo === true })) {
+      await db.insert(auditConnexions).values({
+        userId: user.id,
+        enterpriseId: user.entrepriseId,
+        type: 'failed_login',
+        ipAddress,
+        userAgent,
+        statut: 'failed',
+        raison: 'E-mail non vérifié'
+      });
+      return res.status(403).json({
+        error: 'Vérifiez votre adresse e-mail avant de vous connecter. Un code à 6 chiffres vous a été envoyé.',
+        code: 'EMAIL_NOT_VERIFIED',
+        emailVerificationRequired: true,
+      });
     }
 
     const trialAccess = await getTrialAccess(user);
@@ -336,21 +360,25 @@ router.get('/session', authMiddleware, async (req, res) => {
 router.post('/forgot-password', async (req, res) => {
   try {
     const { email, entrepriseId } = req.body;
+    const emailLower = typeof email === 'string' ? email.trim().toLowerCase() : '';
 
+    // Réponse générique : ne révèle jamais si l'e-mail existe.
+    const genericOk = () => res.status(200).json({ message: 'Si l\'email existe, un lien de réinitialisation a été envoyé' });
+
+    const conditions = [sql`LOWER(${users.email}) = ${emailLower}`];
+    const parsedEntrepriseId = Number(entrepriseId);
+    if (Number.isSafeInteger(parsedEntrepriseId) && parsedEntrepriseId > 0) {
+      conditions.push(eq(users.entrepriseId, parsedEntrepriseId));
+    }
     const user = await db.query.users.findFirst({
-      where: and(
-        eq(users.email, email),
-        eq(users.entrepriseId, parseInt(entrepriseId))
-      )
+      where: and(...conditions),
     });
 
-    if (!user) {
-      return res.status(200).json({ message: 'Si l\'email existe, un lien de réinitialisation a été envoyé' });
-    }
+    if (!user) return genericOk();
 
     // Mot de passe oublié indisponible en démonstration : le compte démo est
     // jetable, l'utilisateur recrée une démo ou s'inscrit (R8 / §4.6).
-    const [userEntreprise] = await db.select({ isDemo: entreprises.isDemo })
+    const [userEntreprise] = await db.select({ isDemo: entreprises.isDemo, nom: entreprises.nom })
       .from(entreprises).where(eq(entreprises.id, user.entrepriseId)).limit(1);
     if (userEntreprise?.isDemo === true) {
       return res.status(403).json({ message: 'Cette action est indisponible en démonstration.' });
@@ -365,13 +393,22 @@ router.post('/forgot-password', async (req, res) => {
       expiresAt
     });
 
-    // TODO: Envoyer email avec lien de réinitialisation
-    // const resetLink = `${process.env.FRONTEND_URL || 'http://localhost:5000'}/reset-password?token=${resetToken}`;
-    // await sendEmail(user.email, 'Réinitialisation de mot de passe', resetLink);
-
-    res.json({
-      message: 'Si l\'email existe, un lien de réinitialisation a été envoyé à votre adresse'
+    // Envoi réel (28 nov. 2026) : le TODO historique est remplacé par
+    // l'envoi via le webhook Make (même transport que les codes).
+    const appUrl = (process.env.FRONTEND_URL || 'https://comptaorion.com').replace(/\/$/, '');
+    const resetLink = `${appUrl}/reset-password?token=${resetToken}`;
+    const sent = await emailService.sendPasswordResetEmail({
+      to: user.email,
+      resetLink,
+      nomEntreprise: userEntreprise?.nom || '',
+      entrepriseId: user.entrepriseId,
+      userId: user.id,
     });
+    if (!sent.success) {
+      console.error('❌ Lien de réinitialisation non envoyé à', user.email, ':', sent.error || sent.message);
+    }
+
+    return genericOk();
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

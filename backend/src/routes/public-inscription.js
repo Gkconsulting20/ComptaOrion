@@ -7,6 +7,16 @@ import bcrypt from 'bcryptjs';
 import fedapayModule from 'fedapay';
 import crypto from 'crypto';
 import emailService from '../services/emailService.js';
+import {
+  checkResendAllowed,
+  correctUnverifiedEmail,
+  createVerificationCode,
+  findUserByEmail,
+  getBlockedUntilForEmail,
+  getResendState,
+  markEmailVerifiedAndStartTrial,
+  verifyEmailCode,
+} from '../services/emailVerification.js';
 import { initializeSyscohadaForEnterprise } from '../services/syscohadaService.js';
 import { getTrialExpirationDate, TRIAL_SUBSCRIPTION_NOTE } from '../services/trialSubscription.js';
 import { parseTauxTva } from '../utils/tauxTva.js';
@@ -28,125 +38,38 @@ if (FEDAPAY_SECRET_KEY) {
 }
 
 // ===========================================
-// FONCTION UTILITAIRE - EMAIL DE BIENVENUE
+// FONCTION UTILITAIRE - CODE DE VÉRIFICATION E-MAIL
 // ===========================================
 
-/**
- * Envoie un email de bienvenue avec les identifiants de connexion
- */
-async function envoyerEmailBienvenue(email, nomEntreprise, motDePasse, planId, entrepriseId) {
-  // Récupérer les infos du plan
-  const [plan] = await db.select()
-    .from(plansAbonnement)
-    .where(eq(plansAbonnement.id, planId))
-    .limit(1);
-
-  const nomPlan = plan ? plan.nom : 'Votre plan';
-
-  // URL de l'application (à adapter selon votre domaine)
-  const appUrl = process.env.FRONTEND_URL || process.env.BACKEND_URL?.replace(':3000', ':5000') || 'https://votre-app.com';
-
-  const html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <style>
-        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-        .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; border-radius: 8px 8px 0 0; }
-        .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px; }
-        .credentials { background: white; padding: 20px; border-left: 4px solid #667eea; margin: 20px 0; border-radius: 4px; }
-        .button { display: inline-block; background: #667eea; color: white; padding: 15px 30px; text-decoration: none; border-radius: 5px; margin: 20px 0; font-weight: bold; }
-        .footer { text-align: center; margin-top: 30px; color: #666; font-size: 12px; }
-        .warning { background: #fff3cd; border-left: 4px solid #ffc107; padding: 15px; margin: 20px 0; border-radius: 4px; }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <div class="header">
-          <h1 style="margin: 0;">💼 Bienvenue sur ComptaOrion !</h1>
-          <p style="margin: 10px 0 0 0; opacity: 0.9;">Votre compte a été créé avec succès</p>
-        </div>
-        
-        <div class="content">
-          <h2 style="color: #667eea;">Bonjour ${nomEntreprise} ! 🎉</h2>
-          
-          <p>Félicitations ! Votre inscription à <strong>ComptaOrion</strong> est confirmée.</p>
-          
-          <p>Vous avez souscrit au plan <strong>${nomPlan}</strong> et pouvez dès maintenant accéder à votre espace de gestion.</p>
-          
-          <div class="credentials">
-            <h3 style="margin-top: 0; color: #667eea;">🔐 Vos Identifiants de Connexion</h3>
-            <p><strong>ID Entreprise :</strong> <code style="background: #f0f0f0; padding: 5px 10px; border-radius: 3px; font-size: 16px;">${entrepriseId}</code></p>
-            <p><strong>Email :</strong> ${email}</p>
-            <p><strong>Mot de passe temporaire :</strong> <code style="background: #f0f0f0; padding: 5px 10px; border-radius: 3px; font-size: 16px;">${motDePasse}</code></p>
-          </div>
-          
-          <div class="warning">
-            <p style="margin: 0;"><strong>⚠️ Important :</strong> Pour votre sécurité, veuillez changer ce mot de passe temporaire dès votre première connexion.</p>
-          </div>
-          
-          <div style="text-align: center;">
-            <a href="${appUrl}" class="button">🚀 Accéder à mon compte</a>
-          </div>
-          
-          <h3 style="color: #667eea;">📚 Pour bien démarrer :</h3>
-          <ul>
-            <li>✅ Complétez les paramètres de votre entreprise</li>
-            <li>✅ Configurez votre plan comptable (SYSCOHADA, IFRS, PCG)</li>
-            <li>✅ Ajoutez vos premiers clients et fournisseurs</li>
-            <li>✅ Créez votre première facture</li>
-          </ul>
-          
-          <h3 style="color: #667eea;">💡 Besoin d'aide ?</h3>
-          <p>Notre équipe support est là pour vous accompagner :</p>
-          <ul>
-            <li>📧 Email : admin@orionexa.net</li>
-            <li>📞 Téléphone : 90 54 15 15</li>
-            <li>📍 ORIONEXA — Agbodrafo, Togo</li>
-            <li>💬 Chat en direct sur l'application</li>
-          </ul>
-          
-          <div class="footer">
-            <p><strong>ComptaOrion</strong> - L'ERP professionnel pour l'Afrique</p>
-            <p>Cet email a été envoyé automatiquement suite à votre inscription.<br>
-            Si vous n'êtes pas à l'origine de cette demande, veuillez ignorer ce message.</p>
-          </div>
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
-
-  // Envoyer via SendGrid (sans historique car pas de entrepriseId/factureId disponibles ici)
-  const sgMail = (await import('@sendgrid/mail')).default;
-  const apiKey = process.env.SENDGRID_API_KEY;
-  
-  if (!apiKey) {
-    console.warn('⚠️ SendGrid non configuré - Email de bienvenue NON ENVOYÉ');
-    console.warn(`🏢 Entreprise ID: ${entrepriseId}`);
-    console.warn(`⚠️ IMPORTANT: Le client ne recevra PAS ses identifiants par email !`);
-    // SÉCURITÉ: Ne jamais logger le mot de passe en clair
-    // En production, SendGrid DOIT être configuré
-    throw new Error('SENDGRID_API_KEY non configuré - impossible d\'envoyer l\'email de bienvenue');
+// Crée un code à 6 chiffres pour l'utilisateur et l'envoie par e-mail
+// (webhook Make). Le code n'est jamais journalisé en clair. Si l'envoi
+// échoue (MAKE_WEBHOOK_URL absente, par exemple), l'inscription aboutit
+// quand même : le code reste renvoyable quand le secret est remis.
+// Retourne { envoye, erreur }.
+async function envoyerCodeVerification({ user, email, nomEntreprise, entrepriseId, isFedapay = false }) {
+  try {
+    const { code } = await createVerificationCode(db, { userId: user.id, email });
+    const result = await emailService.sendVerificationCodeEmail({
+      to: email,
+      code,
+      nomEntreprise,
+      entrepriseId,
+      userId: user.id,
+      isFedapay,
+    });
+    if (!result.success) {
+      console.error('❌ Code de vérification non envoyé à', email, ':', result.error || result.message);
+      return { envoye: false, erreur: result.error || result.message };
+    }
+    return { envoye: true, erreur: null };
+  } catch (error) {
+    console.error('❌ Erreur création/envoi du code de vérification :', error?.message);
+    return { envoye: false, erreur: error?.message };
   }
-
-  sgMail.setApiKey(apiKey);
-  
-  const msg = {
-    to: email,
-    from: {
-      email: process.env.SENDGRID_FROM_EMAIL || 'noreply@comptaorion.com',
-      name: process.env.SENDGRID_FROM_NAME || 'ComptaOrion',
-    },
-    subject: `🎉 Bienvenue sur ComptaOrion - Vos identifiants de connexion`,
-    html,
-  };
-
-  await sgMail.send(msg);
-  console.log('✅ Email de bienvenue envoyé');
 }
+
+// Message générique : ne révèle jamais si l'e-mail existe.
+const CODE_INVALIDE_MESSAGE = 'Code invalide ou expiré.';
 
 // ===========================================
 // ROUTES PUBLIQUES (sans authentification)
@@ -378,10 +301,27 @@ router.post('/inscription', async (req, res) => {
       throw creationError;
     }
 
+    // Vérification de l'e-mail (28 nov. 2026) : le compte est créé mais ne
+    // peut pas se connecter tant que l'adresse n'est pas vérifiée. L'essai
+    // de 30 jours ne démarre qu'à la vérification (les dates de
+    // l'abonnement sont alors réinitialisées). L'envoi du code ne fait
+    // jamais échouer l'inscription : sans MAKE_WEBHOOK_URL, le code est
+    // créé en base et reste renvoyable quand le secret est remis.
+    const codeEnvoi = await envoyerCodeVerification({
+      user: newUser,
+      email: normalizedEmail,
+      nomEntreprise: normalizedName,
+      entrepriseId: newEntreprise.id,
+    });
+
     res.status(201).json({
       success: true,
-      message: 'Votre espace est créé. Connectez-vous avec votre courriel et le mot de passe choisi. Votre essai se termine le ' +
-        trialExpiration.toISOString().slice(0, 10) + '.',
+      message: codeEnvoi.envoye
+        ? 'Votre espace est créé. Un code de vérification à 6 chiffres vient d’être envoyé à ' + normalizedEmail + ' (valable 15 minutes). Saisissez-le pour activer votre compte : votre essai gratuit de 30 jours démarrera alors.'
+        : 'Votre espace est créé, mais l’e-mail de vérification n’a pas pu être envoyé pour le moment. Demandez un nouveau code depuis la page de vérification.',
+      emailVerificationRequired: true,
+      emailSent: codeEnvoi.envoye,
+      email: normalizedEmail,
       user: {
         id: newUser.id,
         username: newUser.username,
@@ -401,6 +341,122 @@ router.post('/inscription', async (req, res) => {
         error: 'Cette adresse courriel possède déjà un compte. Connectez-vous plutôt.',
       });
     }
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/public/verifier-email - Vérifier l'adresse e-mail avec le code
+// à 6 chiffres reçu. Réponses génériques : ne révèle jamais si l'e-mail
+// existe. En cas de succès, l'essai de 30 jours démarre à cet instant.
+router.post('/verifier-email', async (req, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !code) {
+      return res.status(400).json({ error: CODE_INVALIDE_MESSAGE });
+    }
+
+    const user = await findUserByEmail(db, email);
+    if (!user) return res.status(400).json({ error: CODE_INVALIDE_MESSAGE });
+
+    if (user.emailVerifiedAt) {
+      return res.json({
+        success: true,
+        message: 'Votre adresse e-mail est déjà vérifiée. Vous pouvez vous connecter.',
+      });
+    }
+
+    const result = await verifyEmailCode(db, { user, code });
+    if (!result.ok) {
+      if (result.reason === 'bloque') {
+        return res.status(429).json({
+          error: 'Trop de tentatives. Réessayez plus tard.',
+          code: 'EMAIL_BLOQUE',
+        });
+      }
+      return res.status(400).json({ error: CODE_INVALIDE_MESSAGE });
+    }
+
+    const { trialExpiresAt } = await markEmailVerifiedAndStartTrial(db, { user });
+    return res.json({
+      success: true,
+      message: 'Adresse e-mail vérifiée. Votre essai gratuit de 30 jours démarre aujourd’hui.',
+      trialExpiresAt: trialExpiresAt.toISOString().slice(0, 10),
+    });
+  } catch (error) {
+    console.error('Erreur vérification e-mail:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/public/renvoyer-code - Renvoyer un code de vérification.
+// Corps : { email, nouvelEmail? } — nouvelEmail permet de corriger
+// l'adresse avant le renvoi. Réponse générique (200) quand l'e-mail est
+// inconnu ou déjà vérifié. Limites : 60 s minimum entre deux envois,
+// 3 renvois max par heure et par e-mail, blocage 1 h après 3 codes
+// invalidés d'affilée. Sans MAKE_WEBHOOK_URL : 503 explicite, le code
+// reste renvoyable quand le secret est remis.
+router.post('/renvoyer-code', async (req, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const nouvelEmail = typeof req.body?.nouvelEmail === 'string' ? req.body.nouvelEmail.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+    }
+    const genericOk = () =>
+      res.json({ success: true, message: 'Si cette adresse est associée à un compte non vérifié, un nouveau code a été envoyé.' });
+
+    const user = await findUserByEmail(db, email);
+    if (!user || user.emailVerifiedAt) return genericOk();
+
+    let targetEmail = email;
+    if (nouvelEmail && nouvelEmail !== email) {
+      const correction = await correctUnverifiedEmail(db, { user, newEmail: nouvelEmail });
+      if (!correction.ok) {
+        return res.status(400).json({ error: 'Cette nouvelle adresse est invalide ou déjà utilisée.' });
+      }
+      targetEmail = correction.email;
+    }
+
+    const blockedUntil = await getBlockedUntilForEmail(db, targetEmail);
+    if (blockedUntil) {
+      return res.status(429).json({
+        error: 'Trop de tentatives. Réessayez plus tard.',
+        code: 'EMAIL_BLOQUE',
+        retryAfterSeconds: Math.ceil((blockedUntil.getTime() - Date.now()) / 1000),
+      });
+    }
+
+    const resendState = await getResendState(db, targetEmail);
+    const allowed = checkResendAllowed({ ...resendState, now: new Date() });
+    if (!allowed.allowed) {
+      return res.status(429).json({
+        error: allowed.reason === 'limite-horaire'
+          ? 'Limite de renvois atteinte pour cette adresse. Réessayez plus tard.'
+          : 'Veuillez patienter avant de demander un nouveau code.',
+        code: 'RENVOI_TROP_TOT',
+        retryAfterSeconds: allowed.retryAfterSeconds,
+      });
+    }
+
+    const [entreprise] = await db.select({ nom: entreprises.nom })
+      .from(entreprises).where(eq(entreprises.id, user.entrepriseId)).limit(1);
+    const envoi = await envoyerCodeVerification({
+      user: { ...user, email: targetEmail },
+      email: targetEmail,
+      nomEntreprise: entreprise?.nom || '',
+      entrepriseId: user.entrepriseId,
+    });
+    if (!envoi.envoye) {
+      return res.status(503).json({
+        error: 'L’envoi d’e-mail est momentanément indisponible. Réessayez dans quelques minutes : un nouveau code vous sera alors envoyé.',
+        code: 'EMAIL_ENVOI_IMPOSSIBLE',
+        emailSent: false,
+      });
+    }
+    return genericOk();
+  } catch (error) {
+    console.error('Erreur renvoi de code:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -691,22 +747,27 @@ router.post('/webhook/fedapay', async (req, res) => {
 
       console.log('✅ Inscription complétée');
 
-      // Envoyer email de bienvenue avec identifiants
+      // Vérification e-mail (28 nov. 2026) : l'e-mail de bienvenue avec le
+      // mot de passe en clair est remplacé par l'e-mail de code de
+      // vérification. Le compte ne peut pas se connecter tant que l'adresse
+      // n'est pas vérifiée ; le mot de passe temporaire se définit via
+      // « Mot de passe oublié » (lien indiqué dans l'e-mail de code).
       try {
-        await envoyerEmailBienvenue(
-          inscriptionEnAttente.email,
-          inscriptionEnAttente.nomEntreprise,
-          motDePasseTemporaire,
-          inscriptionEnAttente.planId,
-          newEntreprise.id // Ajouter l'ID de l'entreprise créée
-        );
-        console.log('✅ Email de bienvenue envoyé avec succès');
+        const envoi = await envoyerCodeVerification({
+          user: newUser,
+          email: inscriptionEnAttente.email,
+          nomEntreprise: inscriptionEnAttente.nomEntreprise,
+          entrepriseId: newEntreprise.id,
+          isFedapay: true,
+        });
+        if (envoi.envoye) {
+          console.log('✅ E-mail de code de vérification envoyé avec succès');
+        } else {
+          console.error('❌ ERREUR : code de vérification non envoyé au client (ID', newEntreprise.id, ') — renvoi possible depuis la page de vérification.');
+        }
       } catch (emailError) {
-        console.error('❌ ERREUR CRITIQUE: Impossible d\'envoyer l\'email de bienvenue:', emailError.message);
-        console.error(`⚠️ Le client (ID ${newEntreprise.id}) n'a PAS reçu ses identifiants !`);
-        // IMPORTANT: En production, ceci est un échec critique
-        // L'inscription est créée mais le client ne peut pas se connecter
-        // Action requise: Contactez manuellement le client ou réinitialisez son mot de passe
+        console.error('❌ ERREUR CRITIQUE: Impossible d\'envoyer l\'email de code de vérification:', emailError.message);
+        console.error(`⚠️ Le client (ID ${newEntreprise.id}) n'a PAS reçu son code !`);
       }
 
       res.json({ success: true, message: 'Inscription complétée avec succès' });

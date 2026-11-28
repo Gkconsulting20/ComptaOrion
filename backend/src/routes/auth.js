@@ -14,6 +14,7 @@ import {
   REFRESH_TOKEN_COOKIE,
   authMiddleware,
 } from '../auth.js';
+import { isEmailVerificationRequired } from '../services/emailVerification.js';
 
 const router = express.Router();
 
@@ -60,6 +61,19 @@ router.post('/login', async (req, res) => {
 
     if (!isValid) {
       return res.status(401).json({ error: 'Email ou mot de passe incorrect' });
+    }
+
+    // Vérification e-mail (28 nov. 2026) : après validation du mot de passe,
+    // un compte non vérifié ne peut pas se connecter. Comptes ORIONEXA
+    // (entreprise 1) jamais bloqués, démos exclues par construction.
+    const [userEntreprise] = await db.select({ isDemo: entreprises.isDemo })
+      .from(entreprises).where(eq(entreprises.id, user.entrepriseId)).limit(1);
+    if (isEmailVerificationRequired(user, { isDemoEntreprise: userEntreprise?.isDemo === true })) {
+      return res.status(403).json({
+        error: 'Vérifiez votre adresse e-mail avant de vous connecter. Un code à 6 chiffres vous a été envoyé.',
+        code: 'EMAIL_NOT_VERIFIED',
+        emailVerificationRequired: true,
+      });
     }
 
     // Mettre à jour la dernière connexion

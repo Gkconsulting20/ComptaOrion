@@ -2,9 +2,27 @@ import React, { useState } from 'react';
 import api from '../api';
 import OrionLogo from '../components/OrionLogo';
 import guideUrl from '../../../docs/Guide-demarrage-ComptaOrion.html?url';
+import { VerificationEmail } from './VerificationEmail';
 
 export function Login({ onLoginSuccess }) {
-  const [mode, setMode] = useState('login');
+  // Lien de réinitialisation (e-mail « Mot de passe oublié ») : le jeton
+  // est dans l'URL (?token=...) et ouvre directement le mode reset.
+  const [mode, setMode] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('token') ? 'reset' : 'login';
+    } catch {
+      return 'login';
+    }
+  });
+  const [resetToken] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('token') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [formData, setFormData] = useState({
     email: '',
     password: ''
@@ -82,6 +100,12 @@ export function Login({ onLoginSuccess }) {
       const data = await response.json();
 
       if (!response.ok) {
+        // Compte non vérifié : bascule vers la saisie du code, e-mail pré-rempli.
+        if (data.code === 'EMAIL_NOT_VERIFIED') {
+          setError(data.error || 'Vérifiez votre adresse e-mail avant de vous connecter.');
+          setMode('verification');
+          return;
+        }
         throw new Error(data.error || 'Erreur de connexion');
       }
 
@@ -105,6 +129,38 @@ export function Login({ onLoginSuccess }) {
   const handleRegister = async (e) => {
     e.preventDefault();
     window.location.assign('/inscription');
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    if (newPassword.length < 8) {
+      setError('Le mot de passe doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('Les mots de passe ne correspondent pas.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const response = await fetch('/api/auth-security/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: resetToken, newPassword }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Réinitialisation impossible.');
+      }
+      setSuccess('Mot de passe réinitialisé avec succès. Vous pouvez vous connecter.');
+      setMode('login');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleForgotPassword = async (e) => {
@@ -586,6 +642,128 @@ export function Login({ onLoginSuccess }) {
               }}
             >
               {loading ? 'Création...' : 'Créer mon compte'}
+            </button>
+
+            <div style={{ marginTop: '20px', textAlign: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setMode('login')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#667eea',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  fontSize: '14px'
+                }}
+              >
+                Retour à la connexion
+              </button>
+            </div>
+          </form>
+        )}
+
+        {mode === 'verification' && (
+          <div>
+            {error && (
+              <div style={{
+                padding: '12px',
+                backgroundColor: '#fff3e0',
+                color: '#7a4a00',
+                borderRadius: '6px',
+                marginBottom: '20px',
+                border: '1px solid #ffb74d'
+              }}>
+                {error}
+              </div>
+            )}
+            <VerificationEmail
+              email={formData.email}
+              onVerified={() => setSuccess('Adresse e-mail vérifiée. Vous pouvez vous connecter.')}
+            />
+            <div style={{ marginTop: '20px', textAlign: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setMode('login')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#667eea',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  fontSize: '14px'
+                }}
+              >
+                Retour à la connexion
+              </button>
+            </div>
+          </div>
+        )}
+
+        {mode === 'reset' && (
+          <form onSubmit={handleResetPassword}>
+            <h2 style={{ marginTop: 0, color: '#2c3e50' }}>Nouveau mot de passe</h2>
+
+            {error && (
+              <div style={{
+                padding: '12px',
+                backgroundColor: '#ffebee',
+                color: '#c62828',
+                borderRadius: '6px',
+                marginBottom: '20px',
+                border: '1px solid #ef5350'
+              }}>
+                {error}
+              </div>
+            )}
+
+            <p style={{ color: '#7f8c8d', marginBottom: '20px' }}>
+              Choisissez un nouveau mot de passe (8 caractères minimum).
+            </p>
+
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#2c3e50' }}>
+                Nouveau mot de passe *
+              </label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                style={{ width: '100%', padding: '12px', border: '2px solid #e0e0e0', borderRadius: '6px', fontSize: '16px' }}
+              />
+            </div>
+
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#2c3e50' }}>
+                Confirmer le mot de passe *
+              </label>
+              <input
+                type="password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                required
+                style={{ width: '100%', padding: '12px', border: '2px solid #e0e0e0', borderRadius: '6px', fontSize: '16px' }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              style={{
+                width: '100%',
+                padding: '14px',
+                backgroundColor: '#667eea',
+                color: 'white',
+                border: 'none',
+                borderRadius: '6px',
+                fontSize: '16px',
+                fontWeight: 'bold',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                opacity: loading ? 0.7 : 1
+              }}
+            >
+              {loading ? 'Enregistrement…' : 'Réinitialiser le mot de passe'}
             </button>
 
             <div style={{ marginTop: '20px', textAlign: 'center' }}>

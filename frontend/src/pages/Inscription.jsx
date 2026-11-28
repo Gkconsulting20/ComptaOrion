@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import guideUrl from '../../../docs/Guide-demarrage-ComptaOrion.html?url';
 import { NumberInput } from '../components/NumberInput';
 import { resolveTauxTvaInscription } from '../utils/tauxTva';
+import { VerificationEmail } from './VerificationEmail';
 
 export function Inscription() {
   const [plans, setPlans] = useState([]);
@@ -20,6 +21,7 @@ export function Inscription() {
   });
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [registeredEmail, setRegisteredEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // Taux de TVA de l'entreprise : 18 % (Togo, défaut), 0 % (exonéré) ou
   // taux personnalisé 0–100. Il sera appliqué aux factures, devis et achats.
@@ -119,7 +121,8 @@ export function Inscription() {
         throw new Error(data.error || 'Erreur lors de l\'inscription');
       }
 
-      setSuccess(data.message || 'Votre espace est créé. Vous pouvez vous connecter.');
+      setRegisteredEmail(data.email || formData.email);
+      setSuccess(data.message || 'Votre espace est créé. Vérifiez votre adresse e-mail pour activer votre compte.');
     } catch (err) {
       console.error('Erreur inscription:', err);
       setError(err.message);
@@ -164,11 +167,14 @@ export function Inscription() {
           boxShadow: '0 4px 16px rgba(0,0,0,0.08)',
           textAlign: 'center',
         }}>
-          <h1 style={{ color: '#256b48', marginTop: 0 }}>Essai gratuit activé</h1>
+          <h1 style={{ color: '#256b48', marginTop: 0 }}>Vérifiez votre adresse e-mail</h1>
           <p aria-live="polite" style={{ color: '#4b5563', lineHeight: 1.6 }}>{success}</p>
+          <div style={{ textAlign: 'left', marginTop: '20px' }}>
+            <VerificationEmail email={registeredEmail} />
+          </div>
           <a href="/" style={{
             display: 'inline-block',
-            marginTop: '12px',
+            marginTop: '20px',
             padding: '12px 20px',
             borderRadius: '8px',
             backgroundColor: '#3157a4',

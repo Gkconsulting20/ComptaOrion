@@ -13,10 +13,11 @@ import { db } from '../db.js';
 import { and, eq, sql } from 'drizzle-orm';
 import {
   entreprises, abonnements, plansAbonnement, saasClients, saasVentes,
-  parametresPlateforme, suppressionsEntreprises,
+  parametresPlateforme, suppressionsEntreprises, emailVerificationCodes,
 } from '../schema.js';
 import { MULTI_TENANT_TABLES, withPlatformAdminTransaction } from '../utils/rlsPolicies.js';
 import { TRIAL_DURATION_DAYS, TRIAL_SUBSCRIPTION_NOTE } from './trialSubscription.js';
+import { UNVERIFIED_PURGE_DAYS } from './emailVerification.js';
 
 export const APPLICATION_NAME = 'comptaorion';
 export const DEFAULT_TRIAL_DELETION_DELAY_DAYS = 30;
@@ -25,6 +26,7 @@ export const PURGE_BATCH_LIMIT = 50;
 
 const DEMO_MOTIF = 'demo_expiree';
 const TRIAL_MOTIF = 'essai_expire_non_converti';
+const UNVERIFIED_MOTIF = 'email_non_verifie';
 
 // ---------------------------------------------------------------------------
 // Paramètres plateforme (table d'abord, variable d'environnement ensuite,
@@ -161,7 +163,71 @@ export async function listPurgeCandidates(executor = db, { now = new Date() } = 
       new Date(candidate.dateInscription).getTime() + params.demoRetentionDays * 24 * 60 * 60 * 1000,
     ),
   }));
-  return { params, trials: annotatedTrials, demos: annotatedDemos };
+  const unverified = await listUnverifiedCandidates(executor);
+  const annotatedUnverified = unverified.map((candidate) => {
+    const verdict = isEligibleForUnverifiedPurge(candidate, { now });
+    return { ...candidate, motif: UNVERIFIED_MOTIF, ...verdict };
+  });
+  return { params, trials: annotatedTrials, demos: annotatedDemos, unverified: annotatedUnverified };
+}
+
+// ---------------------------------------------------------------------------
+// Comptes jamais vérifiés (28 nov. 2026) : une entreprise inscrite dont
+// AUCUN utilisateur n'a vérifié son e-mail est supprimée après 7 jours.
+// Même bascule que le reste de la purge (trial_purge_enabled) : tant que
+// le flag est faux, le cron 03:00 reste un dry-run, aucune suppression
+// réelle. Jamais l'entreprise 1, jamais une démo, jamais une entreprise
+// avec une vente confirmée ou un abonnement payant.
+// ---------------------------------------------------------------------------
+
+export async function listUnverifiedCandidates(executor = db) {
+  const result = await executor.execute(sql`
+    SELECT e.id AS id, e.nom AS nom, e.email AS email,
+      e.created_at AS "dateInscription", e.is_demo AS "isDemo",
+      EXISTS (
+        SELECT 1 FROM users u
+        WHERE u.entreprise_id = e.id AND u.email_verified_at IS NOT NULL
+      ) AS "hasVerifiedUser",
+      EXISTS (
+        SELECT 1 FROM saas_ventes v
+        JOIN saas_clients sc ON sc.id = v.client_id
+        WHERE sc.entreprise_id = e.id AND v.statut = 'confirmée'
+      ) AS "hasConfirmedSale",
+      EXISTS (
+        SELECT 1 FROM abonnements a
+        JOIN plans_abonnement p ON p.id = a.plan_id
+        WHERE a.entreprise_id = e.id AND p.prix > 0
+      ) AS "hasPaidSubscription"
+    FROM entreprises e
+    WHERE e.id <> 1
+      AND e.is_demo = false
+    ORDER BY e.created_at ASC
+  `);
+  const rows = result.rows || result || [];
+  return rows.map((row) => ({
+    ...row,
+    id: Number(row.id),
+    isDemo: row.isDemo === true,
+    hasVerifiedUser: row.hasVerifiedUser === true,
+    hasConfirmedSale: row.hasConfirmedSale === true,
+    hasPaidSubscription: row.hasPaidSubscription === true,
+  }));
+}
+
+export function isEligibleForUnverifiedPurge(candidate, { delayDays = UNVERIFIED_PURGE_DAYS, now = new Date() } = {}) {
+  if (!candidate || !Number.isSafeInteger(Number(candidate.id))) {
+    return { eligible: false, reason: 'candidat-manquant' };
+  }
+  if (Number(candidate.id) === 1) return { eligible: false, reason: 'entreprise-1-protegee' };
+  if (candidate.isDemo) return { eligible: false, reason: 'demo' };
+  if (candidate.hasVerifiedUser) return { eligible: false, reason: 'email-verifie' };
+  if (candidate.hasConfirmedSale) return { eligible: false, reason: 'vente-confirmee' };
+  if (candidate.hasPaidSubscription) return { eligible: false, reason: 'abonnement-payant' };
+  const inscription = new Date(candidate.dateInscription);
+  if (!Number.isFinite(inscription.getTime())) return { eligible: false, reason: 'inscription-inconnue' };
+  const eligibleAt = new Date(inscription.getTime() + Number(delayDays) * 24 * 60 * 60 * 1000);
+  if (now < eligibleAt) return { eligible: false, reason: 'delai-non-atteint', eligibleAt };
+  return { eligible: true, reason: 'eligible', eligibleAt, dateInscription: inscription };
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +246,7 @@ const DELETE_STEPS = [
   { table: 'import_records', where: (id) => sql`batch_id IN (SELECT id FROM import_batches WHERE entreprise_id = ${id})` },
   { table: 'ligne_inventaires_tournants', where: (id) => sql`inventaire_id IN (SELECT id FROM inventaires_tournants WHERE entreprise_id = ${id})` },
   { table: 'password_reset_tokens', where: (id) => sql`user_id IN (SELECT id FROM users WHERE entreprise_id = ${id})` },
+  { table: 'email_verification_codes', where: (id) => sql`user_id IN (SELECT id FROM users WHERE entreprise_id = ${id})` },
   { table: 'sessions', where: (id) => sql`enterprise_id = ${id}` },
   { table: 'audit_connexions', where: (id) => sql`enterprise_id = ${id}` },
   { table: 'saas_ventes', where: (id) => sql`client_id IN (SELECT id FROM saas_clients WHERE entreprise_id = ${id}) OR abonnement_id IN (SELECT id FROM abonnements WHERE entreprise_id = ${id})` },
@@ -389,12 +456,14 @@ export async function purgeExpiredTrials({
     at: now.toISOString(),
     trials: { found: 0, eligible: 0, deleted: 0, skipped: [] },
     demos: { found: 0, eligible: 0, deleted: 0, skipped: [] },
+    unverified: { found: 0, eligible: 0, deleted: 0, skipped: [] },
     errors: [],
   };
 
-  const { trials, demos } = await listPurgeCandidates(executor, { now });
+  const { trials, demos, unverified } = await listPurgeCandidates(executor, { now });
   summary.trials.found = trials.length;
   summary.demos.found = demos.length;
+  summary.unverified.found = unverified.length;
 
   const trialTargets = trials
     .filter((c) => c.eligible)
@@ -405,6 +474,11 @@ export async function purgeExpiredTrials({
     .filter((c) => !wantedIds || wantedIds.has(c.id))
     .slice(0, Math.max(0, limit - trialTargets.length));
   summary.demos.eligible = demoTargets.length;
+  const unverifiedTargets = unverified
+    .filter((c) => c.eligible)
+    .filter((c) => !wantedIds || wantedIds.has(c.id))
+    .slice(0, Math.max(0, limit - trialTargets.length - demoTargets.length));
+  summary.unverified.eligible = unverifiedTargets.length;
 
   for (const candidate of trialTargets) {
     try {
@@ -451,6 +525,33 @@ export async function purgeExpiredTrials({
       else summary.demos.skipped.push({ id: candidate.id, reason: deleted.reason || 'non-supprimé' });
     } catch (error) {
       summary.errors.push({ id: candidate.id, motif: DEMO_MOTIF, error: error?.message });
+    }
+  }
+
+  for (const candidate of unverifiedTargets) {
+    try {
+      if (effectiveDryRun) continue;
+      // Re-vérification ligne par ligne avant suppression.
+      const fresh = (await listUnverifiedCandidates(executor)).find((c) => c.id === candidate.id);
+      const verdict = isEligibleForUnverifiedPurge(fresh, { now });
+      if (!verdict.eligible) {
+        summary.unverified.skipped.push({ id: candidate.id, reason: `revérification: ${verdict.reason}` });
+        continue;
+      }
+      const deleted = await deleteEnterpriseData(candidate.id, {
+        motif: UNVERIFIED_MOTIF,
+        supprimePar: deletedBy,
+        dateInscription: fresh.dateInscription || null,
+        dateFinEssai: null,
+        dateBlocage: null,
+        dateSuppressionEligible: verdict.eligibleAt,
+        delaiJoursApplique: UNVERIFIED_PURGE_DAYS,
+        uploads,
+      });
+      if (deleted.deleted) summary.unverified.deleted += 1;
+      else summary.unverified.skipped.push({ id: candidate.id, reason: deleted.reason || 'non-supprimé' });
+    } catch (error) {
+      summary.errors.push({ id: candidate.id, motif: UNVERIFIED_MOTIF, error: error?.message });
     }
   }
 

@@ -26,6 +26,20 @@ test('le guide explique les forfaits, le test de 30 jours et les règles de coû
   assert.match(guide, /prix de vente calculé depuis le coût réel et la majoration choisie/);
 });
 
+test('le guide décrit la vérification de l’adresse e-mail par code', () => {
+  const section = guide.match(/<section id="verification-email">([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(section, 'La section Vérification e-mail doit être présente');
+  for (const expected of [
+    /la connexion est refusée tant que l’adresse e-mail n’est pas vérifiée/,
+    /Un code à 6 chiffres est envoyé par e-mail ; il est valable 15 minutes/,
+    /Après 5 tentatives incorrectes, le code est invalidé/,
+    /Le renvoi d’un code est possible après 60 secondes, 3 renvois maximum par heure/,
+    /L’essai gratuit de 30 jours démarre à la vérification de l’adresse e-mail/,
+    /Un compte dont l’adresse e-mail n’est jamais vérifiée est supprimé après 7 jours/,
+    /Aucun mot de passe n’est jamais envoyé par e-mail/,
+  ]) assert.match(section, expected);
+});
+
 test('le guide couvre commandes de stock, retours, chèques et rapports', () => {
   assert.match(guide, /Commandes fournisseur, réceptions de stock/);
   assert.match(guide, /Retours et avoirs, notes de débit client/);

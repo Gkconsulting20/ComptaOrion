@@ -9,10 +9,12 @@ const server = httpServerHandler({ port: 3000 });
 
 export default {
   // Cron quotidien 03:00 UTC (triggers.crons dans wrangler.jsonc) :
-  // purge des essais expirés non convertis (30 j d'essai + 30 j de blocage)
-  // et des démos de plus de 7 jours. Tant que trial_purge_enabled = false
-  // en base (défaut), le run est un dry-run : sélection + journalisation,
-  // aucune suppression réelle. Voir services/trialLifecycle.js.
+  // purge des essais expirés non convertis (30 j d'essai + 30 j de blocage),
+  // des démos de plus de 7 jours et des comptes jamais vérifiés (e-mail
+  // non vérifié après 7 jours, 28 nov. 2026). Tant que
+  // trial_purge_enabled = false en base (défaut), le run est un dry-run :
+  // sélection + journalisation, aucune suppression réelle.
+  // Voir services/trialLifecycle.js.
   async scheduled(event, env, ctx) {
     const connectionString = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
     if (!connectionString) {

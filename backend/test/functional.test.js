@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { eq } from 'drizzle-orm';
 import * as databaseSchema from '../src/schema.js';
 import { PURCHASE_NUMBERING_STATEMENTS } from '../scripts/purchase-numbering-migration.js';
 import {
@@ -281,10 +282,10 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
     assert.equal(signup.entreprise.nom,'Entreprise de recette isolée');
     assert.equal(signup.abonnement.statut,'actif');
     assert.equal(Number(signup.abonnement.montantMensuel),0);
-    assert.ok(
-      Math.abs(Date.parse(signup.abonnement.createdAt) - Date.parse(signup.entreprise.createdAt)) < 5000,
-      'La période d’essai doit commencer à la création de l’organisation',
-    );
+    // Vérification e-mail (28 nov. 2026) : l'inscription crée le compte
+    // mais la connexion est refusée tant que l'adresse n'est pas vérifiée ;
+    // l'essai de 30 jours ne démarre qu'à la vérification.
+    assert.equal(signup.emailVerificationRequired,true,'L’inscription doit exiger la vérification de l’e-mail');
     assert.equal(
       Math.round((Date.parse(signup.abonnement.dateExpiration)-Date.parse(signup.abonnement.dateDebut))/86400000),
       30,
@@ -306,6 +307,26 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
       confirmationMotDePasse:password,
       planId:freeTrialPlan.id,
     },409);
+    const blockedLogin=await api('/auth-security/login','POST',{email:'recette@example.invalid',password},403);
+    assert.equal(blockedLogin.code,'EMAIL_NOT_VERIFIED','La connexion doit être refusée avant vérification de l’e-mail');
+    // Simulation de la vérification (le code est hashé en base, non lisible
+    // par le test) : pose la vérification et redémarre l'essai à cet instant.
+    const { markEmailVerifiedAndStartTrial } = await import('../src/services/emailVerification.js');
+    const [recetteUser] = await adminSchemaDb.select().from(databaseSchema.users)
+      .where(eq(databaseSchema.users.email,'recette@example.invalid')).limit(1);
+    const verifiedNow=new Date();
+    await markEmailVerifiedAndStartTrial(adminSchemaDb,{ user: recetteUser, now: verifiedNow });
+    const [trialSubscription] = await adminSchemaDb.select().from(databaseSchema.abonnements)
+      .where(eq(databaseSchema.abonnements.entrepriseId,signup.user.entrepriseId)).limit(1);
+    assert.ok(
+      Math.abs(Date.parse(trialSubscription.createdAt) - verifiedNow.getTime()) < 60000,
+      'La période d’essai doit commencer à la vérification de l’e-mail',
+    );
+    assert.equal(
+      Math.round((Date.parse(trialSubscription.dateExpiration)-Date.parse(trialSubscription.dateDebut))/86400000),
+      30,
+      'L’essai vérifié doit expirer après 30 jours',
+    );
     const login=await api('/auth-security/login','POST',{email:'recette@example.invalid',password});
     assert.ok(login.session?.id);
     assert.equal(Object.hasOwn(login, 'token'), false, 'Le jeton ne doit pas être retourné au navigateur');
@@ -1521,6 +1542,10 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
       pays:'Togo',
       planId:freeTrialPlan.id,
     },201);
+    // Deuxième entreprise : même exigence de vérification e-mail avant connexion.
+    const [secondUser] = await adminSchemaDb.select().from(databaseSchema.users)
+      .where(eq(databaseSchema.users.email,'second@example.invalid')).limit(1);
+    await markEmailVerifiedAndStartTrial(adminSchemaDb,{ user: secondUser, now: new Date() });
     const secondLogin=await api('/auth-security/login','POST',{email:'second@example.invalid',password:secondPassword});
     assert.ok(secondLogin.session?.id);
     const secondClient=await api('/clients','POST',{
