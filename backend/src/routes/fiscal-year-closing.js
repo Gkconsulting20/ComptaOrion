@@ -10,7 +10,7 @@ import {
   entreprises,
 } from '../schema.js';
 import { generateNumeroEcriture } from '../services/comptabiliteService.js';
-import { calculateFiscalClosing, getFiscalPeriodForYear } from '../services/fiscalYearClosing.js';
+import { calculateFiscalClosing, closeFiscalYear, getFiscalPeriodForYear } from '../services/fiscalYearClosing.js';
 import { extractAuditInfo, logAudit } from '../utils/auditLogger.js';
 import { markClosedFiscalPeriodConflict } from '../services/fiscalPeriodErrors.js';
 
@@ -20,19 +20,6 @@ function fiscalPeriodFor(entreprise, fiscalYear) {
   const start = entreprise.debutAnneeFiscale || `${fiscalYear}-01-01`;
   const end = entreprise.finAnneeFiscale || `${fiscalYear}-12-31`;
   return getFiscalPeriodForYear(start, end, fiscalYear);
-}
-
-function closingReferences(period, revision = 1) {
-  const suffix = revision > 1 ? `-R${revision}` : '';
-  return {
-    close: `CLOTURE-${period.fiscalYear}${suffix}`,
-    opening: `OUVERTURE-${period.exerciceSuivant}${suffix}`
-  };
-}
-
-function dateOnly(value) {
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return String(value || '').slice(0, 10);
 }
 
 async function lockFiscalPeriodWrites(executor, entrepriseId, dateDebut, dateFin) {
@@ -151,37 +138,6 @@ async function loadLedgerRows(executor, entrepriseId, dateFin, excludedEntryId =
   return excludedEntryId
     ? rows.filter((row) => Number(row.ecritureId) !== Number(excludedEntryId))
     : rows;
-}
-
-async function findOrCreateResultAccount(executor, entrepriseId, numero) {
-  let [account] = await executor.select().from(comptesComptables).where(and(
-    eq(comptesComptables.entrepriseId, entrepriseId),
-    eq(comptesComptables.numero, numero)
-  )).limit(1);
-  if (account) return account;
-
-  [account] = await executor.insert(comptesComptables).values({
-    entrepriseId,
-    numero,
-    nom: numero === '120' ? 'Résultat de l’exercice (bénéfice)' : 'Résultat de l’exercice (perte)',
-    type: 'detail',
-    categorie: 'Capitaux propres',
-    actif: true
-  }).returning();
-  return account;
-}
-
-function assertBalanced(lines, debitKey, creditKey, label) {
-  const totals = lines.reduce((sum, line) => ({
-    debit: sum.debit + line[debitKey],
-    credit: sum.credit + line[creditKey]
-  }), { debit: 0, credit: 0 });
-  if (totals.debit !== totals.credit) {
-    throw Object.assign(new Error(
-      `${label} déséquilibrée : débit ${totals.debit} centimes, crédit ${totals.credit} centimes. Vérifiez les soldes avant de clôturer.`
-    ), { statusCode: 409 });
-  }
-  return totals;
 }
 
 function toEntryLines(entrepriseId, ecritureId, lines) {
@@ -482,147 +438,14 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Indiquez une année de début d’exercice valide.' });
     }
 
-    const result = await db.transaction(async (tx) => {
-      const lockKey = `comptaorion:cloture:${entrepriseId}:${fiscalYear}`;
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
-
-      const [entreprise] = await tx.select({
-        debutAnneeFiscale: entreprises.debutAnneeFiscale,
-        finAnneeFiscale: entreprises.finAnneeFiscale
-      }).from(entreprises).where(eq(entreprises.id, entrepriseId)).limit(1);
-      if (!entreprise) throw Object.assign(new Error('Entreprise non trouvée.'), { statusCode: 404 });
-
-      const basePeriod = fiscalPeriodFor(entreprise, fiscalYear);
-      await lockFiscalPeriodWrites(tx, entrepriseId, basePeriod.dateDebut, basePeriod.dateOuvertureSuivante);
-      const period = {
-        ...basePeriod,
-        balanceStartDate: await latestOpeningDate(tx, entrepriseId, basePeriod.dateDebut)
-      };
-      const latestClosure = await findLatestClosure(tx, entrepriseId, fiscalYear);
-      if (latestClosure?.statut === 'ferme') {
-        throw Object.assign(new Error(
-          `L’exercice ${fiscalYear} est déjà fermé. Aucune nouvelle écriture n’a été créée.`
-        ), { statusCode: 409 });
-      }
-      const earlierReopened = await findEarlierReopenedExercise(tx, entrepriseId, fiscalYear);
-      if (earlierReopened) {
-        throw Object.assign(new Error(
-          `Reclôturez d’abord l’exercice ${earlierReopened}, qui a été réouvert, pour rétablir ses soldes d’ouverture.`
-        ), { statusCode: 409 });
-      }
-      const revision = Number(latestClosure?.revision || 0) + 1;
-      const refs = closingReferences(period, revision);
-
-      const today = new Date().toISOString().slice(0, 10);
-      if (period.dateFin > today) {
-        throw Object.assign(new Error(
-          `La période se termine le ${period.dateFin}; elle ne peut pas encore être clôturée.`
-        ), { statusCode: 400 });
-      }
-
-      const excludedOpeningReversal = latestClosure?.statut === 'reouvert'
-        ? latestClosure.ecritureContrepassationOuvertureId
-        : null;
-      const rows = await loadLedgerRows(tx, entrepriseId, period.dateFin, excludedOpeningReversal);
-      const firstPass = calculateFiscalClosing(rows, period);
-      const resultAccount = firstPass.resultatNet === 0
-        ? null
-        : await findOrCreateResultAccount(tx, entrepriseId, firstPass.compteResultatNumero);
-      const summary = calculateFiscalClosing(rows, period, resultAccount);
-      assertBalanced(summary.lignesCloture, 'debitCents', 'creditCents', 'Écriture de clôture');
-      assertBalanced(summary.lignesOuverture, 'debitCents', 'creditCents', 'Bilan d’ouverture');
-
-      const [journalOD] = await tx.select().from(journaux).where(and(
-        eq(journaux.entrepriseId, entrepriseId),
-        eq(journaux.code, 'OD')
-      )).limit(1);
-      const [journalAN] = await tx.select().from(journaux).where(and(
-        eq(journaux.entrepriseId, entrepriseId),
-        eq(journaux.code, 'AN')
-      )).limit(1);
-      if (!journalOD || !journalAN) {
-        throw Object.assign(new Error('Les journaux OD et AN doivent être configurés avant la clôture.'), { statusCode: 400 });
-      }
-
-      const closeEntry = await createEntry(tx, {
-        entrepriseId,
-        journal: journalOD,
-        date: period.dateFin,
-        libelle: `Clôture des comptes de résultat exercice ${fiscalYear}`,
-        numeroPiece: refs.close,
-        userId: req.user?.id || req.userId,
-        lines: summary.lignesCloture
-      });
-      const openingEntry = await createEntry(tx, {
-        entrepriseId,
-        journal: journalAN,
-        date: period.dateOuvertureSuivante,
-        libelle: `Bilan d’ouverture exercice ${period.exerciceSuivant}`,
-        numeroPiece: refs.opening,
-        userId: req.user?.id || req.userId,
-        lines: summary.lignesOuverture
-      });
-
-      const [closureRecord] = await tx.insert(cloturesExercices).values({
-        entrepriseId,
-        exercice: fiscalYear,
-        revision,
-        dateDebut: period.dateDebut,
-        dateFin: period.dateFin,
-        dateOuvertureSuivante: period.dateOuvertureSuivante,
-        statut: 'ferme',
-        ecritureClotureId: closeEntry.entry.id,
-        ecritureOuvertureId: openingEntry.entry.id,
-        fermePar: req.user?.id || req.userId || null,
-        fermeLe: new Date(),
-        updatedAt: new Date(),
-      }).returning();
-
-      await logAudit({
-        ...extractAuditInfo(req),
-        action: 'CLOTURE_EXERCICE',
-        table: 'clotures_exercices',
-        recordId: closureRecord.id,
-        nouvelleValeur: {
-          cloture: closureRecord,
-          annee: fiscalYear,
-          dateDebut: period.dateDebut,
-          dateFin: period.dateFin,
-          resultatNet: summary.resultatNet,
-          typeResultat: summary.typeResultat,
-          compteResultat: summary.compteResultatNumero,
-          ecritureCloture: closeEntry.entry.numeroEcriture,
-          ecritureOuverture: openingEntry.entry.numeroEcriture
-        },
-        description: `Clôture de l’exercice ${fiscalYear} et ouverture de ${period.exerciceSuivant}`,
-        executor: tx,
-        required: true
-      });
-
-      return {
-        success: true,
-        message: `Exercice ${fiscalYear} clôturé et exercice ${period.exerciceSuivant} ouvert.`,
-        details: {
-          revision,
-          dateDebut: period.dateDebut,
-          dateFin: period.dateFin,
-          dateOuvertureSuivante: period.dateOuvertureSuivante,
-          resultatNet: summary.resultatNet,
-          typeResultat: summary.typeResultat,
-          compteResultat: summary.compteResultatNumero,
-          ecritureCloture: {
-            numero: closeEntry.entry.numeroEcriture,
-            lignes: closeEntry.lineCount
-          },
-          ecritureOuverture: {
-            numero: openingEntry.entry.numeroEcriture,
-            lignes: openingEntry.lineCount,
-            totalDebit: summary.totalDebitOuvertureCents / 100,
-            totalCredit: summary.totalCreditOuvertureCents / 100
-          }
-        }
-      };
-    });
+    // La clôture elle-même vit dans services/fiscalYearClosing.js
+    // (closeFiscalYear) : même code pour la route et pour le seed démo.
+    const result = await db.transaction(async (tx) => closeFiscalYear(tx, {
+      entrepriseId,
+      fiscalYear,
+      userId: req.user?.id || req.userId,
+      audit: { ...extractAuditInfo(req), required: true },
+    }));
 
     return res.json(result);
   } catch (error) {

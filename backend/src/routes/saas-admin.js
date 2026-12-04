@@ -6,6 +6,7 @@ import {
   listPurgeCandidates,
   purgeExpiredTrials,
 } from '../services/trialLifecycle.js';
+import { getPoolStatus, refillDemoPool, DEMO_POOL_TARGET } from '../services/demoPool.js';
 import { runtimeContext } from '../runtime-context.js';
 import bcrypt from 'bcryptjs';
 import {
@@ -288,6 +289,31 @@ router.get('/demos', async (req, res) => {
     .where(eq(entreprises.isDemo, true))
     .orderBy(desc(entreprises.createdAt));
     res.json(demos);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Pool des démos instantanées (3 déc. 2026) : statut du stock de démos
+// pré-créées et remplissage manuel (l'admin déclenche la création des
+// démos manquantes ; un cron nocturne est prévu via le script
+// backend/scripts/refill-demo-pool.js).
+router.get('/demo-pool', async (req, res) => {
+  try {
+    const status = await getPoolStatus();
+    res.json({ ...status, cible: DEMO_POOL_TARGET });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/demo-pool/refill', async (req, res) => {
+  try {
+    const target = Number(req.body?.target);
+    const result = await refillDemoPool({
+      target: Number.isSafeInteger(target) && target > 0 ? Math.min(target, 20) : undefined,
+    });
+    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

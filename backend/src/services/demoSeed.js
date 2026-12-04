@@ -1,14 +1,26 @@
 // Seed de l'entreprise de démonstration publique — ComptaOrion.
 // Étude : ~/workspace/demo-mode-design-2026-11-27.md (§4.2, §4.5).
 //
+// Exercice complet janvier–décembre 2025 à dates FIXES (décision de Cap,
+// 3 déc. 2026 : l'année 2025 pour pouvoir clôturer), clôturé en fin de
+// seed (écriture de clôture + bilan d'ouverture 2026). Cycle mensuel :
+// commande → réception → facture fournisseur → paiement ; facture client
+// → sortie de stock (CMUP) → encaissement ; déclaration TVA mensuelle
+// payée par virement ; rapprochements bancaires en juin et décembre ;
+// inventaires tournants trimestriels (dont 2 écarts réels).
+//
 // Règles :
-// - dates relatives à `now` (30 derniers jours glissants), jamais de dates fixes ;
+// - dates fixes en 2025, jamais de dates relatives ;
 // - montants FCFA réalistes, noms fictifs togolais, adresses marquées « (démo) » ;
 // - tous les numéros via documentNumbering.js / les helpers du projet ;
 // - identifiants globalement uniques préfixés DEMO-<entrepriseId>-… ;
 // - chaque document passe par les services métier (écritures automatiques),
 //   jamais d'insert direct dans `factures`/`ecritures` sans l'écriture ;
-// - ne pas clôturer l'exercice ; TVA 18 % ; plan SYSCOHADA complet.
+// - chaque mouvement de stock porte son entrepot_id (lot du 4 déc. 2026) ;
+// - les achats référencent toujours un bon de réception (BR-…) ;
+// - les ajustements passent par de vrais inventaires tournants
+//   (INV-2025-000NNN, même format que services/stockMovement.js) ;
+// - TVA 18 % ; plan SYSCOHADA complet.
 //
 // L'exercice est équilibré par construction : chaque écriture est créée par
 // createEcritureComptable, qui refuse une écriture déséquilibrée.
@@ -28,6 +40,7 @@ import {
   categoriesDepenses, depenses, approvalsDepenses, remboursementsEmployes,
   employes, declarationsFiscales, parametresFiscaux,
   inventairesTournants, lignInventairesTournants,
+  ecritures, lignesEcritures,
 } from '../schema.js';
 import { initializeSyscohadaForEnterprise } from './syscohadaService.js';
 import { ACCOUNTING_ACCOUNT_ROLES } from './accountingAccountMappings.js';
@@ -40,6 +53,7 @@ import {
   createEcritureFactureAchat, createEcriturePaiementFournisseur, createEcritureCoutVente,
   createEcritureOuvertureStock, createEcritureReception, createEcritureAvoirClient,
   createEcritureChargeNoteFrais, createEcritureDepense, createEcriturePaiementImpot,
+  createEcritureEncaissementCheque,
 } from './comptabiliteService.js';
 import {
   ensureOpeningValuationLayer, createStockValuationLayer, consumeStockValuation,
@@ -48,17 +62,36 @@ import {
 import { generateCreditNoteNumber } from './creditNoteNumbering.js';
 import { DEMO_SUBSCRIPTION_NOTE } from './demoGuard.js';
 import { deleteEnterpriseData } from './trialLifecycle.js';
+import { closeFiscalYear } from './fiscalYearClosing.js';
+import { calculerBilan, findLatestActiveOpening } from './bilanService.js';
 
 export const DEMO_COMPANY_NAME = 'Entreprise de démonstration';
 export const DEMO_TVA_RATE = 18;
+export const DEMO_FISCAL_YEAR = 2025;
 
 // ---------------------------------------------------------------------------
-// Utilitaires de dates / montants
+// Utilitaires de dates / montants (exercice 2025 à dates fixes)
 // ---------------------------------------------------------------------------
 
-function isoDaysAgo(daysAgo) {
-  const date = new Date(Date.now() - Number(daysAgo) * 24 * 60 * 60 * 1000);
-  return date.toISOString().slice(0, 10);
+/** Date fixe de l'exercice : D(3, 5) = '2025-03-05'. */
+function D(mois, jour) {
+  return `2025-${String(mois).padStart(2, '0')}-${String(jour).padStart(2, '0')}`;
+}
+
+function lastDayOfMonth(mois) {
+  return new Date(Date.UTC(2025, mois, 0)).toISOString().slice(0, 10);
+}
+
+function monthRange(mois) {
+  return {
+    debut: D(mois, 1),
+    fin: lastDayOfMonth(mois),
+    periode: `2025-${String(mois).padStart(2, '0')}`,
+  };
+}
+
+function yearOf(dateStr) {
+  return Number(String(dateStr).slice(0, 4));
 }
 
 function addDays(isoDate, days) {
@@ -67,26 +100,36 @@ function addDays(isoDate, days) {
   return date.toISOString().slice(0, 10);
 }
 
-function previousMonthRange() {
-  const now = new Date();
-  const firstThisMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const firstPrevMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  return {
-    debut: firstPrevMonth.toISOString().slice(0, 10),
-    fin: new Date(firstThisMonth.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-    periode: `${firstPrevMonth.getUTCFullYear()}-${String(firstPrevMonth.getUTCMonth() + 1).padStart(2, '0')}`,
-  };
-}
-
 const fmt2 = (value) => Number(value).toFixed(2);
 const tvaOf = (ht) => Math.round(Number(ht) * DEMO_TVA_RATE) / 100;
 
 // ---------------------------------------------------------------------------
-// Numérotation (mêmes règles que les routes)
+// Plan de l'exercice 2025 (quantités et prix — le CMUP est exercé par des
+// prix d'achat variables d'un mois à l'autre)
 // ---------------------------------------------------------------------------
 
-async function nextFactureNumber(tx, entrepriseId) {
-  const annee = new Date().getFullYear();
+const PRIX_ACHAT_2025 = {
+  riz: [17500, 18000, 18500, 17800, 19000, 18200, 18800, 19500, 18600, 19200, 18900, 19800],
+  huile: [6200, 6500, 6800, 6400, 7000, 6600, 6900, 7100, 6700, 7000, 6800, 7100],
+  ciment: [3600, 3700, 3800, 3900, 4000, 4100, 3700, 3800, 4100, 3900, 4000, 4200],
+};
+const QTE_ACHAT = { riz: 14, huile: 11, ciment: 10 };
+const QTE_VENTE_RIZ = [12, 10, 12, 10, 12, 10, 12, 10, 12, 10, 12, 10];
+const QTE_VENTE_HUILE = 10;
+const QTE_VENTE_CIMENT = [10, 8, 10, 8, 10, 8, 10, 8, 10, 8, 10, 8];
+const PRIX_VENTE = { riz: 25000, huile: 9000, ciment: 5000 };
+// Modes de paiement par mois (1..12) — tous les modes sont couverts :
+// espèces, virement, mobile_money, carte_bancaire, chèque (×2 : juin
+// encaissé en juillet, octobre encore en attente à la clôture).
+const MODE_CLIENT_A = ['virement', 'especes', 'mobile_money', 'carte_bancaire', 'virement', 'cheque', 'virement', 'especes', 'mobile_money', 'carte_bancaire', 'virement', 'especes'];
+const MODE_CLIENT_B = ['especes', 'virement', 'mobile_money', 'virement', 'especes', 'virement', 'mobile_money', 'carte_bancaire', 'virement', 'cheque', 'especes', 'virement'];
+const MODE_FOURNISSEUR = ['virement', 'especes', 'mobile_money', 'carte_bancaire', 'virement', 'mobile_money', 'mobile_money', 'especes', 'virement', 'carte_bancaire', 'mobile_money', 'virement'];
+
+// ---------------------------------------------------------------------------
+// Numérotation (mêmes règles que les routes — année du document, 2025)
+// ---------------------------------------------------------------------------
+
+async function nextFactureNumber(tx, entrepriseId, annee) {
   const [last] = await tx.select({ numeroFacture: factures.numeroFacture })
     .from(factures)
     .where(and(
@@ -103,8 +146,7 @@ async function nextFactureNumber(tx, entrepriseId) {
   return `FACT-${annee}-${entrepriseId}-${String(numero).padStart(4, '0')}`;
 }
 
-async function nextDevis(tx, entrepriseId) {
-  const annee = new Date().getFullYear();
+async function nextDevis(tx, entrepriseId, annee) {
   const [last] = await tx.select({ numeroDevis: devis.numeroDevis })
     .from(devis)
     .where(eq(devis.entrepriseId, entrepriseId))
@@ -113,8 +155,7 @@ async function nextDevis(tx, entrepriseId) {
   return nextDevisNumber(entrepriseId, last?.numeroDevis, annee);
 }
 
-async function nextCommandeAchat(tx, entrepriseId) {
-  const annee = new Date().getFullYear();
+async function nextCommandeAchat(tx, entrepriseId, annee) {
   const [last] = await tx.select({ numeroCommande: commandesAchat.numeroCommande })
     .from(commandesAchat)
     .where(eq(commandesAchat.entrepriseId, entrepriseId))
@@ -123,8 +164,7 @@ async function nextCommandeAchat(tx, entrepriseId) {
   return nextCommandeAchatNumber(entrepriseId, last?.numeroCommande, annee);
 }
 
-async function nextFactureAchat(tx, entrepriseId) {
-  const annee = new Date().getFullYear();
+async function nextFactureAchat(tx, entrepriseId, annee) {
   const rows = await tx.select({ numeroFacture: facturesAchat.numeroFacture })
     .from(facturesAchat)
     .where(eq(facturesAchat.entrepriseId, entrepriseId));
@@ -207,6 +247,20 @@ async function addTresorerie(tx, entrepriseId, {
   return row;
 }
 
+/** Mouvement de stock par entrepôt (les deux tables restent cohérentes :
+ *  produits.quantite (globale) et stock_par_entrepot (par entrepôt). */
+async function updateStockEntrepot(tx, entrepriseId, produitId, entrepotId, delta) {
+  await tx.update(stockParEntrepot).set({
+    quantitePresente: sql`${stockParEntrepot.quantitePresente} + ${delta}`,
+    quantiteDisponible: sql`${stockParEntrepot.quantiteDisponible} + ${delta}`,
+    updatedAt: new Date(),
+  }).where(and(
+    eq(stockParEntrepot.entrepriseId, entrepriseId),
+    eq(stockParEntrepot.produitId, produitId),
+    eq(stockParEntrepot.entrepotId, entrepotId),
+  ));
+}
+
 // ---------------------------------------------------------------------------
 // Ventes
 // ---------------------------------------------------------------------------
@@ -218,7 +272,7 @@ async function createInvoice(tx, entrepriseId, userId, {
     sum + Number(item.quantite) * Number(item.prixUnitaire) * (1 - Number(item.remise || 0) / 100), 0);
   const totalTVA = tvaOf(totalHT);
   const totalTTC = Math.round((totalHT + totalTVA) * 100) / 100;
-  const numeroFacture = await nextFactureNumber(tx, entrepriseId);
+  const numeroFacture = await nextFactureNumber(tx, entrepriseId, yearOf(dateFacture));
   const [facture] = await tx.insert(factures).values({
     entrepriseId, numeroFacture, clientId: client.id, statut,
     dateFacture, dateEcheance: addDays(dateFacture, client.delaiPaiement ?? 30),
@@ -233,16 +287,24 @@ async function createInvoice(tx, entrepriseId, userId, {
   })));
   // Comme la route POST /api/factures : l'écriture de vente est passée dès la
   // création, même en brouillon (une annulation la contre-passe ensuite).
+  // Et comme la route : le solde du client augmente du TTC.
   const ecriture = await createEcritureFactureVente({
     entrepriseId, clientId: client.id, numeroFacture, dateFacture,
     clientNom: client.nom, totalHT, totalTVA, totalTTC, executor: tx,
   });
   if (!ecriture) throw new Error('Écriture de facture de vente impossible (comptes collectifs manquants).');
+  await tx.update(clients).set({
+    soldeDu: sql`${clients.soldeDu} + ${totalTTC}`, updatedAt: new Date(),
+  }).where(eq(clients.id, client.id));
   return { ...facture, totalHT, totalTVA, totalTTC };
 }
 
-/** Transition brouillon → envoyée : sortie de stock + CMUP (comme PUT /factures). */
-async function fulfillInvoice(tx, entrepriseId, userId, facture) {
+/**
+ * Transition brouillon → envoyée : sortie de stock + CMUP (comme PUT /factures).
+ * La vente part de l'entrepôt indiqué : le mouvement porte son entrepot_id
+ * (lot du 4 déc. 2026) et le stock par entrepôt est décrémenté.
+ */
+async function fulfillInvoice(tx, entrepriseId, userId, facture, entrepotId) {
   const items = await tx.select().from(factureItems)
     .where(and(eq(factureItems.factureId, facture.id), eq(factureItems.entrepriseId, entrepriseId)));
   let totalCMV = 0;
@@ -268,11 +330,12 @@ async function fulfillInvoice(tx, entrepriseId, userId, facture) {
     await tx.insert(mouvementsStock).values({
       entrepriseId, produitId: item.produitId, type: 'sortie', quantite: quantity,
       prixUnitaire: Number(item.prixUnitaire), reference: `Facture ${facture.numeroFacture}`,
-      notes: `Vente client - Facture ${facture.numeroFacture}`, userId,
+      notes: `Vente client - Facture ${facture.numeroFacture}`, userId, entrepotId,
     });
     await tx.update(produits).set({
       quantite: sql`${produits.quantite} - ${quantity}`, updatedAt: new Date(),
     }).where(and(eq(produits.id, item.produitId), eq(produits.entrepriseId, entrepriseId)));
+    await updateStockEntrepot(tx, entrepriseId, item.produitId, entrepotId, -quantity);
   }
   await createEcritureCoutVente({
     entrepriseId, numeroFacture: facture.numeroFacture, dateFacture: facture.dateFacture,
@@ -298,6 +361,9 @@ async function payInvoice(tx, entrepriseId, userId, facture, client, {
     montantPaye: fmt2(nouveauMontantPaye), soldeRestant: fmt2(Math.max(0, nouveauSolde)),
     statut: nouveauStatut, updatedAt: new Date(),
   }).where(eq(factures.id, facture.id));
+  await tx.update(clients).set({
+    soldeDu: sql`${clients.soldeDu} - ${Number(montant)}`, updatedAt: new Date(),
+  }).where(eq(clients.id, client.id));
   if (compteBancaireId) {
     await addTresorerie(tx, entrepriseId, {
       compteBancaireId, type: 'encaissement', montant, dateTransaction: datePaiement,
@@ -315,6 +381,68 @@ async function payInvoice(tx, entrepriseId, userId, facture, client, {
   return { ...facture, montantPaye: nouveauMontantPaye, soldeRestant: Math.max(0, nouveauSolde), statut: nouveauStatut };
 }
 
+/**
+ * Paiement client par chèque (réplique de POST /factures, mode 'cheque') :
+ * statutCheque 'en_attente', écriture D 5112 / C 411, AUCUN mouvement de
+ * trésorerie à ce stade (l'argent n'est pas encore en banque).
+ */
+async function payInvoiceByCheque(tx, entrepriseId, userId, facture, client, {
+  montant, reference, datePaiement,
+}) {
+  if (!String(reference || '').trim()) throw new Error('Un chèque exige une référence (démo).');
+  const [paiement] = await tx.insert(paiements).values({
+    entrepriseId, factureId: facture.id, clientId: client.id, montant: fmt2(montant),
+    modePaiement: 'cheque', reference, datePaiement, userId,
+    statutCheque: 'en_attente', compteBancaireId: null, dateEncaissementCheque: null,
+  }).returning();
+  const nouveauMontantPaye = Number(facture.montantPaye || 0) + Number(montant);
+  const nouveauSolde = Number(facture.totalTTC) - nouveauMontantPaye;
+  const nouveauStatut = nouveauSolde <= 0.01 ? 'payee' : 'envoyee';
+  await tx.update(factures).set({
+    montantPaye: fmt2(nouveauMontantPaye), soldeRestant: fmt2(Math.max(0, nouveauSolde)),
+    statut: nouveauStatut, updatedAt: new Date(),
+  }).where(eq(factures.id, facture.id));
+  await tx.update(clients).set({
+    soldeDu: sql`${clients.soldeDu} - ${Number(montant)}`, updatedAt: new Date(),
+  }).where(eq(clients.id, client.id));
+  const ecriture = await createEcriturePaiementClient({
+    entrepriseId, clientId: client.id, reference, datePaiement,
+    clientNom: client.nom, montant, modePaiement: 'cheque',
+    compteBancaireId: null, executor: tx,
+  });
+  if (!ecriture) throw new Error('Écriture d’encaissement par chèque impossible (démo).');
+  return {
+    facture: { ...facture, montantPaye: nouveauMontantPaye, soldeRestant: Math.max(0, nouveauSolde), statut: nouveauStatut },
+    paiement,
+  };
+}
+
+/**
+ * Encaissement d'un chèque (réplique de POST /paiements/:id/encaisser-cheque) :
+ * écriture D 521 / C 5112, mouvement de trésorerie, statut 'encaisse' +
+ * date d'encaissement sur le paiement.
+ */
+async function encaisserCheque(tx, entrepriseId, userId, paiement, {
+  dateEncaissement, compteBancaireId,
+}) {
+  await createEcritureEncaissementCheque({
+    entrepriseId, reference: paiement.reference || `CHEQUE-${paiement.id}`,
+    dateEncaissement, montant: Number(paiement.montant),
+    compteBancaireId, sourceId: paiement.id, executor: tx,
+  });
+  const [updated] = await tx.update(paiements).set({
+    statutCheque: 'encaisse', compteBancaireId, dateEncaissementCheque: dateEncaissement,
+  }).where(eq(paiements.id, paiement.id)).returning();
+  await addTresorerie(tx, entrepriseId, {
+    compteBancaireId, type: 'encaissement', montant: Number(paiement.montant),
+    dateTransaction: dateEncaissement, categorie: 'Encaissement chèque client',
+    description: `Encaissement du chèque ${paiement.reference || paiement.id}`,
+    numeroPiece: paiement.reference || `CHEQUE-${paiement.id}`,
+    modePaiement: 'cheque', userId,
+  });
+  return updated;
+}
+
 // ---------------------------------------------------------------------------
 // Achats
 // ---------------------------------------------------------------------------
@@ -327,7 +455,7 @@ async function createPurchaseInvoice(tx, entrepriseId, userId, {
     sum + Number(item.quantite) * Number(item.prixUnitaire) * (1 - Number(item.remise || 0) / 100), 0);
   const totalTVA = tvaOf(totalHT);
   const totalTTC = Math.round((totalHT + totalTVA) * 100) / 100;
-  const numeroFacture = await nextFactureAchat(tx, entrepriseId);
+  const numeroFacture = await nextFactureAchat(tx, entrepriseId, yearOf(dateFacture));
   const [facture] = await tx.insert(facturesAchat).values({
     entrepriseId, numeroFacture, numeroFactureFournisseur, fournisseurId: fournisseur.id,
     commandeId, statut: 'brouillon', dateFacture,
@@ -347,46 +475,65 @@ async function createPurchaseInvoice(tx, entrepriseId, userId, {
 }
 
 /**
- * Validation d'une facture fournisseur (réplique de PUT /achats/factures/:id/valider
- * pour le cas sans réception rapprochée, et du cas « réception déjà enregistrée »
- * avec montantPending pour solder le 408). L'écriture est passée, le stock est
- * entré une seule fois, le solde fournisseur est mis à jour.
+ * Réception de marchandises (réplique de POST /receptions) : le bon de
+ * réception porte le numéro BR-AAAA-000NNN dérivé de son id, chaque
+ * mouvement d'entrée référence ce BR et porte son entrepot_id (lot du
+ * 4 déc. 2026), le stock entre une seule fois (produits + stock par
+ * entrepôt + couches de valorisation) et l'écriture D 31 / C 408 est passée.
+ */
+async function createReception(tx, entrepriseId, userId, {
+  fournisseur, commandeId = null, dateReception, entrepotId, items, notes = null,
+}) {
+  const totalHT = items.reduce((sum, item) => sum + Number(item.quantite) * Number(item.prixUnitaire), 0);
+  const [bon] = await tx.insert(bonsReception).values({
+    entrepriseId, numero: null, fournisseurId: fournisseur.id,
+    dateReception, statut: 'validee', entrepotId, commandeAchatId: commandeId,
+    totalHT: fmt2(totalHT), notes, userId,
+  }).returning();
+  const numero = `BR-${yearOf(dateReception)}-${String(bon.id).padStart(6, '0')}`;
+  await tx.update(bonsReception).set({ numero }).where(eq(bonsReception.id, bon.id));
+  for (const item of items) {
+    const [ligne] = await tx.insert(lignesReception).values({
+      entrepriseId, bonReceptionId: bon.id, produitId: item.produit.id,
+      quantiteCommandee: String(item.quantite), quantiteRecue: String(item.quantite),
+      prixUnitaireEstime: fmt2(item.prixUnitaire),
+    }).returning();
+    const [movement] = await tx.insert(mouvementsStock).values({
+      entrepriseId, produitId: item.produit.id, type: 'entree', quantite: String(item.quantite),
+      prixUnitaire: fmt2(item.prixUnitaire), reference: numero, entrepotId,
+      notes: `Réception ${numero} — ${fournisseur.raisonSociale} (démo)`, userId,
+    }).returning();
+    await tx.update(lignesReception).set({ mouvementStockId: movement.id })
+      .where(eq(lignesReception.id, ligne.id));
+    const itemCost = Number(item.quantite) * Number(item.prixUnitaire);
+    await createStockValuationLayer(tx, {
+      entrepriseId, produitId: item.produit.id, mouvementId: movement.id,
+      quantity: item.quantite, totalCost: itemCost, unitCost: Number(item.prixUnitaire),
+      productSnapshot: item.produit, ensureOpening: false,
+    });
+    await tx.update(produits).set({
+      quantite: sql`${produits.quantite} + ${item.quantite}`, updatedAt: new Date(),
+    }).where(eq(produits.id, item.produit.id));
+    await updateStockEntrepot(tx, entrepriseId, item.produit.id, entrepotId, Number(item.quantite));
+  }
+  const ecritureReception = await createEcritureReception({
+    entrepriseId, receptionNumero: numero, dateReception,
+    fournisseurNom: fournisseur.raisonSociale, totalHT, executor: tx,
+  });
+  await tx.update(bonsReception).set({ ecritureStockId: ecritureReception?.id || null })
+    .where(eq(bonsReception.id, bon.id));
+  return { ...bon, numero };
+}
+
+/**
+ * Validation d'une facture fournisseur (réplique de PUT /achats/factures/:id/valider).
+ * Le stock est déjà entré par la réception (jamais deux fois) : la facture
+ * solde le 408 (montantPending = HT des marchandises réceptionnées).
+ * Pour les achats de services (aucune marchandise), montantPending = 0.
  */
 async function validatePurchaseInvoice(tx, entrepriseId, userId, facture, fournisseur, {
-  montantStockDirect = 0, montantPending = 0, withStockEntry = false,
+  montantStockDirect = 0, montantPending = 0,
 } = {}) {
-  const items = await tx.select().from(factureAchatItems)
-    .where(and(eq(factureAchatItems.factureId, facture.id), eq(factureAchatItems.entrepriseId, entrepriseId)));
-  if (withStockEntry) {
-    for (const item of items.filter((i) => i.produitId)) {
-      const [product] = await tx.select().from(produits)
-        .where(and(eq(produits.id, item.produitId), eq(produits.entrepriseId, entrepriseId)))
-        .for('update').limit(1);
-      await ensureOpeningValuationLayer(tx, {
-        entrepriseId, produitId: product.id, productSnapshot: product,
-      });
-      const [movement] = await tx.insert(mouvementsStock).values({
-        entrepriseId, produitId: product.id, type: 'entree', quantite: item.quantite,
-        prixUnitaire: item.prixUnitaire, reference: `Facture ${facture.numeroFacture}`,
-        notes: `Réception depuis facture fournisseur ${facture.numeroFactureFournisseur || facture.numeroFacture}`,
-        userId,
-      }).returning();
-      const itemCost = Math.max(0, Number(item.totalLigne) || 0);
-      await createStockValuationLayer(tx, {
-        entrepriseId, produitId: product.id, mouvementId: movement.id,
-        quantity: item.quantite, totalCost: itemCost,
-        unitCost: Number(item.quantite) > 0 ? itemCost / Number(item.quantite) : Number(item.prixUnitaire),
-        productSnapshot: product, ensureOpening: false,
-      });
-      await tx.update(factureAchatItems).set({
-        coutUnitaireFinal: Number(item.quantite) > 0 ? (itemCost / Number(item.quantite)).toFixed(4) : '0.0000',
-        mouvementStockId: movement.id,
-      }).where(eq(factureAchatItems.id, item.id));
-      await tx.update(produits).set({
-        quantite: sql`${produits.quantite} + ${item.quantite}`, updatedAt: new Date(),
-      }).where(and(eq(produits.id, product.id), eq(produits.entrepriseId, entrepriseId)));
-    }
-  }
   const ecriture = await createEcritureFactureAchat({
     entrepriseId, numeroFacture: facture.numeroFacture, dateFacture: facture.dateFacture,
     fournisseurNom: fournisseur.raisonSociale, totalHT: facture.totalHT,
@@ -436,6 +583,64 @@ async function paySupplier(tx, entrepriseId, userId, facture, fournisseur, {
   });
   if (!ecriture) throw new Error('Écriture de paiement fournisseur impossible (démo).');
   return { ...facture, montantPaye: nouveauMontantPaye, soldeRestant: Math.max(0, nouveauSolde), statut: nouveauStatut };
+}
+
+/** Avoir client sur retour de marchandises (réplique de la route avoirs). */
+async function createAvoirRetour(tx, entrepriseId, userId, facture, client, produit, {
+  quantite, dateAvoir, entrepotId, motif,
+}) {
+  const items = await tx.select().from(factureItems)
+    .where(and(eq(factureItems.factureId, facture.id), eq(factureItems.entrepriseId, entrepriseId)));
+  const factureItem = items.find((i) => i.produitId === produit.id);
+  if (!factureItem) throw new Error(`Ligne ${produit.nom} introuvable sur la facture ${facture.numeroFacture}.`);
+  const avoirHT = Number(quantite) * Number(factureItem.prixUnitaire);
+  const avoirTVA = Math.round((avoirHT / Number(facture.totalHT)) * Number(facture.totalTVA));
+  const avoirTTC = avoirHT + avoirTVA;
+  const coutStockAvoir = Number(quantite) * Number(factureItem.coutUnitaireCMV || produit.coutMoyen || 0);
+  const numeroAvoir = await generateCreditNoteNumber(tx, {
+    entrepriseId, type: 'client', dateAvoir,
+  });
+  const [noteCredit] = await tx.insert(notesCredit).values({
+    entrepriseId, type: 'client', ...numeroAvoir, clientId: client.id,
+    factureId: facture.id, dateAvoir, montantHT: fmt2(avoirHT),
+    montantTVA: fmt2(avoirTVA), montantTTC: fmt2(avoirTTC), soldeRestant: fmt2(avoirTTC),
+    motif, statut: 'validee', userId,
+  }).returning();
+  const [mouvementRetour] = await tx.insert(mouvementsStock).values({
+    entrepriseId, produitId: produit.id, type: 'entree', quantite: String(quantite),
+    prixUnitaire: (coutStockAvoir / Number(quantite)).toFixed(4), reference: noteCredit.numero,
+    notes: `Retour client lié à la facture ${facture.numeroFacture}`, userId, entrepotId,
+  }).returning();
+  await createStockValuationLayer(tx, {
+    entrepriseId, produitId: produit.id, mouvementId: mouvementRetour.id,
+    quantity: quantite, totalCost: coutStockAvoir, unitCost: coutStockAvoir / Number(quantite),
+    productSnapshot: produit,
+  });
+  await tx.update(produits).set({
+    quantite: sql`${produits.quantite} + ${quantite}`, updatedAt: new Date(),
+  }).where(eq(produits.id, produit.id));
+  await updateStockEntrepot(tx, entrepriseId, produit.id, entrepotId, Number(quantite));
+  await updateProductAverageCost(tx, entrepriseId, produit.id);
+  await tx.insert(notesCreditItems).values({
+    entrepriseId, noteCreditId: noteCredit.id, factureItemId: factureItem.id,
+    produitId: produit.id, description: produit.nom, quantite: String(quantite),
+    prixUnitaire: Number(factureItem.prixUnitaire).toFixed(4), totalHT: fmt2(avoirHT),
+    montantTVA: fmt2(avoirTVA), coutStock: fmt2(coutStockAvoir), mouvementStockId: mouvementRetour.id,
+  });
+  await tx.update(factures).set({
+    soldeRestant: fmt2(Math.max(0, Number(facture.soldeRestant || 0) - avoirTTC)),
+    updatedAt: new Date(),
+  }).where(eq(factures.id, facture.id));
+  await tx.update(clients).set({
+    soldeDu: sql`${clients.soldeDu} - ${avoirTTC}`, updatedAt: new Date(),
+  }).where(eq(clients.id, client.id));
+  await createEcritureAvoirClient({
+    entrepriseId, clientId: client.id, numeroAvoir: noteCredit.numero,
+    dateAvoir, clientNom: client.nom, totalHT: avoirHT,
+    totalTVA: avoirTVA, totalTTC: avoirTTC, coutStock: coutStockAvoir,
+    sourceId: noteCredit.id, executor: tx,
+  });
+  return noteCredit;
 }
 
 // ---------------------------------------------------------------------------
@@ -550,42 +755,169 @@ async function calculerTvaSeed(tx, entrepriseId, dateDebut, dateFin) {
   return { tvaCollectee, tvaDeductible, tvaADecaisser: tvaCollectee - tvaDeductible };
 }
 
+/**
+ * Déclaration TVA du mois, déclarée et payée par virement le 10 du mois
+ * suivant (28 décembre pour décembre, avant la clôture).
+ */
+async function createTvaDeclaration(tx, entrepriseId, userId, banque, mois) {
+  const range = monthRange(mois);
+  const tva = await calculerTvaSeed(tx, entrepriseId, range.debut, range.fin);
+  const dateDeclaration = mois === 12 ? D(12, 28) : D(mois + 1, 10);
+  const referencePaiement = `DEMO-PAIEMENT-TVA-2025-${String(mois).padStart(2, '0')}`;
+  const [declaration] = await tx.insert(declarationsFiscales).values({
+    entrepriseId, type: 'tva', periode: range.periode,
+    montant: fmt2(tva.tvaADecaisser), statut: 'payée',
+    numeroDeclaration: `DEMO-OTR-2025-${String(mois).padStart(2, '0')}-001`,
+    dateDeclaration,
+    dateSoumission: new Date(`${dateDeclaration}T09:00:00.000Z`),
+    datePaiement: new Date(`${dateDeclaration}T09:30:00.000Z`),
+    referencePaiement,
+    notes: JSON.stringify({
+      version: 1, pays: 'togo', dateDebut: range.debut, dateFin: range.fin,
+      source: 'écritures comptables validées (démo)',
+      tvaCollectee: tva.tvaCollectee, tvaDeductible: tva.tvaDeductible,
+      tvaADecaisser: tva.tvaADecaisser,
+    }),
+  }).returning();
+  if (tva.tvaADecaisser > 0) {
+    await createEcriturePaiementImpot({
+      entrepriseId, reference: referencePaiement, datePaiement: dateDeclaration,
+      typeImpot: 'tva', montant: tva.tvaADecaisser, periode: range.periode,
+      modePaiement: 'virement', compteBancaireId: banque.id, executor: tx,
+    });
+    await addTresorerie(tx, entrepriseId, {
+      compteBancaireId: banque.id, type: 'decaissement', montant: tva.tvaADecaisser,
+      dateTransaction: dateDeclaration, categorie: 'Impôt',
+      description: `Paiement TVA ${range.periode} (démo)`, tiersNom: 'OTR Togo',
+      numeroPiece: referencePaiement, modePaiement: 'virement', userId,
+    });
+  }
+  return { declaration, ...tva };
+}
+
+// ---------------------------------------------------------------------------
+// Rapprochement bancaire
+// ---------------------------------------------------------------------------
+
+async function createRapprochement(tx, entrepriseId, userId, banque, {
+  dateDebut, dateFin, dateRapprochement, statut = 'valide', notes = null,
+}) {
+  const toutes = await tx.select().from(transactionsTresorerie).where(and(
+    eq(transactionsTresorerie.entrepriseId, entrepriseId),
+    eq(transactionsTresorerie.compteBancaireId, banque.id),
+    sql`${transactionsTresorerie.dateTransaction} <= ${dateFin}`,
+  ));
+  let solde = Number(banque.soldeInitial || 0);
+  for (const row of toutes) {
+    solde += row.type === 'encaissement' ? Number(row.montant) : -Number(row.montant);
+  }
+  const [rapprochement] = await tx.insert(rapprochementsBancaires).values({
+    entrepriseId, compteBancaireId: banque.id, dateRapprochement,
+    dateDebut, dateFin, soldeReleve: fmt2(solde), soldeComptable: fmt2(solde),
+    ecart: '0', statut, notes, userId,
+  }).returning();
+  const aMarquer = toutes.filter((row) =>
+    row.dateTransaction >= dateDebut && row.dateTransaction <= dateFin);
+  for (const row of aMarquer) {
+    await tx.update(transactionsTresorerie).set({
+      rapproche: true, rapprochementId: rapprochement.id,
+    }).where(eq(transactionsTresorerie.id, row.id));
+  }
+  return rapprochement;
+}
+
+// ---------------------------------------------------------------------------
+// Inventaire tournant (lot du 4 déc. 2026 : vrai inventaire INV-2025-000NNN,
+// mouvements d'ajustement avec entrepot_id — jamais de fausse référence)
+// ---------------------------------------------------------------------------
+
+async function applyInventory(tx, entrepriseId, userId, {
+  entrepotId, dateInventaire, counts, notes = null,
+}) {
+  const [inventaire] = await tx.insert(inventairesTournants).values({
+    entrepriseId, entrepotId, dateDebut: dateInventaire, dateFin: dateInventaire,
+    statut: 'valide', userId,
+  }).returning();
+  const numero = `INV-${yearOf(dateInventaire)}-${String(inventaire.id).padStart(6, '0')}`;
+  await tx.update(inventairesTournants).set({ numero }).where(eq(inventairesTournants.id, inventaire.id));
+  for (const count of counts) {
+    const ecart = Number(count.quantiteComptee) - Number(count.quantiteSysteme);
+    await tx.insert(lignInventairesTournants).values({
+      inventaireId: inventaire.id, produitId: count.produit.id,
+      quantiteSysteme: String(count.quantiteSysteme), quantiteComptee: String(count.quantiteComptee),
+      ecart: String(ecart),
+    });
+    if (ecart === 0) continue;
+    // Comme POST /produits/:id/ajuster-stock : mouvement d'ajustement
+    // (quantité = |écart|), couche de valorisation créée ou consommée,
+    // stock global + stock par entrepôt mis à jour.
+    const [movement] = await tx.insert(mouvementsStock).values({
+      entrepriseId, produitId: count.produit.id, type: 'ajustement',
+      quantite: String(Math.abs(ecart)), reference: numero, entrepotId,
+      notes: notes || `Ajustement inventaire ${numero} (démo)`, userId,
+    }).returning();
+    if (ecart > 0) {
+      const unitCost = Number(count.produit.coutMoyen || 0);
+      await createStockValuationLayer(tx, {
+        entrepriseId, produitId: count.produit.id, mouvementId: movement.id,
+        quantity: ecart, totalCost: ecart * unitCost, unitCost,
+        productSnapshot: count.produit, ensureOpening: false,
+      });
+    } else {
+      await consumeStockValuation(tx, {
+        entrepriseId, produitId: count.produit.id, quantity: Math.abs(ecart),
+      });
+    }
+    await tx.update(produits).set({
+      quantite: sql`${produits.quantite} + ${ecart}`, updatedAt: new Date(),
+    }).where(eq(produits.id, count.produit.id));
+    await updateStockEntrepot(tx, entrepriseId, count.produit.id, entrepotId, ecart);
+  }
+  return { ...inventaire, numero };
+}
+
+/** Stock par entrepôt d'un produit (quantité disponible) à un instant donné. */
+async function stockEntrepotDe(tx, entrepriseId, produitId, entrepotId) {
+  const [row] = await tx.select().from(stockParEntrepot).where(and(
+    eq(stockParEntrepot.entrepriseId, entrepriseId),
+    eq(stockParEntrepot.produitId, produitId),
+    eq(stockParEntrepot.entrepotId, entrepotId),
+  )).limit(1);
+  return Number(row?.quantiteDisponible || 0);
+}
+
 // ---------------------------------------------------------------------------
 // Seed principal
 // ---------------------------------------------------------------------------
 
 /**
  * Remplit une entreprise démo (déjà créée, plan SYSCOHADA initialisé) avec
- * des données cohérentes. Tout se passe dans une seule transaction tenant :
- * en cas d'échec, rien n'est persisté.
+ * l'exercice complet 2025, puis clôture l'exercice. Tout se passe dans une
+ * seule transaction tenant : en cas d'échec, rien n'est persisté.
  */
 export async function seedDemoEnterprise(entrepriseId, demoUserId) {
   const eid = Number(entrepriseId);
   const p = `DEMO-${eid}`;
-  const prev = previousMonthRange();
   return withTenantTransaction(eid, async (tx) => {
     await configureComptesAutomatiques(tx, eid);
 
     // --- Trésorerie ---------------------------------------------------------
-    // Regroupement par lots (28 nov. 2026) : 1 INSERT pour les 2 comptes.
     const compteBanque = await getCompteId(tx, eid, '521');
     const compteCaisse = await getCompteId(tx, eid, '571');
     const [banque, caisse] = await tx.insert(comptesBancaires).values([
       {
         entrepriseId: eid, nomCompte: 'Banque principale — Démo', numeroCompte: 'TG-ECB-0001-DEMO',
-        banque: 'Ecobank Togo (démo)', soldeInitial: '500000.00', soldeActuel: '500000.00',
+        banque: 'Ecobank Togo (démo)', soldeInitial: '1500000.00', soldeActuel: '1500000.00',
         type: 'banque', compteComptableId: compteBanque,
       },
       {
         entrepriseId: eid, nomCompte: 'Caisse — Démo', numeroCompte: 'CAISSE-DEMO',
-        banque: 'Caisse (démo)', soldeInitial: '150000.00', soldeActuel: '150000.00',
+        banque: 'Caisse (démo)', soldeInitial: '500000.00', soldeActuel: '500000.00',
         type: 'caisse', compteComptableId: compteCaisse,
       },
     ]).returning();
 
     // --- Tiers ---------------------------------------------------------------
-    // Regroupement par lots (28 nov. 2026) : 1 INSERT pour les 4 clients,
-    // 1 INSERT pour les 3 fournisseurs (repérés ensuite par leur numéro).
     const clientsSeed = await tx.insert(clients).values([
       {
         entrepriseId: eid, numeroClient: `${p}-CLI-001`, nom: 'Coopérative Agri-Sud — Kpalimé (démo)',
@@ -613,6 +945,7 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
     const cliPlateaux = clientByNumero.get(`${p}-CLI-002`);
     const cliAmeyo = clientByNumero.get(`${p}-CLI-003`);
     const cliQuincaillerie = clientByNumero.get(`${p}-CLI-004`);
+    const clientsRotation = [cliAgriSud, cliPlateaux, cliAmeyo, cliQuincaillerie];
 
     const fournisseursSeed = await tx.insert(fournisseurs).values([
       {
@@ -636,430 +969,566 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
     const fouTransport = fournisseurByNumero.get(`${p}-FOU-002`);
     const fouEmballages = fournisseurByNumero.get(`${p}-FOU-003`);
 
-    const [entrepot] = await tx.insert(entrepots).values({
-      entrepriseId: eid, nom: 'Entrepôt principal (démo)', adresse: 'Agoè, Lomé (démo)',
-      responsable: 'Aya Kouassi', telephone: '+228 90 55 66 77',
-    }).returning();
+    // --- Entrepôts (les 2 apparaissent dans le journal des mouvements) -------
+    const [entrepotPrincipal, entrepotSecondaire] = await tx.insert(entrepots).values([
+      {
+        entrepriseId: eid, nom: 'Entrepôt principal (démo)', adresse: 'Agoè, Lomé (démo)',
+        responsable: 'Aya Kouassi', telephone: '+228 90 55 66 77',
+      },
+      {
+        entrepriseId: eid, nom: 'Entrepôt secondaire (démo)', adresse: 'Kpalimé (démo)',
+        responsable: 'Kossi Agbeko', telephone: '+228 90 66 77 88',
+      },
+    ]).returning();
+    // Mois impairs → entrepôt principal, mois pairs → entrepôt secondaire.
+    const entrepotDuMois = (mois) => (mois % 2 === 1 ? entrepotPrincipal : entrepotSecondaire);
 
     // --- Produits ------------------------------------------------------------
     // Marchandises avec stock (le CMUP est le circuit à démontrer).
+    // Stock initial réparti entre les 2 entrepôts.
     const marchandises = [
-      { reference: `${p}-PRD-RIZ`, nom: 'Riz 50 kg', cout: 18000, prix: 25000, stock: 40, unite: 'sac' },
-      { reference: `${p}-PRD-HUILE`, nom: 'Huile 5 L', cout: 6500, prix: 9000, stock: 60, unite: 'bidon' },
-      { reference: `${p}-PRD-CIMENT`, nom: 'Ciment 50 kg', cout: 3800, prix: 5000, stock: 100, unite: 'sac' },
+      { reference: `${p}-PRD-RIZ`, nom: 'Riz 50 kg', cout: 18000, prix: 25000, stockPrincipal: 30, stockSecondaire: 10, unite: 'sac' },
+      { reference: `${p}-PRD-HUILE`, nom: 'Huile 5 L', cout: 6500, prix: 9000, stockPrincipal: 40, stockSecondaire: 20, unite: 'bidon' },
+      { reference: `${p}-PRD-CIMENT`, nom: 'Ciment 50 kg', cout: 3800, prix: 5000, stockPrincipal: 70, stockSecondaire: 30, unite: 'sac' },
     ];
-    // Regroupement par lots (28 nov. 2026) : 1 INSERT pour les 3 produits,
-    // 1 pour les 3 lignes de stock, 1 pour les 3 mouvements d'ouverture.
-    // Les écritures d'ouverture et les couches de valorisation restent
-    // séquentielles par produit (elles dépendent du produit créé).
     const produitsSeed = await tx.insert(produits).values(marchandises.map((m) => ({
       entrepriseId: eid, reference: m.reference, nom: m.nom, uniteMesure: m.unite,
-      quantite: String(m.stock), prixAchat: fmt2(m.cout), prixVente: fmt2(m.prix),
+      quantite: String(m.stockPrincipal + m.stockSecondaire), prixAchat: fmt2(m.cout), prixVente: fmt2(m.prix),
       coutMoyen: fmt2(m.cout), valorisationMethod: 'CMP', fournisseurId: fouAgroParts.id,
     }))).returning();
     const produitByReference = new Map(produitsSeed.map((produit) => [produit.reference, produit]));
-    const produitsMarchandises = {};
-    for (const m of marchandises) produitsMarchandises[m.nom] = produitByReference.get(m.reference);
-    await tx.insert(stockParEntrepot).values(marchandises.map((m) => {
-      const produit = produitByReference.get(m.reference);
-      return {
-        entrepriseId: eid, produitId: produit.id, entrepotId: entrepot.id,
-        quantitePresente: String(m.stock), quantiteReservee: '0', quantiteDisponible: String(m.stock),
-        emplacement: `A-${m.nom.slice(0, 3).toUpperCase()}`,
-      };
-    }));
-    await tx.insert(mouvementsStock).values(marchandises.map((m) => {
-      const produit = produitByReference.get(m.reference);
-      return {
-        entrepriseId: eid, produitId: produit.id, type: 'entree', quantite: String(m.stock),
-        prixUnitaire: fmt2(m.cout), reference: 'Stock initial (démo)',
-        notes: 'Stock d’ouverture de la démonstration', userId: demoUserId,
-      };
-    }));
+    const riz = produitByReference.get(`${p}-PRD-RIZ`);
+    const huile = produitByReference.get(`${p}-PRD-HUILE`);
+    const ciment = produitByReference.get(`${p}-PRD-CIMENT`);
+    const stockInitialLignes = [];
     for (const m of marchandises) {
-      const produit = produitsMarchandises[m.nom];
+      const produit = produitByReference.get(m.reference);
+      for (const [entrepot, quantite] of [[entrepotPrincipal, m.stockPrincipal], [entrepotSecondaire, m.stockSecondaire]]) {
+        stockInitialLignes.push({
+          entrepriseId: eid, produitId: produit.id, entrepotId: entrepot.id,
+          quantitePresente: String(quantite), quantiteReservee: '0', quantiteDisponible: String(quantite),
+          emplacement: `A-${m.nom.slice(0, 3).toUpperCase()}`,
+        });
+      }
+    }
+    await tx.insert(stockParEntrepot).values(stockInitialLignes);
+    const mouvementsOuverture = [];
+    for (const m of marchandises) {
+      const produit = produitByReference.get(m.reference);
+      for (const [entrepot, quantite] of [[entrepotPrincipal, m.stockPrincipal], [entrepotSecondaire, m.stockSecondaire]]) {
+        mouvementsOuverture.push({
+          entrepriseId: eid, produitId: produit.id, type: 'entree', quantite: String(quantite),
+          prixUnitaire: fmt2(m.cout), reference: 'Stock initial (démo)',
+          notes: `Stock d’ouverture de la démonstration — ${entrepot.nom}`, userId: demoUserId,
+          entrepotId: entrepot.id,
+        });
+      }
+    }
+    await tx.insert(mouvementsStock).values(mouvementsOuverture);
+    for (const m of marchandises) {
+      const produit = produitByReference.get(m.reference);
       await createEcritureOuvertureStock({
         entrepriseId: eid, produitId: produit.id, produitNom: produit.nom,
-        reference: produit.reference, montant: m.stock * m.cout, executor: tx,
+        reference: produit.reference,
+        montant: (m.stockPrincipal + m.stockSecondaire) * m.cout, executor: tx,
       });
       await ensureOpeningValuationLayer(tx, {
         entrepriseId: eid, produitId: produit.id, productSnapshot: produit, force: true,
       });
     }
-    const riz = produitsMarchandises['Riz 50 kg'];
-    const huile = produitsMarchandises['Huile 5 L'];
-    const ciment = produitsMarchandises['Ciment 50 kg'];
 
-    const updateStockEntrepot = async (produitId, delta) => {
-      await tx.update(stockParEntrepot).set({
-        quantitePresente: sql`${stockParEntrepot.quantitePresente} + ${delta}`,
-        quantiteDisponible: sql`${stockParEntrepot.quantiteDisponible} + ${delta}`,
-        updatedAt: new Date(),
-      }).where(and(
-        eq(stockParEntrepot.produitId, produitId),
-        eq(stockParEntrepot.entrepotId, entrepot.id),
-      ));
-    };
-
-    // --- Commandes d'achat ----------------------------------------------------
-    const [cmd1] = await tx.insert(commandesAchat).values({
-      entrepriseId: eid, numeroCommande: await nextCommandeAchat(tx, eid),
-      fournisseurId: fouAgroParts.id, statut: 'confirmee', dateCommande: isoDaysAgo(10),
-      dateLivraisonPrevue: isoDaysAgo(9), totalHT: '360000.00', totalTVA: '64800.00',
-      totalTTC: '424800.00', notes: 'Commande de démonstration — Riz 50 kg', userId: demoUserId,
-    }).returning();
-    await tx.insert(commandesAchatItems).values({
-      entrepriseId: eid, commandeId: cmd1.id, produitId: riz.id, description: 'Riz 50 kg',
-      quantite: '20', prixUnitaire: '18000.00', totalLigne: '360000.00',
-    });
-    const [cmd2] = await tx.insert(commandesAchat).values({
-      entrepriseId: eid, numeroCommande: await nextCommandeAchat(tx, eid),
-      fournisseurId: fouTransport.id, statut: 'livree', dateCommande: isoDaysAgo(8),
-      dateLivraisonPrevue: isoDaysAgo(7), totalHT: '120000.00', totalTVA: '21600.00',
-      totalTTC: '141600.00', notes: 'Commande de démonstration — transport livré', userId: demoUserId,
-    }).returning();
-    await tx.insert(commandesAchatItems).values({
-      entrepriseId: eid, commandeId: cmd2.id, produitId: null, description: 'Transport Lomé–Kpalimé',
-      quantite: '1', prixUnitaire: '120000.00', totalLigne: '120000.00',
-    });
-
-    // --- Bon de réception CMD1 (le stock entre UNE fois, ici) -----------------
-    const [bonReception] = await tx.insert(bonsReception).values({
-      entrepriseId: eid, numero: `BR-${eid}-000001`, fournisseurId: fouAgroParts.id,
-      dateReception: isoDaysAgo(9), statut: 'validee', entrepotId: entrepot.id,
-      commandeAchatId: cmd1.id, totalHT: '360000.00',
-      notes: 'Réception de démonstration — Riz 50 kg', userId: demoUserId,
-    }).returning();
-    const [ligneReception] = await tx.insert(lignesReception).values({
-      entrepriseId: eid, bonReceptionId: bonReception.id, produitId: riz.id,
-      quantiteCommandee: '20', quantiteRecue: '20', prixUnitaireEstime: '18000.00',
-    }).returning();
-    const [mouvementReception] = await tx.insert(mouvementsStock).values({
-      entrepriseId: eid, produitId: riz.id, type: 'entree', quantite: '20',
-      prixUnitaire: '18000.00', reference: bonReception.numero,
-      notes: 'Réception commande Riz 50 kg (démo)', userId: demoUserId,
-    }).returning();
-    await tx.update(lignesReception).set({ mouvementStockId: mouvementReception.id })
-      .where(eq(lignesReception.id, ligneReception.id));
-    await tx.update(produits).set({
-      quantite: sql`${produits.quantite} + 20`, updatedAt: new Date(),
-    }).where(eq(produits.id, riz.id));
-    await updateStockEntrepot(riz.id, 20);
-    await createStockValuationLayer(tx, {
-      entrepriseId: eid, produitId: riz.id, mouvementId: mouvementReception.id,
-      quantity: 20, totalCost: 360000, unitCost: 18000, productSnapshot: riz,
-    });
-    const ecritureReception = await createEcritureReception({
-      entrepriseId: eid, receptionNumero: bonReception.numero, dateReception: isoDaysAgo(9),
-      fournisseurNom: fouAgroParts.raisonSociale, totalHT: 360000, executor: tx,
-    });
-    await tx.update(bonsReception).set({ ecritureStockId: ecritureReception?.id || null })
-      .where(eq(bonsReception.id, bonReception.id));
-
-    // --- Factures fournisseurs -------------------------------------------------
-    // FA-A0 (octobre, payée) : transport, TVA déductible du mois précédent.
-    let fa0 = await createPurchaseInvoice(tx, eid, demoUserId, {
-      fournisseur: fouTransport, numeroFactureFournisseur: 'TH-2026-1042',
-      dateFacture: isoDaysAgo(27),
-      items: [{ description: 'Transport marchandises — octobre (démo)', quantite: 1, prixUnitaire: 60000 }],
-      notes: 'Facture fournisseur de démonstration (mois précédent)',
-    });
-    fa0 = await validatePurchaseInvoice(tx, eid, demoUserId, fa0, fouTransport, {});
-    fa0 = await paySupplier(tx, eid, demoUserId, fa0, fouTransport, {
-      montant: 70800, modePaiement: 'especes', reference: 'ESP-FA0-DEMO',
-      datePaiement: isoDaysAgo(27), compteBancaireId: caisse.id,
-    });
-
-    // FA-A1 : Riz 20 — la réception BR1 a déjà entré le stock, la facture
-    // solde donc le 408 (montantPending), sans deuxième entrée de stock.
-    let fa1 = await createPurchaseInvoice(tx, eid, demoUserId, {
-      fournisseur: fouAgroParts, numeroFactureFournisseur: 'API-2026-0871',
-      commandeId: cmd1.id, dateFacture: isoDaysAgo(9),
-      items: [{ produitId: riz.id, description: 'Riz 50 kg', quantite: 20, prixUnitaire: 18000, uniteMesure: 'sac' }],
-      notes: 'Facture fournisseur de démonstration — rapprochée de la réception BR',
-    });
-    fa1 = await validatePurchaseInvoice(tx, eid, demoUserId, fa1, fouAgroParts, { montantPending: 360000 });
-    fa1 = await paySupplier(tx, eid, demoUserId, fa1, fouAgroParts, {
-      montant: 200000, modePaiement: 'virement', reference: 'VIR-FA1-DEMO',
-      datePaiement: isoDaysAgo(6), compteBancaireId: banque.id,
-    });
-
-    // FA-A2 : emballages (service), à payer.
-    let fa2 = await createPurchaseInvoice(tx, eid, demoUserId, {
-      fournisseur: fouEmballages, numeroFactureFournisseur: 'EG-2026-0315',
-      dateFacture: isoDaysAgo(5),
-      items: [{ description: 'Emballages et fournitures (démo)', quantite: 1, prixUnitaire: 85000 }],
-      notes: 'Facture fournisseur de démonstration — à payer',
-    });
-    fa2 = await validatePurchaseInvoice(tx, eid, demoUserId, fa2, fouEmballages, {});
-
-    // --- Devis ------------------------------------------------------------------
-    const [devis1] = await tx.insert(devis).values({
-      entrepriseId: eid, numeroDevis: await nextDevis(tx, eid), clientId: cliAmeyo.id,
-      statut: 'brouillon', dateDevis: isoDaysAgo(4), dateExpiration: addDays(isoDaysAgo(4), 30),
-      totalHT: '100000.00', totalTVA: '18000.00', totalTTC: '118000.00',
-      notes: 'Devis de démonstration — brouillon', userId: demoUserId,
-    }).returning();
-    await tx.insert(devisItems).values([
-      { entrepriseId: eid, devisId: devis1.id, produitId: null, description: 'Tenue de comptabilité mensuelle', quantite: '1', prixUnitaire: '75000.00', totalLigne: '75000.00' },
-      { entrepriseId: eid, devisId: devis1.id, produitId: null, description: 'Déclaration TVA mensuelle', quantite: '1', prixUnitaire: '25000.00', totalLigne: '25000.00' },
-    ]);
-    const [devis2] = await tx.insert(devis).values({
-      entrepriseId: eid, numeroDevis: await nextDevis(tx, eid), clientId: cliPlateaux.id,
-      statut: 'acceptee', dateDevis: isoDaysAgo(12), dateExpiration: addDays(isoDaysAgo(12), 30),
-      totalHT: '150000.00', totalTVA: '27000.00', totalTTC: '177000.00',
-      notes: 'Devis de démonstration — accepté puis facturé', userId: demoUserId,
-    }).returning();
-    await tx.insert(devisItems).values({
-      entrepriseId: eid, devisId: devis2.id, produitId: null,
-      description: 'Établissement des états financiers', quantite: '1', prixUnitaire: '150000.00', totalLigne: '150000.00',
-    });
-
-    // --- Factures clients ---------------------------------------------------------
-    // F5 (octobre, payée) — alimente la TVA du mois précédent.
-    let f5 = await createInvoice(tx, eid, demoUserId, {
-      client: cliAgriSud, dateFacture: isoDaysAgo(28),
-      items: [{ produitId: riz.id, description: 'Riz 50 kg', quantite: 5, prixUnitaire: 25000 }],
-      notes: 'Facture de démonstration (mois précédent)',
-    });
-    await fulfillInvoice(tx, eid, demoUserId, f5);
-    f5 = await payInvoice(tx, eid, demoUserId, f5, cliAgriSud, {
-      montant: 147500, modePaiement: 'tmoney', reference: 'TM-F5-DEMO',
-      datePaiement: isoDaysAgo(27), compteBancaireId: banque.id,
-    });
-    await updateStockEntrepot(riz.id, -5);
-
-    // F1 (payée intégralement) : Riz 10 + prestation.
-    let f1 = await createInvoice(tx, eid, demoUserId, {
-      client: cliAgriSud, dateFacture: isoDaysAgo(8),
-      items: [
-        { produitId: riz.id, description: 'Riz 50 kg', quantite: 10, prixUnitaire: 25000 },
-        { description: 'Tenue de comptabilité mensuelle', quantite: 1, prixUnitaire: 75000 },
-      ],
-    });
-    await fulfillInvoice(tx, eid, demoUserId, f1);
-    f1 = await payInvoice(tx, eid, demoUserId, f1, cliAgriSud, {
-      montant: 383500, modePaiement: 'virement', reference: 'VIR-F1-DEMO',
-      datePaiement: isoDaysAgo(6), compteBancaireId: banque.id,
-    });
-    await updateStockEntrepot(riz.id, -10);
-
-    // F2 (devis accepté, partiellement payée) : prestation seule.
-    let f2 = await createInvoice(tx, eid, demoUserId, {
-      client: cliPlateaux, dateFacture: isoDaysAgo(12),
-      items: [{ description: 'Établissement des états financiers', quantite: 1, prixUnitaire: 150000 }],
-      notes: `Converti du devis ${devis2.numeroDevis} (démo)`,
-    });
-    await fulfillInvoice(tx, eid, demoUserId, f2);
-    f2 = await payInvoice(tx, eid, demoUserId, f2, cliPlateaux, {
-      montant: 100000, modePaiement: 'especes', reference: 'ESP-F2-DEMO',
-      datePaiement: isoDaysAgo(10), compteBancaireId: caisse.id,
-    });
-
-    // F3 (envoyée, échéance dépassée — délai 7 j) : Huile 20.
-    let f3 = await createInvoice(tx, eid, demoUserId, {
-      client: cliAmeyo, dateFacture: isoDaysAgo(20),
-      items: [{ produitId: huile.id, description: 'Huile 5 L', quantite: 20, prixUnitaire: 9000 }],
-      notes: 'Facture de démonstration — à relancer (échéance dépassée)',
-    });
-    await fulfillInvoice(tx, eid, demoUserId, f3);
-    await updateStockEntrepot(huile.id, -20);
-
-    // F4 (brouillon) : Ciment 30 + conseil — écriture créée, pas de sortie stock.
-    const f4 = await createInvoice(tx, eid, demoUserId, {
-      client: cliQuincaillerie, dateFacture: isoDaysAgo(2),
-      items: [
-        { produitId: ciment.id, description: 'Ciment 50 kg', quantite: 30, prixUnitaire: 5000 },
-        { description: 'Conseil fiscal — heure', quantite: 2, prixUnitaire: 20000 },
-      ],
-      notes: 'Facture de démonstration — brouillon',
-    });
-
-    // --- Avoir client sur F1 (retour de 2 sacs de riz) ---------------------------
-    const f1Items = await tx.select().from(factureItems)
-      .where(and(eq(factureItems.factureId, f1.id), eq(factureItems.entrepriseId, eid)));
-    const f1RizItem = f1Items.find((i) => i.produitId === riz.id);
-    const avoirHT = 50000;
-    const avoirTVA = Math.round((avoirHT / Number(f1.totalHT)) * Number(f1.totalTVA));
-    const avoirTTC = avoirHT + avoirTVA;
-    const coutStockAvoir = 2 * Number(f1RizItem.coutUnitaireCMV || 18000);
-    const numeroAvoir = await generateCreditNoteNumber(tx, {
-      entrepriseId: eid, type: 'client', dateAvoir: isoDaysAgo(4),
-    });
-    const [noteCredit] = await tx.insert(notesCredit).values({
-      entrepriseId: eid, type: 'client', ...numeroAvoir, clientId: cliAgriSud.id,
-      factureId: f1.id, dateAvoir: isoDaysAgo(4), montantHT: fmt2(avoirHT),
-      montantTVA: fmt2(avoirTVA), montantTTC: fmt2(avoirTTC), soldeRestant: fmt2(avoirTTC),
-      motif: 'Retour de 2 sacs de riz — démonstration', statut: 'validee', userId: demoUserId,
-    }).returning();
-    const [mouvementRetour] = await tx.insert(mouvementsStock).values({
-      entrepriseId: eid, produitId: riz.id, type: 'entree', quantite: '2',
-      prixUnitaire: (coutStockAvoir / 2).toFixed(4), reference: noteCredit.numero,
-      notes: `Retour client lié à la facture ${f1.numeroFacture}`, userId: demoUserId,
-    }).returning();
-    await createStockValuationLayer(tx, {
-      entrepriseId: eid, produitId: riz.id, mouvementId: mouvementRetour.id,
-      quantity: 2, totalCost: coutStockAvoir, unitCost: coutStockAvoir / 2, productSnapshot: riz,
-    });
-    await tx.update(produits).set({
-      quantite: sql`${produits.quantite} + 2`, updatedAt: new Date(),
-    }).where(eq(produits.id, riz.id));
-    await updateStockEntrepot(riz.id, 2);
-    await updateProductAverageCost(tx, eid, riz.id);
-    await tx.insert(notesCreditItems).values({
-      entrepriseId: eid, noteCreditId: noteCredit.id, factureItemId: f1RizItem.id,
-      produitId: riz.id, description: 'Riz 50 kg', quantite: '2',
-      prixUnitaire: '25000.0000', totalHT: fmt2(avoirHT), montantTVA: fmt2(avoirTVA),
-      coutStock: fmt2(coutStockAvoir), mouvementStockId: mouvementRetour.id,
-    });
-    await tx.update(factures).set({
-      soldeRestant: fmt2(Math.max(0, Number(f1.soldeRestant || 0) - avoirTTC)),
-      updatedAt: new Date(),
-    }).where(eq(factures.id, f1.id));
-    await tx.update(clients).set({
-      soldeDu: sql`${clients.soldeDu} - ${avoirTTC}`, updatedAt: new Date(),
-    }).where(eq(clients.id, cliAgriSud.id));
-    await createEcritureAvoirClient({
-      entrepriseId: eid, clientId: cliAgriSud.id, numeroAvoir: noteCredit.numero,
-      dateAvoir: isoDaysAgo(4), clientNom: cliAgriSud.nom, totalHT: avoirHT,
-      totalTVA: avoirTVA, totalTTC: avoirTTC, coutStock: coutStockAvoir,
-      sourceId: noteCredit.id, executor: tx,
-    });
-
-    // --- Bon de livraison F1 -------------------------------------------------------
-    const [bonLivraison] = await tx.insert(bonsLivraison).values({
-      entrepriseId: eid, numeroBL: await nextBonLivraison(tx, eid), clientId: cliAgriSud.id,
-      dateLivraison: isoDaysAgo(8), notes: 'Bon de livraison de démonstration — facture payée', userId: demoUserId,
-    }).returning();
-    await tx.insert(bonLivraisonItems).values({
-      entrepriseId: eid, bonLivraisonId: bonLivraison.id, produitId: riz.id, quantite: '10',
-    });
-
-    // --- Dépenses / notes de frais --------------------------------------------------
+    // --- Employé + catégories de dépenses --------------------------------------
     const [employe] = await tx.insert(employes).values({
       entrepriseId: eid, userId: demoUserId, matricule: `${p}-EMP-01`,
       nom: 'Kouassi', prenom: 'Aya', telephone: '+228 90 55 66 77',
       email: 'aya-kouassi@demo.invalid', poste: 'Assistante administrative',
-      departement: 'Administration', typeContrat: 'CDI', dateEmbauche: isoDaysAgo(28),
+      departement: 'Administration', typeContrat: 'CDI', dateEmbauche: D(1, 6),
     }).returning();
     const catLoyer = await createExpenseCategory(tx, eid, 'Loyer', '622');
     const catElectricite = await createExpenseCategory(tx, eid, 'Électricité', '605');
     const catConsommables = await createExpenseCategory(tx, eid, 'Consommables', '604');
     const catTransport = await createExpenseCategory(tx, eid, 'Transport', '625');
-    const depLoyer = await createExpense(tx, eid, demoUserId, {
-      categorie: catLoyer, montant: 180000, dateDepense: isoDaysAgo(15), description: 'Loyer boutique — novembre (démo)',
-    });
-    await approveExpense(tx, eid, demoUserId, depLoyer, catLoyer);
-    const depElectricite = await createExpense(tx, eid, demoUserId, {
-      categorie: catElectricite, montant: 45000, dateDepense: isoDaysAgo(12), description: 'Électricité — octobre (démo)',
-    });
-    await approveExpense(tx, eid, demoUserId, depElectricite, catElectricite);
-    const depConsommables = await createExpense(tx, eid, demoUserId, {
-      categorie: catConsommables, montant: 32000, dateDepense: isoDaysAgo(6), description: 'Consommables de bureau (démo)',
-    });
-    await approveExpense(tx, eid, demoUserId, depConsommables, catConsommables);
-    const depTransport = await createExpense(tx, eid, demoUserId, {
-      categorie: catTransport, montant: 25000, dateDepense: isoDaysAgo(4), description: 'Transport et carburant (démo)',
-    });
-    await approveExpense(tx, eid, demoUserId, depTransport, catTransport);
-    await reimburseExpense(tx, eid, demoUserId, depTransport, {
-      montant: 25000, dateRemboursement: isoDaysAgo(3), methodePaiement: 'virement',
-      compteBancaireId: banque.id,
-    });
 
-    // --- TVA : déclaration du mois précédent, déclarée et payée ----------------------
-    const tvaPrev = await calculerTvaSeed(tx, eid, prev.debut, prev.fin);
-    const [declaration] = await tx.insert(declarationsFiscales).values({
-      entrepriseId: eid, type: 'tva', periode: `${prev.debut}..${prev.fin}`,
-      montant: fmt2(tvaPrev.tvaADecaisser), statut: 'payée',
-      numeroDeclaration: `DEMO-OTR-${prev.periode}-001`, dateDeclaration: isoDaysAgo(20),
-      dateSoumission: new Date(`${isoDaysAgo(20)}T09:00:00.000Z`),
-      datePaiement: new Date(`${isoDaysAgo(20)}T09:30:00.000Z`),
-      referencePaiement: `DEMO-PAIEMENT-TVA-${prev.periode}`,
-      notes: JSON.stringify({
-        version: 1, pays: 'togo', dateDebut: prev.debut, dateFin: prev.fin,
-        source: 'écritures comptables validées (démo)',
-        tvaCollectee: tvaPrev.tvaCollectee, tvaDeductible: tvaPrev.tvaDeductible,
-        tvaADecaisser: tvaPrev.tvaADecaisser,
-      }),
-    }).returning();
-    await createEcriturePaiementImpot({
-      entrepriseId: eid, reference: declaration.referencePaiement,
-      datePaiement: isoDaysAgo(20), typeImpot: 'tva', montant: tvaPrev.tvaADecaisser,
-      periode: prev.periode, modePaiement: 'virement', compteBancaireId: banque.id, executor: tx,
-    });
-    const tvaPaiementTx = await addTresorerie(tx, eid, {
-      compteBancaireId: banque.id, type: 'decaissement', montant: tvaPrev.tvaADecaisser,
-      dateTransaction: isoDaysAgo(20), categorie: 'Impôt',
-      description: `Paiement TVA ${prev.periode} (démo)`, tiersNom: 'OTR Togo',
-      numeroPiece: declaration.referencePaiement, modePaiement: 'virement', userId: demoUserId,
-    });
+    const payer = async (facture, client, { montant, modePaiement, reference, datePaiement }) => {
+      // Compte de trésorerie : espèces → caisse, autres (virement, mobile
+      // money, carte) → banque. Le chèque passe par payInvoiceByCheque.
+      const compteBancaireId = modePaiement === 'especes' ? caisse.id : banque.id;
+      return payInvoice(tx, eid, demoUserId, facture, client, {
+        montant, modePaiement, reference, datePaiement, compteBancaireId,
+      });
+    };
+    const payerFournisseur = async (facture, fournisseur, { montant, modePaiement, reference, datePaiement }) => {
+      const compteBancaireId = modePaiement === 'especes' ? caisse.id : banque.id;
+      return paySupplier(tx, eid, demoUserId, facture, fournisseur, {
+        montant, modePaiement, reference, datePaiement, compteBancaireId,
+      });
+    };
 
-    // --- Rapprochement bancaire partiel (relevé jusqu'à J-10) -------------------------
-    const dateFinRapprochement = isoDaysAgo(10);
-    // Solde comptable au J-10 : initial + encaissement F5 − paiement TVA.
-    const soldeRapprochement = 500000 + 147500 - Number(tvaPrev.tvaADecaisser);
-    const [rapprochement] = await tx.insert(rapprochementsBancaires).values({
-      entrepriseId: eid, compteBancaireId: banque.id, dateRapprochement: isoDaysAgo(9),
-      dateDebut: prev.debut, dateFin: dateFinRapprochement,
-      soldeReleve: fmt2(soldeRapprochement), soldeComptable: fmt2(soldeRapprochement),
-      ecart: '0', statut: 'en_cours', notes: 'Rapprochement partiel de démonstration', userId: demoUserId,
-    }).returning();
-    // Marquer les 2 mouvements du relevé comme rapprochés (F5 + paiement TVA).
-    const txsArapprocher = await tx.select({ id: transactionsTresorerie.id })
-      .from(transactionsTresorerie)
-      .where(and(
-        eq(transactionsTresorerie.entrepriseId, eid),
-        eq(transactionsTresorerie.compteBancaireId, banque.id),
-        sql`${transactionsTresorerie.dateTransaction} <= ${dateFinRapprochement}`,
-      ));
-    for (const row of txsArapprocher) {
-      await tx.update(transactionsTresorerie).set({
-        rapproche: true, rapprochementId: rapprochement.id,
-      }).where(eq(transactionsTresorerie.id, row.id));
+    // --- Suivi de l'exercice -----------------------------------------------------
+    const facturesA = [];
+    const facturesB = [];
+    const facturesAchat = [];
+    const devisList = [];
+    const avoirs = [];
+    const bonsLivraisonList = [];
+    const declarations = [];
+    const rapprochements = [];
+    const inventaires = [];
+    let receptionsAutoCreees = 0;
+    let factA3 = null; // facture A de mars (paiement partiel, solde en avril)
+    let clientA3 = null;
+    let faMars = null; // facture fournisseur de mars (paiement partiel)
+    let chequeJuin = null; // paiement chèque de juin, à encaisser en juillet
+
+    for (let m = 1; m <= 12; m += 1) {
+      const idx = m - 1;
+      const entrepotMois = entrepotDuMois(m);
+
+      // --- Loyer du mois (2), approuvé + remboursé par virement ------------------
+      const depLoyer = await createExpense(tx, eid, demoUserId, {
+        categorie: catLoyer, montant: 120000, dateDepense: D(m, 2), description: `Loyer boutique — ${monthRange(m).periode} (démo)`,
+      });
+      await approveExpense(tx, eid, demoUserId, depLoyer, catLoyer);
+      await reimburseExpense(tx, eid, demoUserId, depLoyer, {
+        montant: 120000, dateRemboursement: D(m, 5), methodePaiement: 'virement', compteBancaireId: banque.id,
+      });
+
+      // --- Commande d'achat mensuelle (3) -----------------------------------------
+      const totalHTCommande = QTE_ACHAT.riz * PRIX_ACHAT_2025.riz[idx]
+        + QTE_ACHAT.huile * PRIX_ACHAT_2025.huile[idx]
+        + QTE_ACHAT.ciment * PRIX_ACHAT_2025.ciment[idx];
+      const [cmd] = await tx.insert(commandesAchat).values({
+        entrepriseId: eid, numeroCommande: await nextCommandeAchat(tx, eid, DEMO_FISCAL_YEAR),
+        fournisseurId: fouAgroParts.id, statut: 'confirmee', dateCommande: D(m, 3),
+        dateLivraisonPrevue: D(m, 5), totalHT: fmt2(totalHTCommande),
+        totalTVA: fmt2(tvaOf(totalHTCommande)), totalTTC: fmt2(totalHTCommande + tvaOf(totalHTCommande)),
+        notes: `Commande de démonstration — ${monthRange(m).periode}`, userId: demoUserId,
+      }).returning();
+      await tx.insert(commandesAchatItems).values([
+        { entrepriseId: eid, commandeId: cmd.id, produitId: riz.id, description: 'Riz 50 kg', quantite: String(QTE_ACHAT.riz), prixUnitaire: fmt2(PRIX_ACHAT_2025.riz[idx]), totalLigne: fmt2(QTE_ACHAT.riz * PRIX_ACHAT_2025.riz[idx]) },
+        { entrepriseId: eid, commandeId: cmd.id, produitId: huile.id, description: 'Huile 5 L', quantite: String(QTE_ACHAT.huile), prixUnitaire: fmt2(PRIX_ACHAT_2025.huile[idx]), totalLigne: fmt2(QTE_ACHAT.huile * PRIX_ACHAT_2025.huile[idx]) },
+        { entrepriseId: eid, commandeId: cmd.id, produitId: ciment.id, description: 'Ciment 50 kg', quantite: String(QTE_ACHAT.ciment), prixUnitaire: fmt2(PRIX_ACHAT_2025.ciment[idx]), totalLigne: fmt2(QTE_ACHAT.ciment * PRIX_ACHAT_2025.ciment[idx]) },
+      ]);
+      const receptionItems = [
+        { produit: riz, quantite: QTE_ACHAT.riz, prixUnitaire: PRIX_ACHAT_2025.riz[idx] },
+        { produit: huile, quantite: QTE_ACHAT.huile, prixUnitaire: PRIX_ACHAT_2025.huile[idx] },
+        { produit: ciment, quantite: QTE_ACHAT.ciment, prixUnitaire: PRIX_ACHAT_2025.ciment[idx] },
+      ];
+
+      // --- Réception (5) : avril et octobre sont validés sans réception
+      // rapprochée — le bon de réception est créé à la validation (lot du
+      // 4 déc. 2026), les 10 autres mois ont leur réception d'abord.
+      const isAutoReception = m === 4 || m === 10;
+      let reception = null;
+      if (!isAutoReception) {
+        reception = await createReception(tx, eid, demoUserId, {
+          fournisseur: fouAgroParts, commandeId: cmd.id, dateReception: D(m, 5),
+          entrepotId: entrepotMois.id, items: receptionItems,
+          notes: `Réception de démonstration — ${monthRange(m).periode}`,
+        });
+        await tx.update(commandesAchat).set({ statut: 'livree', updatedAt: new Date() })
+          .where(eq(commandesAchat.id, cmd.id));
+      }
+
+      // --- Facture fournisseur marchandises (5) + validation -----------------------
+      let fa = await createPurchaseInvoice(tx, eid, demoUserId, {
+        fournisseur: fouAgroParts, numeroFactureFournisseur: `API-2025-${String(1000 + m)}`,
+        commandeId: cmd.id, dateFacture: D(m, 5),
+        items: receptionItems.map((item) => ({
+          produitId: item.produit.id, description: item.produit.nom,
+          quantite: item.quantite, prixUnitaire: item.prixUnitaire, uniteMesure: item.produit.uniteMesure,
+        })),
+        notes: `Facture fournisseur de démonstration — ${monthRange(m).periode}`,
+      });
+      if (isAutoReception) {
+        reception = await createReception(tx, eid, demoUserId, {
+          fournisseur: fouAgroParts, commandeId: null, dateReception: D(m, 5),
+          entrepotId: entrepotMois.id, items: receptionItems,
+          notes: `Réception auto-créée à la validation de la facture ${fa.numeroFacture} (démo)`,
+        });
+        receptionsAutoCreees += 1;
+      }
+      fa = await validatePurchaseInvoice(tx, eid, demoUserId, fa, fouAgroParts, {
+        montantPending: totalHTCommande,
+      });
+      facturesAchat.push(fa);
+
+      // --- Paiement fournisseur : mars partiel (solde en avril), décembre impayé ---
+      const modeFou = MODE_FOURNISSEUR[idx];
+      if (m === 3) {
+        fa = await payerFournisseur(fa, fouAgroParts, {
+          montant: Math.round(Number(fa.totalTTC) / 2), modePaiement: modeFou,
+          reference: 'PAI-FA-M3-DEMO', datePaiement: D(3, 7),
+        });
+        faMars = fa;
+      } else if (m !== 12) {
+        fa = await payerFournisseur(fa, fouAgroParts, {
+          montant: Number(fa.totalTTC), modePaiement: modeFou,
+          reference: `PAI-FA-M${m}-DEMO`, datePaiement: D(m, 7),
+        });
+      }
+
+      // --- Factures de services : transport (2, 5, 8, 11), emballages (3, 6, 9, 12) ---
+      const moisTransport = [2, 5, 8, 11];
+      const moisEmballages = [3, 6, 9, 12];
+      if (moisTransport.includes(m)) {
+        let faService = await createPurchaseInvoice(tx, eid, demoUserId, {
+          fournisseur: fouTransport, numeroFactureFournisseur: `TH-2025-${String(2000 + m)}`,
+          dateFacture: D(m, 6),
+          items: [{ description: 'Transport marchandises (démo)', quantite: 1, prixUnitaire: 60000 }],
+          notes: 'Facture fournisseur de démonstration — service',
+        });
+        faService = await validatePurchaseInvoice(tx, eid, demoUserId, faService, fouTransport, {});
+        facturesAchat.push(faService);
+        await payerFournisseur(faService, fouTransport, {
+          montant: Number(faService.totalTTC),
+          modePaiement: ['virement', 'especes', 'mobile_money', 'carte_bancaire'][moisTransport.indexOf(m)],
+          reference: `PAI-TH-M${m}-DEMO`, datePaiement: D(m, 8),
+        });
+      }
+      if (moisEmballages.includes(m)) {
+        let faService = await createPurchaseInvoice(tx, eid, demoUserId, {
+          fournisseur: fouEmballages, numeroFactureFournisseur: `EG-2025-${String(3000 + m)}`,
+          dateFacture: D(m, 6),
+          items: [{ description: 'Emballages et fournitures (démo)', quantite: 1, prixUnitaire: 50000 }],
+          notes: 'Facture fournisseur de démonstration — service',
+        });
+        faService = await validatePurchaseInvoice(tx, eid, demoUserId, faService, fouEmballages, {});
+        facturesAchat.push(faService);
+        await payerFournisseur(faService, fouEmballages, {
+          montant: Number(faService.totalTTC),
+          modePaiement: ['especes', 'virement', 'mobile_money', 'carte_bancaire'][moisEmballages.indexOf(m)],
+          reference: `PAI-EG-M${m}-DEMO`, datePaiement: D(m, 8),
+        });
+      }
+
+      // --- Soldes de mars payés en avril ----------------------------------------------
+      if (m === 4) {
+        factA3 = await payer(factA3, clientA3, {
+          montant: Number(factA3.soldeRestant), modePaiement: 'virement',
+          reference: 'VIR-A3-R2-DEMO', datePaiement: D(4, 8),
+        });
+        faMars = await payerFournisseur(faMars, fouAgroParts, {
+          montant: Number(faMars.soldeRestant), modePaiement: 'virement',
+          reference: 'VIR-FA-M3-R2-DEMO', datePaiement: D(4, 6),
+        });
+      }
+
+      // --- Encaissement du chèque de juin (5 juillet) -----------------------------------
+      if (m === 7 && chequeJuin) {
+        await encaisserCheque(tx, eid, demoUserId, chequeJuin, {
+          dateEncaissement: D(7, 5), compteBancaireId: banque.id,
+        });
+        chequeJuin = null;
+      }
+
+      // --- Électricité (8) + transport (18) : approuvés + remboursés en espèces ---------
+      const depElectricite = await createExpense(tx, eid, demoUserId, {
+        categorie: catElectricite, montant: 30000, dateDepense: D(m, 8), description: `Électricité — ${monthRange(m).periode} (démo)`,
+      });
+      await approveExpense(tx, eid, demoUserId, depElectricite, catElectricite);
+      await reimburseExpense(tx, eid, demoUserId, depElectricite, {
+        montant: 30000, dateRemboursement: D(m, 11), methodePaiement: 'especes', compteBancaireId: caisse.id,
+      });
+      const depTransport = await createExpense(tx, eid, demoUserId, {
+        categorie: catTransport, montant: 20000, dateDepense: D(m, 18), description: `Transport et carburant — ${monthRange(m).periode} (démo)`,
+      });
+      await approveExpense(tx, eid, demoUserId, depTransport, catTransport);
+      await reimburseExpense(tx, eid, demoUserId, depTransport, {
+        montant: 20000, dateRemboursement: D(m, 21), methodePaiement: 'especes', compteBancaireId: caisse.id,
+      });
+      if ([3, 6, 9, 12].includes(m)) {
+        const depConsommables = await createExpense(tx, eid, demoUserId, {
+          categorie: catConsommables, montant: 25000, dateDepense: D(m, 20), description: `Consommables de bureau — ${monthRange(m).periode} (démo)`,
+        });
+        await approveExpense(tx, eid, demoUserId, depConsommables, catConsommables);
+        await reimburseExpense(tx, eid, demoUserId, depConsommables, {
+          montant: 25000, dateRemboursement: D(m, 23), methodePaiement: 'especes', compteBancaireId: caisse.id,
+        });
+      }
+
+      // --- Devis trimestriels (10) ---------------------------------------------------
+      const devisPlan = {
+        1: { client: cliAmeyo, statut: 'brouillon', items: [
+          { description: 'Tenue de comptabilité mensuelle', quantite: 1, prixUnitaire: 75000 },
+          { description: 'Déclaration TVA mensuelle', quantite: 1, prixUnitaire: 25000 },
+        ] },
+        3: { client: cliPlateaux, statut: 'acceptee', items: [
+          { description: 'Établissement des états financiers', quantite: 1, prixUnitaire: 150000 },
+        ] },
+        6: { client: cliPlateaux, statut: 'acceptee', items: [
+          { description: 'Établissement des états financiers', quantite: 1, prixUnitaire: 150000 },
+        ] },
+        9: { client: cliQuincaillerie, statut: 'brouillon', items: [
+          { description: 'Conseil fiscal', quantite: 2, prixUnitaire: 20000 },
+          { description: 'Tenue de comptabilité mensuelle', quantite: 1, prixUnitaire: 75000 },
+        ] },
+        12: { client: cliAmeyo, statut: 'acceptee', items: [
+          { description: 'Tenue de comptabilité mensuelle', quantite: 1, prixUnitaire: 75000 },
+          { description: 'Déclaration TVA mensuelle', quantite: 1, prixUnitaire: 25000 },
+        ] },
+      }[m];
+      let devisMois = null;
+      if (devisPlan) {
+        const totalHTDevis = devisPlan.items.reduce((sum, item) => sum + Number(item.quantite) * Number(item.prixUnitaire), 0);
+        const totalTVADevis = tvaOf(totalHTDevis);
+        const [devisCree] = await tx.insert(devis).values({
+          entrepriseId: eid, numeroDevis: await nextDevis(tx, eid, DEMO_FISCAL_YEAR),
+          clientId: devisPlan.client.id, statut: devisPlan.statut, dateDevis: D(m, 10),
+          dateExpiration: addDays(D(m, 10), 30),
+          totalHT: fmt2(totalHTDevis), totalTVA: fmt2(totalTVADevis),
+          totalTTC: fmt2(totalHTDevis + totalTVADevis),
+          notes: `Devis de démonstration — ${monthRange(m).periode}`, userId: demoUserId,
+        }).returning();
+        await tx.insert(devisItems).values(devisPlan.items.map((item) => ({
+          entrepriseId: eid, devisId: devisCree.id, description: item.description,
+          quantite: String(item.quantite), prixUnitaire: fmt2(item.prixUnitaire),
+          totalLigne: fmt2(Number(item.quantite) * Number(item.prixUnitaire)),
+        })));
+        devisList.push(devisCree);
+        devisMois = devisCree;
+      }
+
+      // --- Facture client A : marchandises (12) + sortie de stock + paiement (14) ----
+      const clientA = clientsRotation[idx % clientsRotation.length];
+      const itemsA = [
+        { produitId: riz.id, description: 'Riz 50 kg', quantite: QTE_VENTE_RIZ[idx], prixUnitaire: PRIX_VENTE.riz },
+        { produitId: huile.id, description: 'Huile 5 L', quantite: QTE_VENTE_HUILE, prixUnitaire: PRIX_VENTE.huile },
+        { produitId: ciment.id, description: 'Ciment 50 kg', quantite: QTE_VENTE_CIMENT[idx], prixUnitaire: PRIX_VENTE.ciment },
+      ];
+      let faClient = await createInvoice(tx, eid, demoUserId, {
+        client: clientA, dateFacture: D(m, 12), items: itemsA,
+        notes: `Facture client de démonstration — ${monthRange(m).periode}`,
+      });
+      faClient = await fulfillInvoice(tx, eid, demoUserId, faClient, entrepotMois.id);
+      facturesA.push(faClient);
+      const modeA = MODE_CLIENT_A[idx];
+      if (m === 3) {
+        // Mars : 60 % à la facturation, le solde en avril.
+        faClient = await payer(faClient, clientA, {
+          montant: Math.round(Number(faClient.totalTTC) * 0.6), modePaiement: modeA,
+          reference: 'PAI-A3-P1-DEMO', datePaiement: D(3, 14),
+        });
+        factA3 = faClient;
+        clientA3 = clientA;
+      } else if (m === 6) {
+        // Juin : paiement par chèque CHQ-2025-001, encaissé le 5 juillet.
+        const { facture, paiement } = await payInvoiceByCheque(tx, eid, demoUserId, faClient, clientA, {
+          montant: Number(faClient.totalTTC), reference: 'CHQ-2025-001', datePaiement: D(6, 20),
+        });
+        faClient = facture;
+        chequeJuin = paiement;
+      } else if (m === 9) {
+        // Septembre : 50 % à la facturation, le solde reste impayé à la clôture.
+        faClient = await payer(faClient, clientA, {
+          montant: Math.round(Number(faClient.totalTTC) / 2), modePaiement: modeA,
+          reference: 'PAI-A9-P1-DEMO', datePaiement: D(9, 14),
+        });
+      } else {
+        faClient = await payer(faClient, clientA, {
+          montant: Number(faClient.totalTTC), modePaiement: modeA,
+          reference: `PAI-A${m}-DEMO`, datePaiement: D(m, 14),
+        });
+      }
+
+      // --- Bon de livraison (13) — mars, juin, septembre ------------------------------
+      if ([3, 6, 9].includes(m)) {
+        const [bl] = await tx.insert(bonsLivraison).values({
+          entrepriseId: eid, numero: await nextBonLivraison(tx, eid),
+          factureId: faClient.id, clientId: clientA.id, dateLivraison: D(m, 13),
+          statut: 'livre', notes: `Bon de livraison de démonstration — ${monthRange(m).periode}`,
+          userId: demoUserId,
+        }).returning();
+        await tx.insert(bonLivraisonItems).values(itemsA.map((item) => ({
+          entrepriseId: eid, bonLivraisonId: bl.id, produitId: item.produitId,
+          description: item.description, quantite: String(item.quantite),
+        })));
+        bonsLivraisonList.push(bl);
+      }
+
+      // --- Facture client B : prestations (15) + paiement (17) --------------------------
+      const isTrimestre = [3, 6, 9, 12].includes(m);
+      const itemsB = isTrimestre
+        ? [{ description: 'Établissement des états financiers', quantite: 1, prixUnitaire: 150000 }]
+        : [
+          { description: 'Tenue de comptabilité mensuelle', quantite: 1, prixUnitaire: 75000 },
+          { description: 'Déclaration TVA mensuelle', quantite: 1, prixUnitaire: 25000 },
+        ];
+      let fbClient = await createInvoice(tx, eid, demoUserId, {
+        client: isTrimestre ? cliPlateaux : cliAmeyo, dateFacture: D(m, 15), items: itemsB,
+        notes: isTrimestre && devisMois
+          ? `Converti du devis ${devisMois.numeroDevis} (démo)`
+          : `Facture client de démonstration — ${monthRange(m).periode}`,
+      });
+      fbClient = await fulfillInvoice(tx, eid, demoUserId, fbClient, entrepotMois.id);
+      facturesB.push(fbClient);
+      const modeB = MODE_CLIENT_B[idx];
+      if (m === 10) {
+        // Octobre : paiement par chèque CHQ-2025-002, jamais encaissé à la clôture.
+        const { facture } = await payInvoiceByCheque(tx, eid, demoUserId, fbClient, isTrimestre ? cliPlateaux : cliAmeyo, {
+          montant: Number(fbClient.totalTTC), reference: 'CHQ-2025-002', datePaiement: D(10, 20),
+        });
+        fbClient = facture;
+      } else if (m === 12) {
+        // Décembre : facture B impayée à la clôture.
+      } else {
+        fbClient = await payer(fbClient, isTrimestre ? cliPlateaux : cliAmeyo, {
+          montant: Number(fbClient.totalTTC), modePaiement: modeB,
+          reference: `PAI-B${m}-DEMO`, datePaiement: D(m, 17),
+        });
+      }
+
+      // --- Avoirs sur retour (25) : juin (Riz 2 sacs) et octobre (Ciment 3 sacs) ---------
+      if (m === 6) {
+        const avoir = await createAvoirRetour(tx, eid, demoUserId, faClient, clientA, riz, {
+          quantite: 2, dateAvoir: D(6, 25), entrepotId: entrepotMois.id,
+          motif: 'Retour client — 2 sacs de riz endommagés (démo)',
+        });
+        avoirs.push(avoir);
+      }
+      if (m === 10) {
+        const avoir = await createAvoirRetour(tx, eid, demoUserId, faClient, clientA, ciment, {
+          quantite: 3, dateAvoir: D(10, 25), entrepotId: entrepotMois.id,
+          motif: 'Retour client — 3 sacs de ciment non conformes (démo)',
+        });
+        avoirs.push(avoir);
+      }
+
+      // --- Inventaires tournants (20) : mars, juin, septembre, décembre --------------
+      // Écarts voulus : juin → Riz −2 (entrepôt secondaire), septembre →
+      // Huile +2 (entrepôt principal) ; mars et décembre sans écart.
+      if ([3, 6, 9, 12].includes(m)) {
+        const deltas = new Map([
+          [riz.id, m === 6 ? -2 : 0],
+          [huile.id, m === 9 ? 2 : 0],
+          [ciment.id, 0],
+        ]);
+        const counts = [];
+        for (const produit of [riz, huile, ciment]) {
+          const quantiteSysteme = await stockEntrepotDe(tx, eid, produit.id, entrepotMois.id);
+          counts.push({
+            produit, quantiteSysteme,
+            quantiteComptee: quantiteSysteme + deltas.get(produit.id),
+          });
+        }
+        const inventaire = await applyInventory(tx, eid, demoUserId, {
+          entrepotId: entrepotMois.id, dateInventaire: D(m, 20), counts,
+          notes: `Inventaire tournant de démonstration — ${monthRange(m).periode}`,
+        });
+        inventaires.push(inventaire);
+      }
+
+      // --- Écritures OD : provision juin, régularisation décembre ---------------------
+      if (m === 6) {
+        await createEcritureComptable({
+          entrepriseId: eid, journalCode: 'OD', dateEcriture: D(6, 28),
+          libelle: 'Provision pour risques — démonstration',
+          numeroPiece: 'OD-2025-06-PROV-DEMO',
+          lignes: [
+            { numeroCompte: '681', debit: 20000, credit: 0, libelle: 'Dotation provision risques' },
+            { numeroCompte: '190', debit: 0, credit: 20000, libelle: 'Provision pour risques' },
+          ],
+          executor: tx,
+        });
+      }
+      if (m === 12) {
+        await createEcritureComptable({
+          entrepriseId: eid, journalCode: 'OD', dateEcriture: D(12, 27),
+          libelle: 'Régularisation de clôture — démonstration',
+          numeroPiece: 'OD-2025-12-REGUL-DEMO',
+          lignes: [
+            { numeroCompte: '471', debit: 5000, credit: 0, libelle: 'Compte d’attente — régularisation' },
+            { numeroCompte: '758', debit: 0, credit: 5000, libelle: 'Produits divers — régularisation' },
+          ],
+          executor: tx,
+        });
+      }
+
+      // --- TVA du mois : déclaration payée par virement (10 du mois suivant, 28/12) --
+      const declaration = await createTvaDeclaration(tx, eid, demoUserId, banque, m);
+      declarations.push(declaration);
+
+      // --- Rapprochements bancaires : 30 juin (janv.–juin) et 31 déc. (juil.–déc.) ------
+      if (m === 6) {
+        rapprochements.push(await createRapprochement(tx, eid, demoUserId, banque, {
+          dateDebut: '2025-01-01', dateFin: '2025-06-30', dateRapprochement: '2025-06-30',
+          notes: 'Rapprochement bancaire semestriel de démonstration',
+        }));
+      }
+      if (m === 12) {
+        rapprochements.push(await createRapprochement(tx, eid, demoUserId, banque, {
+          dateDebut: '2025-07-01', dateFin: '2025-12-31', dateRapprochement: '2025-12-31',
+          notes: 'Rapprochement bancaire semestriel de démonstration',
+        }));
+      }
     }
 
-    // --- Écritures OD manuelles ---------------------------------------------------------
-    // Comptes résolus par numéro exact (getCompteByNumero travaille par préfixe
-    // et pourrait retourner un sous-compte, ex. 6811 au lieu de 681).
-    const compte681 = await getCompteId(tx, eid, '681');
-    const compte190 = await getCompteId(tx, eid, '190');
-    const compte471 = await getCompteId(tx, eid, '471');
-    const compte758 = await getCompteId(tx, eid, '758');
-    await createEcritureComptable({
-      entrepriseId: eid, journalCode: 'OD', journalNom: 'Journal des Opérations Diverses',
-      journalType: 'od', dateEcriture: isoDaysAgo(3),
-      libelle: 'Dotation aux provisions pour charges (démo)', numeroPiece: 'OD-PROV-DEMO',
-      lignes: [
-        { compteComptableId: compte681, debit: 20000, credit: 0, libelle: 'Dotation aux provisions (démo)' },
-        { compteComptableId: compte190, debit: 0, credit: 20000, libelle: 'Provision pour charges (démo)' },
-      ],
-      executor: tx,
-    });
-    await createEcritureComptable({
-      entrepriseId: eid, journalCode: 'OD', journalNom: 'Journal des Opérations Diverses',
-      journalType: 'od', dateEcriture: isoDaysAgo(2),
-      libelle: 'Régularisation divers (démo)', numeroPiece: 'OD-REGUL-DEMO',
-      lignes: [
-        { compteComptableId: compte471, debit: 5000, credit: 0, libelle: 'Régularisation débiteurs divers (démo)' },
-        { compteComptableId: compte758, debit: 0, credit: 5000, libelle: 'Régularisation produits divers (démo)' },
-      ],
-      executor: tx,
+    // --- Clôture de l'exercice 2025 --------------------------------------------------
+    // Le garde-fou de date autorise 2025 (31/12/2025 ≤ aujourd'hui).
+    const cloture = await closeFiscalYear(tx, {
+      entrepriseId: eid, fiscalYear: DEMO_FISCAL_YEAR, userId: demoUserId,
+      audit: { userId: demoUserId, ipAddress: null, userAgent: 'demo-seed' },
     });
 
-    // --- Inventaire tournant en brouillon + paramètres fiscaux ------------------------------
-    const [inventaire] = await tx.insert(inventairesTournants).values({
-      entrepriseId: eid, entrepotId: entrepot.id, numero: `${p}-INV-001`,
-      dateDebut: isoDaysAgo(2), statut: 'en_cours', userId: demoUserId,
-    }).returning();
-    const stocksFinaux = await tx.select().from(produits)
-      .where(eq(produits.entrepriseId, eid));
-    await tx.insert(lignInventairesTournants).values(
-      stocksFinaux.map((produit) => ({
-        inventaireId: inventaire.id, produitId: produit.id,
-        quantiteSysteme: produit.quantite, quantiteComptee: produit.quantite, ecart: '0',
-      })),
-    );
+    // --- Bilan d'ouverture 2026 (post-clôture) ------------------------------------------
+    const comptes = await tx.execute(sql`
+      SELECT id, numero, nom, type AS "typeCompte"
+      FROM comptes_comptables WHERE entreprise_id = ${eid}
+    `);
+    const lignes = await tx.execute(sql`
+      SELECT e.date_ecriture AS "dateEcriture", e.id AS "ecritureId",
+             le.compte_comptable_id AS "compteId", le.debit, le.credit
+      FROM lignes_ecriture le JOIN ecritures e ON le.ecriture_id = e.id
+      WHERE e.entreprise_id = ${eid} AND e.valide = true
+    `);
+    const opening = await findLatestActiveOpening(tx, eid, '2026-01-01');
+    const bilan2026 = calculerBilan({
+      comptes: comptes.rows, lignes: lignes.rows, opening,
+      dateDebut: '2026-01-01', dateFin: '2026-12-31',
+    });
+
+    // --- Totaux de l'exercice -----------------------------------------------------------
+    const totVentes = await tx.execute(sql`
+      SELECT COALESCE(SUM(total_ht), 0) AS "totalHT", COALESCE(SUM(total_tva), 0) AS "totalTVA",
+             COALESCE(SUM(total_ttc), 0) AS "totalTTC", COUNT(*)::int AS "nombre"
+      FROM factures WHERE entreprise_id = ${eid}
+    `);
+    const totAchats = await tx.execute(sql`
+      SELECT COALESCE(SUM(total_ht), 0) AS "totalHT", COALESCE(SUM(total_tva), 0) AS "totalTVA",
+             COALESCE(SUM(total_ttc), 0) AS "totalTTC", COUNT(*)::int AS "nombre"
+      FROM factures_achat WHERE entreprise_id = ${eid}
+    `);
+    const totTva = await tx.execute(sql`
+      SELECT COALESCE(SUM(montant), 0) AS "payee" FROM declarations_fiscales
+      WHERE entreprise_id = ${eid} AND type = 'tva'
+    `);
+    const totMouvements = await tx.execute(sql`
+      SELECT type, COUNT(*)::int AS "nombre", COUNT(DISTINCT entrepot_id)::int AS "entrepots"
+      FROM mouvements_stock WHERE entreprise_id = ${eid} GROUP BY type
+    `);
+    const mouvementsSansEntrepot = await tx.execute(sql`
+      SELECT COUNT(*)::int AS "nombre" FROM mouvements_stock
+      WHERE entreprise_id = ${eid} AND entrepot_id IS NULL
+    `);
+    const totCheques = await tx.execute(sql`
+      SELECT statut_cheque AS "statut", COUNT(*)::int AS "nombre"
+      FROM paiements WHERE entreprise_id = ${eid} AND mode_paiement = 'cheque'
+      GROUP BY statut_cheque
+    `);
+    const soldesTresorerie = await tx.execute(sql`
+      SELECT nom_compte AS "nom", solde_actuel AS "solde" FROM comptes_bancaires
+      WHERE entreprise_id = ${eid} ORDER BY id
+    `);
+    const stocks = await tx.execute(sql`
+      SELECT p.nom, p.quantite AS "quantiteTotale",
+             COALESCE(SUM(CASE WHEN e.nom LIKE 'Entrepôt principal%' THEN s.quantite_disponible END), 0) AS "principal",
+             COALESCE(SUM(CASE WHEN e.nom LIKE 'Entrepôt secondaire%' THEN s.quantite_disponible END), 0) AS "secondaire"
+      FROM produits p
+      LEFT JOIN stock_par_entrepot s ON s.produit_id = p.id AND s.entreprise_id = ${eid}
+      LEFT JOIN entrepots e ON e.id = s.entrepot_id
+      WHERE p.entreprise_id = ${eid} GROUP BY p.id, p.nom, p.quantite ORDER BY p.id
+    `);
+
     await tx.insert(parametresFiscaux).values({
       entrepriseId: eid, pays: 'togo', administrationNom: 'OTR',
       regimeImposition: 'reel-simplifie', centreImpots: 'Lomé (démo)',
@@ -1067,35 +1536,56 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
 
     return {
       entrepriseId: eid,
-      banqueId: banque.id,
-      caisseId: caisse.id,
-      clients: { cliAgriSud, cliPlateaux, cliAmeyo, cliQuincaillerie },
-      fournisseurs: { fouAgroParts, fouTransport, fouEmballages },
-      factures: { f1, f2, f3, f4, f5 },
-      facturesAchat: { fa0, fa1, fa2 },
-      tvaPrecedente: tvaPrev,
-      tvaPaiementTransactionId: tvaPaiementTx.id,
-      rapprochementId: rapprochement.id,
-      employeId: employe.id,
+      exercice: DEMO_FISCAL_YEAR,
+      facturesClient: facturesA.length + facturesB.length,
+      facturesFournisseur: facturesAchat.length,
+      devis: devisList.length,
+      avoirs: avoirs.length,
+      bonsLivraison: bonsLivraisonList.length,
+      declarationsTva: declarations.length,
+      rapprochements: rapprochements.length,
+      inventaires: inventaires.length,
+      receptionsAutoCreees,
+      ventes: totVentes.rows?.[0],
+      achats: totAchats.rows?.[0],
+      tvaPayee: Number(totTva.rows?.[0]?.payee || 0),
+      tvaParMois: declarations.map((d) => ({
+        periode: d.declaration.periode, collectee: d.tvaCollectee,
+        deductible: d.tvaDeductible, aDecaisser: d.tvaADecaisser,
+      })),
+      mouvements: totMouvements.rows,
+      mouvementsSansEntrepot: Number(mouvementsSansEntrepot.rows?.[0]?.nombre || 0),
+      cheques: totCheques.rows,
+      tresorerie: soldesTresorerie.rows,
+      stocks: stocks.rows,
+      cloture: {
+        exercice: DEMO_FISCAL_YEAR, resultatNet: cloture.details.resultatNet,
+        typeResultat: cloture.details.typeResultat, compteResultat: cloture.details.compteResultat,
+        ecritureCloture: cloture.details.ecritureCloture?.numero,
+        ecritureOuverture: cloture.details.ecritureOuverture?.numero,
+      },
+      bilan2026: {
+        actif: bilan2026.actif.total, passif: bilan2026.passif.total,
+        equilibre: bilan2026.equilibre, resultatNet: bilan2026.resultatNet,
+      },
     };
   });
 }
-
-// ---------------------------------------------------------------------------
-// Création complète d'une entreprise démo
-// ---------------------------------------------------------------------------
 
 /**
  * Crée une entreprise démo : entreprise + utilisateur admin + client SaaS +
  * abonnement démo (plan d'essai prix 0, sans expiration d'essai) + plan
  * SYSCOHADA + comptes automatiques + seed métier. En cas d'échec, tout ce
  * qui a été créé est supprimé (nettoyage compensatoire, sans journal).
+ *
+ * Exercice 2025 (décision de Cap, 3 déc. 2026 : l'année 2025 pour pouvoir
+ * clôturer — le garde-fou de date bloque la clôture de 2026 avant le
+ * 31/12/2026).
  */
 export async function createDemoEnterprise({ ipAddress = null, userAgent = null } = {}) {
   const h = crypto.randomBytes(6).toString('hex');
   const demoEmail = `demo-${h}@demo.comptaorion.com`;
   const now = new Date();
-  const fiscalYear = now.getFullYear();
   const expiration = new Date(now);
   expiration.setFullYear(expiration.getFullYear() + 10);
 
@@ -1117,8 +1607,8 @@ export async function createDemoEnterprise({ ipAddress = null, userAgent = null 
     devise: 'XOF',
     tauxTva: '18.00',
     systemeComptable: 'SYSCOHADA',
-    debutAnneeFiscale: `${fiscalYear}-01-01`,
-    finAnneeFiscale: `${fiscalYear}-12-31`,
+    debutAnneeFiscale: `${DEMO_FISCAL_YEAR}-01-01`,
+    finAnneeFiscale: `${DEMO_FISCAL_YEAR}-12-31`,
     actif: true,
     isDemo: true,
   }).returning();

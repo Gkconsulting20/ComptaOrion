@@ -16,6 +16,7 @@ import { entreprises } from '../schema.js';
 import { eq, and, gte } from 'drizzle-orm';
 import { generateToken, setAuthCookies, clearAuthCookies, authMiddleware } from '../auth.js';
 import { createDemoEnterprise } from '../services/demoSeed.js';
+import { assignPooledDemo } from '../services/demoPool.js';
 import { deleteEnterpriseData } from '../services/trialLifecycle.js';
 
 const router = express.Router();
@@ -69,7 +70,14 @@ router.post('/demo', async (req, res) => {
         message: 'Trop de démonstrations créées depuis cette adresse aujourd’hui. Réessayez demain.',
       });
     }
-    const { entreprise, user } = await createDemoEnterprise({
+    // Démo instantanée (3 déc. 2026) : on attribue d'abord une entreprise
+    // démo pré-créée du pool (~2 s) ; si le pool est vide, on génère à la
+    // demande (~97 s) comme avant.
+    const pooled = await assignPooledDemo({
+      ipAddress: String(ip),
+      userAgent: req.headers['user-agent'] || null,
+    });
+    const { entreprise, user } = pooled || await createDemoEnterprise({
       ipAddress: String(ip),
       userAgent: req.headers['user-agent'] || null,
     });
