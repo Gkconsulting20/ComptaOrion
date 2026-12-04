@@ -330,7 +330,7 @@ router.post('/', async (req, res) => {
             produitId: product.id,
             type: 'entree',
             quantite: quantiteRecue.toString(),
-            dateMouvement: date,
+            entrepotId: warehouseId,
             reference: receiptNumber,
             notes: notes || `Réception commande ${commande.numeroCommande}${numeroLivraison ? ` - BL ${numeroLivraison}` : ''}`,
             userId: req.user.id,

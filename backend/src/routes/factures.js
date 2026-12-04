@@ -19,6 +19,7 @@ import { consumeStockValuation, createStockValuationLayer, updateProductAverageC
 import { addDaysToIsoDate, calculateCashDiscount } from '../services/paymentTerms.js';
 import { calculateCreditNoteVat, calculateReturnedLine } from '../services/creditNoteCalculations.js';
 import { generateCreditNoteNumber } from '../services/creditNoteNumbering.js';
+import { resolveEntrepotId } from '../services/stockMovement.js';
 
 const router = express.Router();
 
@@ -797,6 +798,7 @@ router.put('/:id', async (req, res) => {
               quantite: quantity,
               prixUnitaire: Number(item.prixUnitaire),
               reference: `Facture ${updatedFacture.numeroFacture}`,
+              entrepotId: await resolveEntrepotId(tx, req.entrepriseId, item.produitId),
               notes: `Vente client - Facture ${updatedFacture.numeroFacture}`,
               userId: req.user?.id || null
             });
@@ -1372,6 +1374,7 @@ router.post('/:id/avoir', async (req, res) => {
           quantite: line.quantite.toFixed(3),
           prixUnitaire: (Number(line.coutStock || 0) / line.quantite).toFixed(4),
           reference: note.numero,
+          entrepotId: await resolveEntrepotId(tx, req.entrepriseId, product.id),
           notes: `Retour client lié à la facture ${facture.numeroFacture}`,
           userId: req.user.id,
         }).returning();

@@ -12,6 +12,9 @@ import {
   mouvementsStock,
   produits,
   valorisationsStock,
+  bonsReception,
+  lignesReception,
+  entrepots,
   notesCredit,
   notesCreditItems,
   comptesComptables,
@@ -46,6 +49,7 @@ import { calculateCreditNoteVat, calculateReturnedLine } from '../services/credi
 import { generateCreditNoteNumber } from '../services/creditNoteNumbering.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { isPriceVarianceAccount } from '../services/accountingAccountMappings.js';
+import { resolveEntrepotId } from '../services/stockMovement.js';
 
 const router = express.Router();
 
@@ -679,6 +683,38 @@ router.put('/factures/:id/valider', async (req, res) => {
         eq(fournisseurs.entrepriseId, req.entrepriseId)
       ));
 
+      // Lot du 4 déc. 2026 : une entrée de stock est toujours adossée à un
+      // bon de réception. Quand la facture n'est rapprochée d'aucune
+      // réception, on crée le bon ici (statut « facturee » : déjà facturé,
+      // il n'apparaît donc pas dans le rapport du stock non facturé) pour
+      // que le mouvement référence son numéro, pas celui de la facture
+      // fournisseur. Sans entrepôt dans l'entreprise, le bon et le
+      // mouvement restent sans entrepôt (colonne nullable).
+      let receptionId = null;
+      let receptionNumero = null;
+      let receptionEntrepotId = null;
+      if (!isReceiptMatchedInvoice) {
+        const [firstEntrepot] = await tx.select({ id: entrepots.id }).from(entrepots)
+          .where(eq(entrepots.entrepriseId, req.entrepriseId))
+          .orderBy(entrepots.id)
+          .limit(1);
+        receptionEntrepotId = firstEntrepot ? firstEntrepot.id : null;
+        const [reception] = await tx.insert(bonsReception).values({
+          entrepriseId: req.entrepriseId,
+          fournisseurId: fournisseur.id,
+          dateReception: facture.dateFacture || new Date().toISOString().slice(0, 10),
+          statut: 'facturee',
+          entrepotId: receptionEntrepotId,
+          factureAchatId: facture.id,
+          totalHT: updated.totalHT,
+          notes: `Réception créée à la validation de la facture ${updated.numeroFacture}`,
+          userId: req.user.id,
+        }).returning();
+        receptionId = reception.id;
+        receptionNumero = `BR-${new Date(facture.dateFacture || Date.now()).getFullYear()}-${String(reception.id).padStart(6, '0')}`;
+        await tx.update(bonsReception).set({ numero: receptionNumero }).where(eq(bonsReception.id, reception.id));
+      }
+
       const movements = [];
       if (!isReceiptMatchedInvoice) {
         for (const item of factureItems) {
@@ -699,11 +735,28 @@ router.put('/factures/:id/valider', async (req, res) => {
             type: 'entree',
             quantite: item.quantite,
             prixUnitaire: item.prixUnitaire,
-            reference: `Facture ${updated.numeroFacture}`,
-            notes: `Réception depuis facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`,
+            reference: receptionNumero || `Facture ${updated.numeroFacture}`,
+            entrepotId: receptionEntrepotId,
+            notes: receptionNumero
+              ? `Réception ${receptionNumero} — facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`
+              : `Réception depuis facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`,
             userId: req.user.id
           }).returning();
           movements.push(movement);
+          if (receptionId) {
+            await tx.insert(lignesReception).values({
+              entrepriseId: req.entrepriseId,
+              bonReceptionId: receptionId,
+              produitId: product.id,
+              quantiteCommandee: item.quantite,
+              quantiteRecue: item.quantite,
+              quantiteSaisie: item.quantite,
+              uniteSaisie: product.uniteMesure || 'pièce',
+              prixUnitaireEstime: item.prixUnitaire,
+              prixUnitaireSaisi: item.prixUnitaire,
+              mouvementStockId: movement.id,
+            });
+          }
           const itemCost = Math.max(0, Number(item.totalLigne) || Number(item.quantite) * Number(item.prixUnitaire));
           const landedCost = itemCost + (logisticsByItemId.get(item.id) || 0);
           if (automaticCosting) {
@@ -2278,6 +2331,7 @@ router.post('/factures/:id/avoir', async (req, res) => {
           quantite: line.quantite.toFixed(3),
           prixUnitaire: (Number(line.coutStock || 0) / line.quantite).toFixed(4),
           reference: note.numero,
+          entrepotId: await resolveEntrepotId(tx, req.entrepriseId, line.product.id),
           notes: `Retour fournisseur lié à la facture ${facture.numeroFacture}`,
           userId: req.user.id,
         }).returning();

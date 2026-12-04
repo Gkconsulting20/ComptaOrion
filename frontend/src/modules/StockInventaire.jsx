@@ -7,7 +7,6 @@ import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { FormField } from '../components/FormField';
 import { NumberInput } from '../components/NumberInput.jsx';
-import { DetailsModal } from '../components/DetailsModal';
 import ReportPageHeader from '../components/ReportPageHeader';
 import { convertPriceFromBase, getMeasurementUnitOptions, isMassUnit } from '../utils/measurementUnits';
 import { readPendingStockReport } from '../utils/pendingStockReport.js';
@@ -195,6 +194,314 @@ function NonFactureTab({ fournisseurs, produits }) {
         </div>
       )}
     </div>
+  );
+}
+
+function formatAuteur(nom, prenom, id) {
+  const nomComplet = [prenom, nom].filter(Boolean).join(' ').trim();
+  if (nomComplet) return `${nomComplet} (ID : ${id ?? '—'})`;
+  if (id !== undefined && id !== null) return `ID utilisateur : ${id}`;
+  return '—';
+}
+
+// Journal des mouvements (lot du 4 déc. 2026) : chaque entrée, sortie,
+// transfert et ajustement, avec son entrepôt, sa référence d'origine
+// (facture, bon de réception, avoir, inventaire) et son auteur.
+function JournalMouvementsTab({ produits, entrepots }) {
+  const [mouvements, setMouvements] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [filters, setFilters] = useState({ dateDebut: '', dateFin: '', produitId: '', type: '', entrepotId: '' });
+
+  const loadData = async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const params = new URLSearchParams();
+      if (filters.dateDebut) params.append('dateDebut', filters.dateDebut);
+      if (filters.dateFin) params.append('dateFin', filters.dateFin);
+      if (filters.produitId) params.append('produitId', filters.produitId);
+      if (filters.type) params.append('type', filters.type);
+      if (filters.entrepotId) params.append('entrepotId', filters.entrepotId);
+      const res = await api.get(`/stock/rapports/mouvements?${params}`);
+      setMouvements(Array.isArray(res) ? res : (res?.data || []));
+    } catch (err) {
+      console.error('Erreur chargement journal des mouvements:', err);
+      setLoadError(err.message || 'Impossible de charger le journal des mouvements.');
+      setMouvements([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { loadData(); }, [filters]);
+
+  const typeLabels = { entree: 'Entrée', sortie: 'Sortie', transfert: 'Transfert', ajustement: 'Ajustement' };
+  const totalParType = (type) => mouvements
+    .filter((m) => m.type === type)
+    .reduce((s, m) => s + Number(m.quantite || 0), 0);
+
+  const printJournal = () => {
+    const content = document.getElementById('journal-mouvements-content');
+    if (!content) return;
+    const printWindow = window.open('', '_blank');
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>Journal des mouvements - ComptaOrion</title>
+          <style>
+            body { font-family: Arial, sans-serif; margin: 20px; font-size: 11px; }
+            table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+            th, td { border: 1px solid #ddd; padding: 6px; text-align: left; }
+            th { background-color: #f5f5f5; }
+            @media print { body { margin: 0; } }
+          </style>
+        </head>
+        <body>
+          <h2>Journal des mouvements</h2>
+          <p>Mouvements de stock au ${new Date().toLocaleDateString('fr-FR')}</p>
+          ${content.innerHTML}
+          <div style="margin-top: 30px; text-align: center; color: #666; font-size: 10px;">
+            Document généré par ComptaOrion le ${new Date().toLocaleDateString('fr-FR')}
+          </div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.print();
+  };
+
+  return (
+    <div>
+      <ReportPageHeader
+        title="Journal des mouvements"
+        description="Chaque entrée, sortie, transfert et ajustement, avec son entrepôt, sa référence d'origine (facture, bon de réception, avoir, inventaire) et son auteur — pour l'auditeur."
+        actions={<div style={{ display: 'flex', gap: '10px' }} className="no-print">
+          <button
+            onClick={printJournal}
+            style={{ padding: '8px 16px', backgroundColor: '#1976d2', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+          >
+            🖨️ Imprimer
+          </button>
+          <DownloadReportButton elementId="journal-mouvements-content" baseName={`Journal_Mouvements_${new Date().toISOString().slice(0, 10)}`} title="Journal des mouvements" />
+        </div>}
+      >
+        <p style={{ margin: 0, color: '#64748b' }}>
+          Les entrées achats référencent leur bon de réception, les sorties leur facture, les retours leur avoir, les ajustements leur inventaire.
+        </p>
+      </ReportPageHeader>
+
+      <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', padding: '15px', background: '#f8f9fa', borderRadius: '8px', flexWrap: 'wrap' }}>
+        <input type="date" value={filters.dateDebut} onChange={(e) => setFilters({ ...filters, dateDebut: e.target.value })}
+          style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} placeholder="Date début" />
+        <input type="date" value={filters.dateFin} onChange={(e) => setFilters({ ...filters, dateFin: e.target.value })}
+          style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }} placeholder="Date fin" />
+        <select value={filters.produitId} onChange={(e) => setFilters({ ...filters, produitId: e.target.value })}
+          style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ddd', minWidth: '200px' }}>
+          <option value="">Tous les produits</option>
+          {produits.map((p) => <option key={p.id} value={p.id}>{p.reference ? `${p.reference} — ` : ''}{p.nom}</option>)}
+        </select>
+        <select value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })}
+          style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ddd' }}>
+          <option value="">Tous les types</option>
+          <option value="entree">Entrée</option>
+          <option value="sortie">Sortie</option>
+          <option value="transfert">Transfert</option>
+          <option value="ajustement">Ajustement</option>
+        </select>
+        <select value={filters.entrepotId} onChange={(e) => setFilters({ ...filters, entrepotId: e.target.value })}
+          style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ddd', minWidth: '180px' }}>
+          <option value="">Tous les entrepôts</option>
+          {entrepots.map((w) => <option key={w.id} value={w.id}>{w.nom}</option>)}
+        </select>
+        <Button onClick={loadData} variant="outline">🔄 Actualiser</Button>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px', marginBottom: '25px' }}>
+        <div style={{ padding: '20px', background: '#e8f5e9', borderRadius: '8px' }}>
+          <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>ENTRÉES</p>
+          <h2 style={{ margin: '10px 0 0 0', color: '#388e3c' }}>{totalParType('entree').toLocaleString('fr-FR')}</h2>
+        </div>
+        <div style={{ padding: '20px', background: '#fce4ec', borderRadius: '8px' }}>
+          <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>SORTIES</p>
+          <h2 style={{ margin: '10px 0 0 0', color: '#c2185b' }}>{totalParType('sortie').toLocaleString('fr-FR')}</h2>
+        </div>
+        <div style={{ padding: '20px', background: '#fff3e0', borderRadius: '8px' }}>
+          <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>AJUSTEMENTS</p>
+          <h2 style={{ margin: '10px 0 0 0', color: '#e65100' }}>{totalParType('ajustement').toLocaleString('fr-FR')}</h2>
+        </div>
+      </div>
+
+      {loading && <div style={{ padding: '20px', textAlign: 'center' }}>Chargement...</div>}
+      {loadError && <div role="alert" style={{ padding: '15px', background: '#f8d7da', borderRadius: '8px', color: '#721c24' }}>{loadError}</div>}
+
+      {!loading && !loadError && (
+        <div id="journal-mouvements-content">
+          {mouvements.length === 0 ? (
+            <div style={{ padding: '40px', textAlign: 'center', background: '#f8f9fa', borderRadius: '8px', color: '#666' }}>
+              Aucun mouvement sur la période filtrée.
+            </div>
+          ) : (
+            <Table
+              columns={[
+                { key: 'created_at', label: 'Date', render: (val) => (val ? new Date(val).toLocaleDateString('fr-FR') : '—') },
+                { key: 'produit_nom', label: 'Produit', render: (val, row) => `${row.produit_reference || ''} ${val || ''}`.trim() },
+                { key: 'type', label: 'Type', render: (val) => typeLabels[val] || val },
+                { key: 'entrepot_nom', label: 'Entrepôt', render: (val) => val || '—' },
+                { key: 'quantite', label: 'Quantité', render: (val) => Number(val || 0).toLocaleString('fr-FR') },
+                { key: 'prixUnitaire', label: 'Prix unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
+                { key: 'reference', label: 'Référence', render: (val) => val || '—' },
+                { key: 'user_nom', label: 'Par', render: (val, row) => formatAuteur(row.user_nom, row.user_prenom, row.user_id) },
+              ]}
+              data={mouvements}
+            />
+          )}
+          {mouvements.length >= 500 && (
+            <p style={{ color: '#856404', marginTop: '10px' }}>Affichage limité à 500 lignes : affinez les filtres (dates, produit, entrepôt) pour voir le reste.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Historique d'un produit (lot du 4 déc. 2026, phase 1) : fusionne les
+// mouvements de stock (avec l'utilisateur) et les entrées d'audit du
+// produit, triées par date décroissante. Chargement paresseux (à
+// l'ouverture de l'onglet), pagination locale de 20 lignes.
+// Zéro écriture supplémentaire : lecture seule des deux sources existantes.
+function ProduitHistoriqueTab({ produit }) {
+  const PER_PAGE = 20;
+  const [entries, setEntries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      setLoading(true);
+      setLoadError('');
+      try {
+        const [mouvementsRes, auditRes] = await Promise.all([
+          api.get(`/stock/rapports/mouvements?produitId=${produit.id}`).catch(() => []),
+          api.get(`/audit-logs?table=produits&recordId=${produit.id}&limit=50&page=1`).catch(() => ({ data: [] })),
+        ]);
+        const typeLabels = { entree: 'Entrée', sortie: 'Sortie', transfert: 'Transfert', ajustement: 'Ajustement' };
+        const mouvements = (Array.isArray(mouvementsRes) ? mouvementsRes : (mouvementsRes?.data || [])).map((m) => ({
+          id: `mvt-${m.id}`,
+          date: m.created_at,
+          kind: 'Mouvement',
+          label: `${typeLabels[m.type] || m.type} — ${Number(m.quantite || 0).toLocaleString('fr-FR')} ${produit.uniteMesure || 'pièce'}${m.entrepot_nom ? ` — ${m.entrepot_nom}` : ''}`,
+          reference: m.reference || '—',
+          auteur: formatAuteur(m.user_nom, m.user_prenom, m.user_id),
+        }));
+        const audits = ((auditRes && auditRes.data) || []).map((a) => ({
+          id: `audit-${a.id}`,
+          date: a.created_at,
+          kind: 'Audit',
+          label: a.description || `${a.action} ${a.table_name || ''}`.trim(),
+          reference: '—',
+          auteur: formatAuteur(a.userNom, a.userPrenom, a.userId),
+        }));
+        const merged = [...mouvements, ...audits].sort((a, b) => new Date(b.date) - new Date(a.date));
+        if (!cancelled) { setEntries(merged); setPage(1); }
+      } catch (err) {
+        if (!cancelled) setLoadError(err.message || 'Impossible de charger l’historique.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    load();
+    return () => { cancelled = true; };
+  }, [produit.id]);
+
+  const pages = Math.max(1, Math.ceil(entries.length / PER_PAGE));
+  const visible = entries.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+
+  if (loading) return <div style={{ padding: '20px', textAlign: 'center' }}>Chargement de l’historique...</div>;
+  if (loadError) return <div role="alert" style={{ padding: '15px', background: '#f8d7da', borderRadius: '8px', color: '#721c24' }}>{loadError}</div>;
+  if (entries.length === 0) {
+    return <div style={{ padding: '20px', textAlign: 'center', color: '#666' }}>Aucun mouvement ni opération enregistrée pour ce produit.</div>;
+  }
+
+  return (
+    <div>
+      <p style={{ color: '#666', marginTop: 0 }}>
+        Qui a fait quoi sur ce produit : mouvements de stock et opérations enregistrées, les plus récents d’abord.
+      </p>
+      <Table
+        columns={[
+          { key: 'date', label: 'Date', render: (val) => (val ? new Date(val).toLocaleDateString('fr-FR') : '—') },
+          { key: 'kind', label: 'Source' },
+          { key: 'label', label: 'Opération' },
+          { key: 'reference', label: 'Référence' },
+          { key: 'auteur', label: 'Par' },
+        ]}
+        data={visible}
+      />
+      <div style={{ display: 'flex', gap: '10px', alignItems: 'center', justifyContent: 'flex-end', marginTop: '12px' }}>
+        <span style={{ color: '#666', fontSize: '13px' }}>Page {page} / {pages} ({entries.length} entrée{entries.length > 1 ? 's' : ''})</span>
+        <Button variant="outline" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>← Précédent</Button>
+        <Button variant="outline" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={page >= pages}>Suivant →</Button>
+      </div>
+    </div>
+  );
+}
+
+// Fiche produit avec onglets : Informations (comme avant) + Historique
+// (lot du 4 déc. 2026). Remplace l'usage direct de DetailsModal ici :
+// le composant partagé ne gère pas les onglets.
+function ProduitDetailsModal({ produit, categories, automaticCosting, onClose, onEdit }) {
+  const [tab, setTab] = useState('infos');
+  const tabStyle = (active) => ({
+    padding: '10px 20px', background: active ? '#3498db' : '#ecf0f1',
+    color: active ? '#fff' : '#34495e', border: 'none', borderRadius: '8px',
+    fontWeight: active ? 'bold' : 'normal', cursor: 'pointer',
+  });
+  return (
+    <Modal isOpen onClose={onClose} title={`Détails Produit - ${produit.nom}`} size="large">
+      <div style={{ padding: '10px' }}>
+        <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+          <button type="button" style={tabStyle(tab === 'infos')} onClick={() => setTab('infos')}>Informations</button>
+          <button type="button" style={tabStyle(tab === 'historique')} onClick={() => setTab('historique')}>🕓 Historique</button>
+        </div>
+        {tab === 'infos' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
+            <div>
+              <h4 style={{ marginBottom: '15px', color: '#3498db' }}>Informations Générales</h4>
+              <div style={{ marginBottom: '10px' }}><strong>Référence:</strong> {produit.reference || '-'}</div>
+              <div style={{ marginBottom: '10px' }}><strong>Nom:</strong> {produit.nom}</div>
+              <div style={{ marginBottom: '10px' }}><strong>Catégorie:</strong> {(() => {
+                const cat = categories.find((c) => c.id === produit.categorieId);
+                return cat ? cat.nom : 'Non catégorisé';
+              })()}</div>
+              <div style={{ marginBottom: '10px' }}><strong>Unité principale de stock:</strong> {produit.uniteMesure || 'pièce'}</div>
+              <div style={{ marginBottom: '10px' }}><strong>Poids par unité de stock:</strong> {isMassUnit(produit.uniteMesure)
+                ? `Automatique depuis ${produit.uniteMesure}`
+                : produit.poidsParUnite
+                ? `${produit.poidsParUnite} ${produit.unitePoids || 'kg'}`
+                : 'Non renseigné'}</div>
+            </div>
+            <div>
+              <h4 style={{ marginBottom: '15px', color: '#3498db' }}>Stock & Prix</h4>
+              <div style={{ marginBottom: '10px' }}><strong>Stock Actuel:</strong> {`${produit.quantite || 0} ${produit.uniteMesure || 'pièce'}`}</div>
+              <div style={{ marginBottom: '10px' }}><strong>Stock Minimum:</strong> {`${produit.stockMinimum || 0} ${produit.uniteMesure || 'pièce'}`}</div>
+              {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Méthode de Valorisation:</strong> {produit.valorisationMethod || 'CMP'}</div>}
+              <div style={{ marginBottom: '10px' }}><strong>Coût standard (devis):</strong> {`${Number(produit.prixAchat || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`}</div>
+              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Coût calculé (CMV)' : 'Coût de revient manuel'}:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${Number(produit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir'}</div>
+              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel'}:</strong> {Number(produit.prixVente || 0) > 0 ? `${Number(produit.prixVente).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'Non calculé' : 'À saisir'}</div>
+              {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Marge ajoutée:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${(Number(produit.prixVente || 0) - Number(produit.coutMoyen || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '—'}</div>}
+            </div>
+          </div>
+        ) : (
+          <ProduitHistoriqueTab produit={produit} />
+        )}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+          <Button variant="info" onClick={onEdit}>✏️ Modifier</Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -461,13 +768,16 @@ export function StockInventaire() {
         
         const ecart = parseFloat(form.quantiteComptee) - parseFloat(produit.quantite || 0);
         if (ecart !== 0) {
+          // Lot du 4 déc. 2026 : le backend crée un vrai inventaire tournant
+          // et utilise son numéro comme référence — plus de référence
+          // factice INV-<timestamp>. La quantité comptée est transmise.
           await api.post('/stock/mouvements', {
             produitId: form.produitId,
             entrepotId: parseInt(form.entrepotId),
             type: 'ajustement',
             quantite: Math.abs(ecart),
             prixUnitaire: produit.prixAchat || 0,
-            reference: `INV-${Date.now()}`,
+            quantiteComptee: parseFloat(form.quantiteComptee),
             notes: `Inventaire: ${form.notes || 'Ajustement'}`
           });
           await reload('produits');
@@ -620,7 +930,7 @@ export function StockInventaire() {
       <h2>📦 Stock & Inventaire</h2>
       
       <div style={{ display: 'flex', borderBottom: '2px solid #e1e8ed', marginBottom: '20px', flexWrap: 'wrap' }}>
-        {['commandes', 'receptions', 'inventaires', 'alertes', 'nonfacture', 'rapports', 'parametres'].map(tab => (
+        {['commandes', 'receptions', 'inventaires', 'alertes', 'nonfacture', 'rapports', 'journal', 'parametres'].map(tab => (
           <button key={tab} onClick={() => setActiveTab(tab)}
             style={{
               padding: '12px 20px', background: activeTab === tab ? '#fff' : 'transparent',
@@ -633,7 +943,8 @@ export function StockInventaire() {
              tab === 'inventaires' ? '📋 Inventaires' :
              tab === 'alertes' ? '⚠️ Alertes' :
              tab === 'nonfacture' ? '📄 Non Facturé' :
-             tab === 'rapports' ? '📊 Rapports' : '⚙️ Paramètres'}
+             tab === 'rapports' ? '📊 Rapports' :
+             tab === 'journal' ? '📒 Journal des mouvements' : '⚙️ Paramètres'}
           </button>
         ))}
       </div>
@@ -1052,6 +1363,10 @@ export function StockInventaire() {
           </div>
           </div>
         </div>
+      )}
+
+      {activeTab === 'journal' && (
+        <JournalMouvementsTab produits={data.produits} entrepots={data.entrepots} />
       )}
 
       <Modal isOpen={modal.open} onClose={closeModal}
@@ -1589,56 +1904,14 @@ export function StockInventaire() {
         </form>
       </Modal>
 
-      {/* MODAL DE DÉTAILS PRODUIT */}
+      {/* MODAL DE DÉTAILS PRODUIT — onglet Historique ajouté (lot du 4 déc. 2026) */}
       {selectedProduit && (
-        <DetailsModal
-          isOpen={showProduitDetails}
+        <ProduitDetailsModal
+          produit={selectedProduit}
+          categories={data.categories}
+          automaticCosting={automaticCosting}
           onClose={() => { setShowProduitDetails(false); setSelectedProduit(null); }}
-          title={`Détails Produit - ${selectedProduit.nom}`}
-          sections={[
-            {
-              title: 'Informations Générales',
-              fields: [
-                { label: 'Référence', value: selectedProduit.reference },
-                { label: 'Nom', value: selectedProduit.nom },
-                { label: 'Catégorie', value: (() => {
-                  const cat = data.categories.find(c => c.id === selectedProduit.categorieId);
-                  return cat ? cat.nom : 'Non catégorisé';
-                })() },
-                { label: 'Unité principale de stock', value: selectedProduit.uniteMesure || 'pièce' },
-                {
-                  label: 'Poids par unité de stock',
-                  value: isMassUnit(selectedProduit.uniteMesure)
-                    ? `Automatique depuis ${selectedProduit.uniteMesure}`
-                    : selectedProduit.poidsParUnite
-                    ? `${selectedProduit.poidsParUnite} ${selectedProduit.unitePoids || 'kg'}`
-                    : 'Non renseigné',
-                }
-              ]
-            },
-            {
-              title: 'Stock & Prix',
-              fields: [
-                { label: 'Stock Actuel', value: `${selectedProduit.quantite || 0} ${selectedProduit.uniteMesure || 'pièce'}` },
-                { label: 'Stock Minimum', value: `${selectedProduit.stockMinimum || 0} ${selectedProduit.uniteMesure || 'pièce'}` },
-                ...(automaticCosting ? [{ label: 'Méthode de Valorisation', value: selectedProduit.valorisationMethod || 'CMP' }] : []),
-                { label: 'Coût standard (devis)', value: `${Number(selectedProduit.prixAchat || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { label: automaticCosting ? 'Coût calculé (CMV)' : 'Coût de revient manuel', value: Number(selectedProduit.coutMoyen || 0) > 0 ? `${Number(selectedProduit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir' },
-                { label: automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel', value: Number(selectedProduit.prixVente || 0) > 0 ? `${Number(selectedProduit.prixVente).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'Non calculé' : 'À saisir' },
-                ...(automaticCosting ? [{ label: 'Marge ajoutée', value: Number(selectedProduit.coutMoyen || 0) > 0 ? `${(Number(selectedProduit.prixVente || 0) - Number(selectedProduit.coutMoyen || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '—' }] : [])
-              ]
-            }
-          ]}
-          actions={[
-            {
-              label: '✏️ Modifier',
-              variant: 'info',
-              onClick: () => {
-                setShowProduitDetails(false);
-                openModal('produit', selectedProduit);
-              }
-            }
-          ]}
+          onEdit={() => { setShowProduitDetails(false); openModal('produit', selectedProduit); }}
         />
       )}
 

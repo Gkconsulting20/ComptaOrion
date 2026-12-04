@@ -16,6 +16,7 @@ import {
 } from '../services/stockValuation.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { markClosedFiscalPeriodConflict } from '../services/fiscalPeriodErrors.js';
+import { referenceAjustement } from '../services/stockMovement.js';
 
 const router = express.Router();
 
@@ -317,7 +318,7 @@ router.get('/mouvements', async (req, res) => {
 
 router.post('/mouvements', async (req, res) => {
   try {
-    const { entrepriseId, produitId, entrepotId, type, quantite, prixUnitaire, reference } = req.body;
+    let { entrepriseId, produitId, entrepotId, type, quantite, prixUnitaire, reference } = req.body;
     
     // Validation: entrepôt obligatoire
     if (!entrepotId) {
@@ -355,6 +356,21 @@ router.post('/mouvements', async (req, res) => {
         });
       }
 
+      // Lot du 4 déc. 2026 : un ajustement référence toujours un vrai
+      // inventaire tournant (son numéro INV-AAAA-000NNN). Une référence
+      // absente ou factice (`INV-<timestamp>`) crée l'inventaire en base.
+      if (type === 'ajustement') {
+        reference = await referenceAjustement(tx, {
+          entrepriseId: entId,
+          entrepotId: parseInt(entrepotId),
+          produitId: prodId,
+          quantiteSysteme: productSnapshot.quantite,
+          quantiteComptee: req.body.quantiteComptee,
+          userId: req.user?.id || null,
+          reference,
+        });
+      }
+
       const [createdMovement] = await tx.insert(mouvementsStock).values({
         entrepriseId: entId,
         produitId: prodId,
@@ -362,7 +378,8 @@ router.post('/mouvements', async (req, res) => {
         type,
         quantite: qte,
         prixUnitaire: prix,
-        reference
+        reference,
+        userId: req.user?.id || null,
       }).returning();
 
       if (type === 'entree') {
@@ -1092,15 +1109,20 @@ router.get('/rapports/mouvements', async (req, res) => {
     const dateFin = sanitizeDate(req.query.dateFin);
     const produitId = sanitizeInt(req.query.produitId);
     const type = req.query.type ? req.query.type.split('?')[0].trim() : null;
+    const entrepotId = sanitizeInt(req.query.entrepotId);
     const entrepriseId = sanitizeInt(req.entrepriseId);
     
     // Construire la requête avec sql template literals (sécurisé)
+    // Lot du 4 déc. 2026 : jointure entrepôt + id utilisateur (le journal
+    // et l'historique produit affichent qui a fait chaque mouvement).
     let query = sql`
       SELECT ms.*, p.nom as produit_nom, p.reference as produit_reference,
-             u.nom as user_nom, u.prenom as user_prenom
+             u.nom as user_nom, u.prenom as user_prenom,
+             e.nom as entrepot_nom
       FROM mouvements_stock ms
       LEFT JOIN produits p ON ms.produit_id = p.id
       LEFT JOIN users u ON ms.user_id = u.id
+      LEFT JOIN entrepots e ON ms.entrepot_id = e.id
       WHERE ms.entreprise_id = ${entrepriseId}
     `;
     
@@ -1115,6 +1137,9 @@ router.get('/rapports/mouvements', async (req, res) => {
     }
     if (type) {
       query = sql`${query} AND ms.type = ${type}`;
+    }
+    if (entrepotId) {
+      query = sql`${query} AND ms.entrepot_id = ${entrepotId}`;
     }
     
     query = sql`${query} ORDER BY ms.created_at DESC LIMIT 500`;

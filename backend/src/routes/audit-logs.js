@@ -1,7 +1,7 @@
 import express from 'express';
 import { db } from '../db.js';
-import { auditLogs } from '../schema.js';
-import { eq, and, desc, gte, lte, sql } from 'drizzle-orm';
+import { auditLogs, users } from '../schema.js';
+import { eq, and, desc, gte, lte, sql, getTableColumns } from 'drizzle-orm';
 
 const router = express.Router();
 
@@ -13,6 +13,7 @@ router.get('/', async (req, res) => {
       limit = 50,
       action,
       table,
+      recordId,
       userId,
       dateDebut,
       dateFin
@@ -31,6 +32,12 @@ router.get('/', async (req, res) => {
       whereConditions.push(eq(auditLogs.tableName, table));
     }
 
+    // Lot du 4 déc. 2026 (piste d'audit par item, phase 1) : l'onglet
+    // Historique de la fiche produit filtre par table + recordId.
+    if (recordId) {
+      whereConditions.push(eq(auditLogs.recordId, parseInt(recordId)));
+    }
+
     if (userId) {
       whereConditions.push(eq(auditLogs.userId, parseInt(userId)));
     }
@@ -43,10 +50,16 @@ router.get('/', async (req, res) => {
       whereConditions.push(lte(auditLogs.createdAt, new Date(dateFin)));
     }
 
-    // Récupérer les logs
+    // Récupérer les logs (nom + ID de l'utilisateur : la jointure ajoute
+    // user_nom/user_prenom sans changer les champs existants).
     const logs = await db
-      .select()
+      .select({
+        ...getTableColumns(auditLogs),
+        userNom: users.nom,
+        userPrenom: users.prenom,
+      })
       .from(auditLogs)
+      .leftJoin(users, eq(auditLogs.userId, users.id))
       .where(and(...whereConditions))
       .orderBy(desc(auditLogs.createdAt))
       .limit(parseInt(limit))

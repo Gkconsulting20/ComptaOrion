@@ -13,6 +13,7 @@ import {
   updateProductAverageCost,
 } from '../services/stockValuation.js';
 import { createEcritureOuvertureStock } from '../services/comptabiliteService.js';
+import { referenceAjustement, resolveEntrepotId } from '../services/stockMovement.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 
 const router = express.Router();
@@ -582,7 +583,7 @@ router.delete('/:id', async (req, res) => {
 router.post('/:id/ajuster-stock', async (req, res) => {
   try {
     const { id } = req.params;
-    const { quantite, type, motif } = req.body;
+    const { quantite, type, motif, entrepotId, quantiteComptee } = req.body;
 
     // Validation
     if (!quantite || isNaN(quantite) || quantite === 0) {
@@ -637,13 +638,32 @@ router.post('/:id/ajuster-stock', async (req, res) => {
         eq(produits.id, product.id),
         eq(produits.entrepriseId, req.entrepriseId)
       )).returning();
+      // Lot du 4 déc. 2026 : le mouvement porte son entrepôt, et un
+      // ajustement référence toujours un vrai inventaire tournant (jamais
+      // de référence factice). `dateMouvement`/`motif` n'existent pas dans
+      // le schéma : le motif est conservé dans `notes`.
+      const entrepotResolu = entrepotId
+        ? parseInt(entrepotId)
+        : await resolveEntrepotId(tx, req.entrepriseId, product.id);
+      const referenceMouvement = type === 'ajustement'
+        ? await referenceAjustement(tx, {
+            entrepriseId: req.entrepriseId,
+            entrepotId: entrepotResolu,
+            produitId: product.id,
+            quantiteSysteme: product.quantite,
+            quantiteComptee,
+            userId: req.user.id,
+            reference: null,
+          })
+        : null;
       const [movement] = await tx.insert(mouvementsStock).values({
         entrepriseId: req.entrepriseId,
         produitId: product.id,
         type,
         quantite: Math.abs(Number(quantite)).toString(),
-        dateMouvement: new Date().toISOString().split('T')[0],
-        motif: motif || null,
+        entrepotId: entrepotResolu,
+        reference: referenceMouvement,
+        notes: motif || null,
         userId: req.user.id,
       }).returning();
 

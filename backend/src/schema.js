@@ -99,6 +99,30 @@ export const parametresPlateforme = pgTable('parametres_plateforme', {
   updatedBy: text('updated_by'),
 });
 
+// Pool de démonstrations instantanées (3 déc. 2026, décision de Cap) :
+// entreprises démo pré-créées (exercice 2025 complet + clôture) en attente
+// d'attribution. Une ligne par entreprise démo en stock ; `disponible`
+// tant qu'aucun visiteur ne l'a reçue, `attribuee` ensuite. La démo
+// attribuée reste une démo jetable ordinaire (purge à 7 jours, comme toute
+// démo) ; la ligne du pool est supprimée avec l'entreprise (DELETE_STEPS,
+// services/trialLifecycle.js). Une démo disponible n'est JAMAIS purgée
+// (listDemoCandidates l'exclut) : c'est du stock, pas une démo utilisée.
+// Table tenant (entreprise_id) : couverte par la suppression ordonnée et
+// par RLS (MULTI_TENANT_TABLES est dérivé du schéma).
+export const demoPool = pgTable('demo_pool', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  userId: integer('user_id').references(() => users.id).notNull(),
+  statut: varchar('statut', { length: 20 }).notNull().default('disponible'), // disponible, attribuee
+  attributedAt: timestamp('attributed_at'),
+  attributedIp: varchar('attributed_ip', { length: 45 }),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow(),
+}, (table) => ({
+  entrepriseUnique: uniqueIndex('demo_pool_entreprise_unique').on(table.entrepriseId),
+  statutCreeIdx: index('demo_pool_statut_created_idx').on(table.statut, table.createdAt),
+}));
+
 // Suivi des projets et des financements d'associations, isolés par entreprise.
 export const projetsAssociatifs = pgTable('projets_associatifs', {
   id: serial('id').primaryKey(),
@@ -429,6 +453,12 @@ export const mouvementsStock = pgTable('mouvements_stock', {
   id: serial('id').primaryKey(),
   entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
   produitId: integer('produit_id').references(() => produits.id).notNull(),
+  // Entrepôt du mouvement (lot du 4 déc. 2026, validé par Cap le 30 nov.) :
+  // avant, POST /mouvements acceptait entrepotId mais la colonne n'existait
+  // pas — l'entrepôt était silencieusement perdu. Nullable : les mouvements
+  // historiques sont remplis par migration (réception, stock par entrepôt
+  // ou premier entrepôt de l'entreprise).
+  entrepotId: integer('entrepot_id').references(() => entrepots.id),
   type: stockMovementTypeEnum('type').notNull(), // entree, sortie, transfert, ajustement
   quantite: decimal('quantite', { precision: 15, scale: 3 }).notNull(),
   prixUnitaire: decimal('prix_unitaire', { precision: 15, scale: 2 }),
@@ -436,7 +466,9 @@ export const mouvementsStock = pgTable('mouvements_stock', {
   notes: text('notes'),
   userId: integer('user_id').references(() => users.id),
   createdAt: timestamp('created_at').defaultNow(),
-});
+}, (table) => ({
+  entrepriseEntrepotIdx: index('mouvements_stock_entreprise_entrepot_idx').on(table.entrepriseId, table.entrepotId),
+}));
 
 // Valorisation du stock (FIFO/CMP)
 export const valorisationsStock = pgTable('valorisations_stock', {
@@ -1019,7 +1051,11 @@ export const auditLogs = pgTable('audit_logs', {
   ipAddress: varchar('ip_address', { length: 45 }),
   userAgent: text('user_agent'),
   createdAt: timestamp('created_at').defaultNow(),
-});
+}, (table) => ({
+  // Lot du 4 déc. 2026 (piste d'audit par item, phase 1) : l'onglet
+  // Historique de la fiche produit filtre par table + recordId.
+  entrepriseTableRecordIdx: index('audit_logs_entreprise_table_record_idx').on(table.entrepriseId, table.tableName, table.recordId),
+}));
 
 // ==========================================
 // MODULE 13B: PARAMETRES FISCAUX
