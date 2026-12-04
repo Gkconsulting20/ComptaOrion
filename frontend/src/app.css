@@ -1301,6 +1301,35 @@ body {
   background: #f1f7f8;
 }
 
+.app-install-button {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid #172326;
+  border-radius: 7px;
+  color: #fff;
+  background: #172326;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease, background 150ms ease, border-color 150ms ease;
+}
+
+.app-install-button:hover {
+  border-color: #2c454e;
+  background: #2c454e;
+}
+
+.app-install-button:focus-visible {
+  outline: 3px solid rgba(23, 35, 38, 0.35);
+  outline-offset: 2px;
+}
+
 .app-user-chip {
   display: flex;
   max-width: 200px;
@@ -1808,11 +1837,17 @@ body {
 
   .app-user-name,
   .app-guide-link span,
+  .app-install-button span,
   .app-logout-button span:last-child {
     display: none;
   }
 
   .app-guide-link {
+    width: 32px;
+    padding: 0;
+  }
+
+  .app-install-button {
     width: 32px;
     padding: 0;
   }

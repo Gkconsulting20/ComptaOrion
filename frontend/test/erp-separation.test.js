@@ -11,15 +11,23 @@ test('le point d’entrée charge uniquement l’ERP', async () => {
   await assert.rejects(access(new URL('../src/LiteApp.jsx', import.meta.url)));
 });
 
-test('l’ERP ne réinstalle plus le service worker Lite', async () => {
+test('l’ERP installe son propre service worker ComptaOrion (PWA, 3 déc. 2026)', async () => {
   const html = await read('../index.html');
+  const main = await read('../src/main.jsx');
   const vite = await read('../vite.config.js');
-  assert.doesNotMatch(html, /serviceWorker\.register|manifest\.webmanifest/);
+  // Le manifeste PWA est lié depuis l'index et le worker est enregistré
+  // depuis l'entrée JS. Il remplace l'ancien désinstallateur Lite : ce
+  // n'est plus le worker Lite qui est installé, mais celui de ComptaOrion.
+  assert.match(html, /manifest\.webmanifest/);
+  assert.match(main, /serviceWorker\.register\('\/sw\.js'\)/);
   assert.doesNotMatch(vite, /liteServiceWorkerPlugin/);
   const worker = await read('../public/sw.js');
-  assert.match(worker, /orion-lite-shell-/);
-  assert.match(worker, /registration\.unregister/);
-  assert.doesNotMatch(worker, /addEventListener\('fetch'/);
+  assert.match(worker, /comptaorion-v1/);
+  assert.match(worker, /addEventListener\('fetch'/);
+  assert.doesNotMatch(worker, /orion-lite-shell-/);
+  assert.doesNotMatch(worker, /registration\.unregister/);
+  // L'API n'est jamais mise en cache par le worker.
+  assert.match(worker, /pathname\.startsWith\('\/api'\)/);
 });
 
 test('l’IA reste cachée sans activation explicite', async () => {

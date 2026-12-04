@@ -103,6 +103,31 @@ export default function App() {
   const [showCommercialPortal, setShowCommercialPortal] = useState(false);
   const [showProspectDemo, setShowProspectDemo] = useState(false);
   const [showAccountantInvitation, setShowAccountantInvitation] = useState(false);
+  // PWA : invite d'installation capturée (beforeinstallprompt). Tant qu'elle
+  // n'a pas été déclenchée (navigateur non compatible, application déjà
+  // installée), aucun bouton n'est affiché — repli discret.
+  const [installPrompt, setInstallPrompt] = useState(null);
+
+  useEffect(() => {
+    const onBeforeInstallPrompt = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    const onAppInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleInstall = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -431,6 +456,22 @@ export default function App() {
           </div>
 
           <div className="app-topbar-actions">
+            {installPrompt && (
+              <button
+                type="button"
+                className="app-install-button"
+                onClick={handleInstall}
+                aria-label="Installer ComptaOrion sur cet appareil"
+                title="Installer ComptaOrion"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M4 21h16" />
+                </svg>
+                <span>Installer</span>
+              </button>
+            )}
             <a
               href={guideUrl}
               className="app-guide-link"
