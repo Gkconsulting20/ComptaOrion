@@ -27,7 +27,7 @@
 import { db } from '../db.js';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import bcrypt from 'bcryptjs';
-import crypto from 'node:crypto';
+import crypto, { createHash } from 'node:crypto';
 import { withTenantTransaction } from '../utils/rlsPolicies.js';
 import {
   entreprises, users, saasClients, abonnements, plansAbonnement,
@@ -41,6 +41,13 @@ import {
   employes, declarationsFiscales, parametresFiscaux,
   inventairesTournants, lignInventairesTournants,
   ecritures, lignesEcritures,
+  // Complétude de la démo (décision de Cap, 4 déc. 2026) : chaque module
+  // du logiciel doit montrer des données.
+  categoriesStock, produitPrix, ecrituresRecurrentes, journaux,
+  projetsAssociatifs, budgetsProjetsAssociatifs, financementsProjetsAssociatifs,
+  versementsFinancementsProjets, paiementsDepensesProjets,
+  apiKeys, webhookSubscriptions, webhookDeliveries, backupConfigs,
+  tauxChange, alertesStock, auditLogs,
 } from '../schema.js';
 import { initializeSyscohadaForEnterprise } from './syscohadaService.js';
 import { ACCOUNTING_ACCOUNT_ROLES } from './accountingAccountMappings.js';
@@ -194,6 +201,31 @@ async function getCompteId(tx, entrepriseId, numero) {
     .limit(1);
   if (!compte) throw new Error(`Compte SYSCOHADA ${numero} introuvable pour l'entreprise ${entrepriseId}.`);
   return compte.id;
+}
+
+// Chiffrement du secret webhook — MÊME dérivation de clé que
+// routes/integrations.js (WEBHOOK_ENCRYPTION_KEY, sinon sha256(DATABASE_URL)) :
+// le secret du seed reste déchiffrable par la route.
+function encryptWebhookSecret(secret) {
+  const key = process.env.WEBHOOK_ENCRYPTION_KEY
+    ? createHash('sha256').update(process.env.WEBHOOK_ENCRYPTION_KEY).digest()
+    : createHash('sha256').update(process.env.DATABASE_URL || 'comptaorion-demo').digest();
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
+  return `${iv.toString('hex')}:${cipher.update(secret, 'utf8', 'hex') + cipher.final('hex')}`;
+}
+
+// Ligne d'historique d'audit écrite par le seed (le seed n'appelle jamais
+// logAudit : ces lignes alimentent l'onglet « Historique Audit » et
+// l'« Historique » des produits du lot du 4 déc.).
+async function auditSeed(tx, entrepriseId, userId, { action, table, recordId, description, ancienneValeur = null, nouvelleValeur = null, createdAt = null }) {
+  await tx.insert(auditLogs).values({
+    entrepriseId, userId, action, tableName: table, recordId,
+    ancienneValeur: ancienneValeur ? JSON.stringify(ancienneValeur) : null,
+    nouvelleValeur: nouvelleValeur ? JSON.stringify(nouvelleValeur) : null,
+    description, ipAddress: null, userAgent: 'demo-seed',
+    ...(createdAt ? { createdAt: new Date(createdAt) } : {}),
+  });
 }
 
 async function configureComptesAutomatiques(tx, entrepriseId) {
@@ -872,6 +904,14 @@ async function applyInventory(tx, entrepriseId, userId, {
       quantite: sql`${produits.quantite} + ${ecart}`, updatedAt: new Date(),
     }).where(eq(produits.id, count.produit.id));
     await updateStockEntrepot(tx, entrepriseId, count.produit.id, entrepotId, ecart);
+    // Audit : l'ajustement d'inventaire apparaît dans l'« Historique » du produit.
+    await auditSeed(tx, entrepriseId, userId, {
+      action: 'UPDATE', table: 'produits', recordId: count.produit.id,
+      description: `Ajustement inventaire ${numero} (démo) : ${count.produit.nom} — écart ${ecart > 0 ? '+' : ''}${ecart}`,
+      ancienneValeur: { quantiteSysteme: count.quantiteSysteme },
+      nouvelleValeur: { quantiteComptee: count.quantiteComptee },
+      createdAt: `${dateInventaire}T10:00:00Z`,
+    });
   }
   return { ...inventaire, numero };
 }
@@ -895,10 +935,11 @@ async function stockEntrepotDe(tx, entrepriseId, produitId, entrepotId) {
  * l'exercice complet 2025, puis clôture l'exercice. Tout se passe dans une
  * seule transaction tenant : en cas d'échec, rien n'est persisté.
  */
-export async function seedDemoEnterprise(entrepriseId, demoUserId) {
-  const eid = Number(entrepriseId);
+// Corps du seed, réutilisable dans une transaction existante (reset de la
+// démo fixe : wipe + reseed atomiques dans une seule transaction — si le
+// reseed échoue, le wipe est annulé aussi).
+export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
   const p = `DEMO-${eid}`;
-  return withTenantTransaction(eid, async (tx) => {
     await configureComptesAutomatiques(tx, eid);
 
     // --- Trésorerie ---------------------------------------------------------
@@ -983,18 +1024,27 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
     // Mois impairs → entrepôt principal, mois pairs → entrepôt secondaire.
     const entrepotDuMois = (mois) => (mois % 2 === 1 ? entrepotPrincipal : entrepotSecondaire);
 
+    // --- Catégories de stock (complétude, 4 déc. 2026) -------------------------
+    // Sans elles, l'onglet « Catégories » du module Stock était vide.
+    const [catDenrees, catMateriaux] = await tx.insert(categoriesStock).values([
+      { entrepriseId: eid, nom: 'Denrées alimentaires', description: 'Riz, huile et produits alimentaires (démo)', codeCategorie: 'DENREES' },
+      { entrepriseId: eid, nom: 'Matériaux de construction', description: 'Ciment et matériaux (démo)', codeCategorie: 'MATERIAUX' },
+    ]).returning();
+
     // --- Produits ------------------------------------------------------------
     // Marchandises avec stock (le CMUP est le circuit à démontrer).
-    // Stock initial réparti entre les 2 entrepôts.
+    // Stock initial réparti entre les 2 entrepôts. Seuils d'alerte : seul le
+    // Riz passe sous son seuil en fin d'exercice (voir alertes en fin de seed).
     const marchandises = [
-      { reference: `${p}-PRD-RIZ`, nom: 'Riz 50 kg', cout: 18000, prix: 25000, stockPrincipal: 30, stockSecondaire: 10, unite: 'sac' },
-      { reference: `${p}-PRD-HUILE`, nom: 'Huile 5 L', cout: 6500, prix: 9000, stockPrincipal: 40, stockSecondaire: 20, unite: 'bidon' },
-      { reference: `${p}-PRD-CIMENT`, nom: 'Ciment 50 kg', cout: 3800, prix: 5000, stockPrincipal: 70, stockSecondaire: 30, unite: 'sac' },
+      { reference: `${p}-PRD-RIZ`, nom: 'Riz 50 kg', cout: 18000, prix: 25000, stockPrincipal: 30, stockSecondaire: 10, unite: 'sac', categorie: catDenrees, stockMinimum: 40 },
+      { reference: `${p}-PRD-HUILE`, nom: 'Huile 5 L', cout: 6500, prix: 9000, stockPrincipal: 40, stockSecondaire: 20, unite: 'bidon', categorie: catDenrees, stockMinimum: 25 },
+      { reference: `${p}-PRD-CIMENT`, nom: 'Ciment 50 kg', cout: 3800, prix: 5000, stockPrincipal: 70, stockSecondaire: 30, unite: 'sac', categorie: catMateriaux, stockMinimum: 40 },
     ];
     const produitsSeed = await tx.insert(produits).values(marchandises.map((m) => ({
       entrepriseId: eid, reference: m.reference, nom: m.nom, uniteMesure: m.unite,
       quantite: String(m.stockPrincipal + m.stockSecondaire), prixAchat: fmt2(m.cout), prixVente: fmt2(m.prix),
       coutMoyen: fmt2(m.cout), valorisationMethod: 'CMP', fournisseurId: fouAgroParts.id,
+      categoriId: m.categorie.id, stockMinimum: String(m.stockMinimum),
     }))).returning();
     const produitByReference = new Map(produitsSeed.map((produit) => [produit.reference, produit]));
     const riz = produitByReference.get(`${p}-PRD-RIZ`);
@@ -1037,6 +1087,32 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
       });
     }
 
+    // --- Table de prix (complétude, 4 déc. 2026) ------------------------------
+    // Sans elle, l'onglet « Table de Prix » du module Clients était vide.
+    // Marge = (prix − coût) / coût, prix calculé = prix de vente affiché.
+    await tx.insert(produitPrix).values(marchandises.map((m) => {
+      const produit = produitByReference.get(m.reference);
+      return {
+        entrepriseId: eid, produitId: produit.id, coutAchat: fmt2(m.cout),
+        margeBruteCible: (((m.prix - m.cout) / m.cout) * 100).toFixed(2),
+        prixVenteCalcule: fmt2(m.prix), prixVenteManuel: null,
+        categorieClient: 'standard', canalVente: 'tous',
+        dateEffet: '2025-01-01', devise: 'FCFA', actif: true,
+      };
+    }));
+
+    // Audit : création des 3 produits (visible dans « Historique Audit »
+    // et dans l'onglet « Historique » de chaque produit).
+    for (const m of marchandises) {
+      const produit = produitByReference.get(m.reference);
+      await auditSeed(tx, eid, demoUserId, {
+        action: 'CREATE', table: 'produits', recordId: produit.id,
+        description: `Produit créé (démo) : ${produit.nom}`,
+        nouvelleValeur: { nom: produit.nom, reference: produit.reference, prixVente: produit.prixVente },
+        createdAt: '2025-01-05T08:00:00Z',
+      });
+    }
+
     // --- Employé + catégories de dépenses --------------------------------------
     const [employe] = await tx.insert(employes).values({
       entrepriseId: eid, userId: demoUserId, matricule: `${p}-EMP-01`,
@@ -1044,6 +1120,17 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
       email: 'aya-kouassi@demo.invalid', poste: 'Assistante administrative',
       departement: 'Administration', typeContrat: 'CDI', dateEmbauche: D(1, 6),
     }).returning();
+
+    // Second utilisateur (complétude, 4 déc. 2026) : sans lui, l'onglet
+    // « Utilisateurs » de Paramètres ne montrait que l'administrateur.
+    // Mot de passe aléatoire, non communiqué : la démo s'ouvre avec le
+    // compte administrateur ; ce compte sert à montrer la gestion des rôles.
+    await tx.insert(users).values({
+      entrepriseId: eid, nom: 'Mensah', prenom: 'Koffi',
+      email: 'comptable@demo.invalid', username: 'comptable_demo',
+      passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10),
+      role: 'accountant', actif: true,
+    });
     const catLoyer = await createExpenseCategory(tx, eid, 'Loyer', '622');
     const catElectricite = await createExpenseCategory(tx, eid, 'Électricité', '605');
     const catConsommables = await createExpenseCategory(tx, eid, 'Consommables', '604');
@@ -1463,6 +1550,69 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
       }
     }
 
+    // --- Associations (complétude, 4 déc. 2026) --------------------------------
+    // Sans elle, le module Associations (projets, budgets, financements,
+    // dépenses de projet) était entièrement vide. Effet net sur le résultat
+    // 2025 : +515 000 (subvention 600 000 − dépense 85 000).
+    const [projetDemo] = await tx.insert(projetsAssociatifs).values({
+      entrepriseId: eid, code: 'PROJ-2025-001', nom: 'Programme d’appui aux coopératives agricoles — Kpalimé',
+      description: 'Appui aux coopératives agricoles de Kpalimé : intrants, formation et logistique (démo).',
+      dateDebut: '2025-03-01', dateFin: '2025-12-31', budgetTotal: fmt2(1000000),
+      devise: 'FCFA', statut: 'actif', userId: demoUserId,
+    }).returning();
+    await tx.insert(budgetsProjetsAssociatifs).values([
+      { entrepriseId: eid, projetId: projetDemo.id, poste: 'Intrants agricoles', montantAlloue: fmt2(500000), compteComptableId: null },
+      { entrepriseId: eid, projetId: projetDemo.id, poste: 'Formation des coopératives', montantAlloue: fmt2(300000), compteComptableId: null },
+      { entrepriseId: eid, projetId: projetDemo.id, poste: 'Logistique et transport', montantAlloue: fmt2(200000), compteComptableId: null },
+    ]);
+    const [financementDemo] = await tx.insert(financementsProjetsAssociatifs).values({
+      entrepriseId: eid, projetId: projetDemo.id, bailleur: 'ONG Partenaire (démo)',
+      montantEngage: fmt2(1000000), referenceConvention: 'CONV-2025-001',
+    }).returning();
+    // Versement de la subvention : banque (521) / subventions (74).
+    const ecritureVersement = await createEcritureComptable({
+      entrepriseId: eid, journalCode: 'BQ', journalNom: 'Banque', journalType: 'banque',
+      dateEcriture: '2025-03-10', libelle: 'Versement ONG Partenaire — PROJ-2025-001',
+      numeroPiece: 'PROJ-2025-001-FIN-001', executor: tx,
+      lignes: [
+        { compteComptableId: await getCompteId(tx, eid, '521'), debit: '600000.00', credit: '0.00', libelle: 'Réception financement PROJ-2025-001' },
+        { compteComptableId: await getCompteId(tx, eid, '74'), debit: '0.00', credit: '600000.00', libelle: 'Subvention reçue — PROJ-2025-001' },
+      ],
+    });
+    await tx.update(ecritures).set({ userId: demoUserId }).where(eq(ecritures.id, ecritureVersement.id));
+    await tx.insert(versementsFinancementsProjets).values({
+      entrepriseId: eid, financementId: financementDemo.id, montant: fmt2(600000),
+      dateVersement: '2025-03-10', ecritureId: ecritureVersement.id,
+      compteTresorerieId: await getCompteId(tx, eid, '521'),
+      compteProduitId: await getCompteId(tx, eid, '74'),
+      userId: demoUserId,
+    });
+    // Dépense de projet : créée en attente via createExpense, SANS approbation
+    // (l'approbation comptabilise déjà la charge : la passer doublerait la
+    // dépense), puis payée comme la route POST /depenses/:id/paiement.
+    const depProjet = await createExpense(tx, eid, demoUserId, {
+      categorie: catTransport, montant: 85000, dateDepense: D(6, 15),
+      description: 'Carburant et transport — projet Kpalimé (démo)',
+    });
+    await tx.update(depenses).set({ projetId: projetDemo.id }).where(eq(depenses.id, depProjet.id));
+    const ecriturePaiementProjet = await createEcritureComptable({
+      entrepriseId: eid, journalCode: 'BQ', journalNom: 'Banque', journalType: 'banque',
+      dateEcriture: '2025-06-20', libelle: 'Paiement Carburant et transport — projet Kpalimé — PROJ-2025-001',
+      numeroPiece: 'PROJ-2025-001-D1-PAY-001', executor: tx,
+      lignes: [
+        { compteComptableId: await getCompteId(tx, eid, '625'), debit: '85000.00', credit: '0.00', libelle: 'Carburant et transport — projet Kpalimé' },
+        { compteComptableId: await getCompteId(tx, eid, '521'), debit: '0.00', credit: '85000.00', libelle: 'Paiement dépense projet — PROJ-2025-001' },
+      ],
+    });
+    await tx.update(ecritures).set({ userId: demoUserId }).where(eq(ecritures.id, ecriturePaiementProjet.id));
+    await tx.insert(paiementsDepensesProjets).values({
+      entrepriseId: eid, depenseId: depProjet.id, montant: fmt2(85000), datePaiement: '2025-06-20',
+      numeroPiece: 'PROJ-2025-001-D1-PAY-001',
+      compteTresorerieId: await getCompteId(tx, eid, '521'),
+      compteChargeId: await getCompteId(tx, eid, '625'),
+      ecritureId: ecriturePaiementProjet.id, userId: demoUserId,
+    });
+
     // --- Clôture de l'exercice 2025 --------------------------------------------------
     // Le garde-fou de date autorise 2025 (31/12/2025 ≤ aujourd'hui).
     const cloture = await closeFiscalYear(tx, {
@@ -1534,6 +1684,122 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
       regimeImposition: 'reel-simplifie', centreImpots: 'Lomé (démo)',
     });
 
+    // --- Complétude (décision de Cap, 4 déc. 2026) ------------------------------
+    // Modules sans données dans l'ancien seed : écritures récurrentes,
+    // intégrations (clés API, webhooks, sauvegardes), taux de change,
+    // alertes de stock, audit des factures/dépenses. Modèles uniquement
+    // pour les récurrentes (aucune génération en 2025 : les totaux ne bougent pas).
+    const [journalOD] = await tx.select().from(journaux)
+      .where(and(eq(journaux.entrepriseId, eid), eq(journaux.code, 'OD'))).limit(1);
+    await tx.insert(ecrituresRecurrentes).values([
+      {
+        entrepriseId: eid, nom: 'Abonnement internet et téléphone', journalId: journalOD.id,
+        frequence: 'mensuel', jourDuMois: 5, dateDebut: '2025-01-05',
+        prochaineDateGeneration: '2026-01-05', derniereDateGeneration: '2025-12-05',
+        montantReference: '25000.00',
+        lignesModele: JSON.stringify([
+          { compteId: await getCompteId(tx, eid, '626'), montant: '25000.00', type: 'debit', description: 'Abonnement internet et téléphone' },
+          { compteId: await getCompteId(tx, eid, '521'), montant: '25000.00', type: 'credit', description: 'Prélèvement banque' },
+        ]),
+        actif: true,
+      },
+      {
+        entrepriseId: eid, nom: 'Assurance RC professionnelle', journalId: journalOD.id,
+        frequence: 'trimestriel', jourDuMois: 10, moisDebut: 1, dateDebut: '2025-01-10',
+        prochaineDateGeneration: '2026-01-10', derniereDateGeneration: '2025-10-10',
+        montantReference: '45000.00',
+        lignesModele: JSON.stringify([
+          { compteId: await getCompteId(tx, eid, '616'), montant: '45000.00', type: 'debit', description: 'Assurance RC professionnelle' },
+          { compteId: await getCompteId(tx, eid, '401'), montant: '45000.00', type: 'credit', description: 'Assureur — à payer' },
+        ]),
+        actif: true,
+      },
+    ]);
+
+    // Clé API lecture seule (clé en clair jetée : seule l'empreinte est stockée).
+    const apiKeyPrefix = `co_${crypto.randomBytes(4).toString('hex')}`;
+    const apiKeyPlain = crypto.randomBytes(32).toString('hex');
+    await tx.insert(apiKeys).values({
+      entrepriseId: eid, nom: 'Clé démo — lecture seule',
+      keyHash: createHash('sha256').update(apiKeyPlain).digest('hex'),
+      keyPrefix: apiKeyPrefix, permissions: ['read'], createdBy: demoUserId, actif: true,
+    });
+    // Webhook vers un hôte inexistant : 1 livraison en échec (le module montre
+    // un cas réel d'échec, sans jamais appeler un vrai service).
+    const [webhookDemo] = await tx.insert(webhookSubscriptions).values({
+      entrepriseId: eid, nom: 'Notifications factures (démo)',
+      url: 'https://hooks.demo.invalid/comptaorion',
+      evenements: ['facture.created', 'paiement.created'],
+      secret: encryptWebhookSecret(crypto.randomBytes(32).toString('hex')),
+      actif: true, failureCount: 1, lastDeliveryStatus: 'echec',
+      lastDeliveryAt: new Date('2025-12-15T10:00:00Z'),
+    }).returning();
+    await tx.insert(webhookDeliveries).values({
+      subscriptionId: webhookDemo.id, evenement: 'facture.created',
+      payload: { evenement: 'facture.created', numeroFacture: 'FACT-2025-0012', totalTTC: 118000 },
+      responseStatus: null, responseBody: 'Échec de livraison — hôte hooks.demo.invalid injoignable (démo)',
+      durationMs: 12, tentative: 1, statut: 'echec', createdAt: new Date('2025-12-15T10:00:00Z'),
+    });
+    await tx.insert(backupConfigs).values({
+      entrepriseId: eid, nom: 'Sauvegarde hebdomadaire (démo)', frequence: 'weekly',
+      heureExecution: '02:00', destination: 'local',
+      configDestination: { dossier: 'sauvegardes/demo' },
+      format: 'json', actif: true,
+    });
+
+    // Taux de change (module Paramètres → Taux de Change).
+    await tx.insert(tauxChange).values([
+      { entrepriseId: eid, deviseSource: 'EUR', deviseCible: 'XOF', taux: '655.957', dateEffet: '2025-12-31', source: 'manuel' },
+      { entrepriseId: eid, deviseSource: 'USD', deviseCible: 'XOF', taux: '602.50', dateEffet: '2025-12-31', source: 'manuel' },
+    ]);
+
+    // Alertes de stock : une alerte par (produit, entrepôt) sous le seuil.
+    // Attendu : exactement 1 (Riz, entrepôt secondaire, 34 < 40).
+    const stocksAlerte = await tx.execute(sql`
+      SELECT s.produit_id AS "produitId", s.entrepot_id AS "entrepotId",
+             s.quantite_disponible AS "quantiteDisponible", p.stock_minimum AS "stockMinimum"
+      FROM stock_par_entrepot s JOIN produits p ON p.id = s.produit_id
+      WHERE s.entreprise_id = ${eid}
+    `);
+    let nombreAlertes = 0;
+    for (const row of stocksAlerte.rows) {
+      if (row.stockMinimum != null && Number(row.quantiteDisponible) < Number(row.stockMinimum)) {
+        await tx.insert(alertesStock).values({
+          entrepriseId: eid, produitId: row.produitId, entrepotId: row.entrepotId,
+          type: 'seuil_min', quantiteActuelle: String(row.quantiteDisponible), seuil: String(row.stockMinimum),
+          statut: 'active',
+        });
+        nombreAlertes += 1;
+      }
+    }
+
+    // Audit : création de la dernière facture de décembre et du loyer de décembre.
+    // Gardes : si la ligne n'existe pas, on saute simplement la ligne d'audit
+    // (le seed ne doit jamais échouer sur ces lignes décoratives).
+    const [derniereFacture] = await tx.select().from(factures)
+      .where(eq(factures.entrepriseId, eid)).orderBy(desc(factures.id)).limit(1);
+    if (derniereFacture) {
+      await auditSeed(tx, eid, demoUserId, {
+        action: 'CREATE', table: 'factures', recordId: derniereFacture.id,
+        description: `Facture créée (démo) : ${derniereFacture.numeroFacture}`,
+        nouvelleValeur: { numeroFacture: derniereFacture.numeroFacture, totalTTC: derniereFacture.totalTTC },
+        createdAt: '2025-12-20T09:00:00Z',
+      });
+    }
+    const [loyerDecembre] = await tx.select().from(depenses)
+      .where(and(eq(depenses.entrepriseId, eid), sql`description LIKE 'Loyer boutique%'`))
+      .orderBy(desc(depenses.id)).limit(1);
+    if (loyerDecembre) {
+      await auditSeed(tx, eid, demoUserId, {
+        action: 'CREATE', table: 'depenses', recordId: loyerDecembre.id,
+        description: `Dépense créée (démo) : ${loyerDecembre.description}`,
+        nouvelleValeur: { montant: loyerDecembre.montant, description: loyerDecembre.description },
+        createdAt: '2025-12-02T09:00:00Z',
+      });
+    }
+    const totAudit = await tx.execute(sql`SELECT COUNT(*)::int AS "nombre" FROM audit_logs WHERE entreprise_id = ${eid}`);
+    const totUsers = await tx.execute(sql`SELECT COUNT(*)::int AS "nombre" FROM users WHERE entreprise_id = ${eid}`);
+
     return {
       entrepriseId: eid,
       exercice: DEMO_FISCAL_YEAR,
@@ -1568,8 +1834,21 @@ export async function seedDemoEnterprise(entrepriseId, demoUserId) {
         actif: bilan2026.actif.total, passif: bilan2026.passif.total,
         equilibre: bilan2026.equilibre, resultatNet: bilan2026.resultatNet,
       },
+      // Complétude (4 déc. 2026) : modules ajoutés au seed.
+      completude: {
+        categoriesStock: 2, produitPrix: 3, alertes: nombreAlertes,
+        ecrituresRecurrentes: 2, projets: 1, budgetsProjet: 3, financementsProjet: 1,
+        versementsProjet: 1, paiementsProjet: 1, clesApi: 1, webhooks: 1,
+        livraisonsWebhook: 1, sauvegardes: 1, tauxChange: 2,
+        auditLogs: Number(totAudit.rows?.[0]?.nombre || 0),
+        utilisateurs: Number(totUsers.rows?.[0]?.nombre || 0),
+      },
     };
-  });
+}
+
+export async function seedDemoEnterprise(entrepriseId, demoUserId) {
+  const eid = Number(entrepriseId);
+  return withTenantTransaction(eid, (tx) => seedDemoEnterpriseTx(tx, eid, demoUserId));
 }
 
 /**

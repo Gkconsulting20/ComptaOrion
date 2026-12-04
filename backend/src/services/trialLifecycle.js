@@ -18,6 +18,7 @@ import {
 import { MULTI_TENANT_TABLES, withPlatformAdminTransaction } from '../utils/rlsPolicies.js';
 import { TRIAL_DURATION_DAYS, TRIAL_SUBSCRIPTION_NOTE } from './trialSubscription.js';
 import { UNVERIFIED_PURGE_DAYS } from './emailVerification.js';
+import { getFixedDemoEntrepriseId } from './demoGuard.js';
 
 export const APPLICATION_NAME = 'comptaorion';
 export const DEFAULT_TRIAL_DELETION_DELAY_DAYS = 30;
@@ -142,12 +143,9 @@ export async function listDemoCandidates(executor = db, retentionDays = DEFAULT_
     FROM entreprises
     WHERE is_demo = true
       AND created_at < now() - make_interval(days => ${Number(retentionDays)})
-      -- Une démo du pool encore disponible n'est pas un candidat à la
-      -- purge : elle sert les prochains visiteurs (démo instantanée).
-      AND NOT EXISTS (
-        SELECT 1 FROM demo_pool dp
-        WHERE dp.entreprise_id = entreprises.id AND dp.statut = 'disponible'
-      )
+      -- La démo fixe (4 déc. 2026) n'est JAMAIS un candidat à la purge :
+      -- elle est permanente et restaurée chaque nuit par le reset.
+      AND id <> ${getFixedDemoEntrepriseId()}
     ORDER BY created_at ASC
   `);
   const rows = result.rows || result || [];
@@ -246,7 +244,7 @@ const byEntrepriseId = (id) => sql`entreprise_id = ${id}`;
 // La couverture est vérifiée à l'exécution contre MULTI_TENANT_TABLES :
 // toute table tenant absente de cette liste fait échouer la suppression
 // (fail closed) plutôt que de laisser des données orphelines.
-const DELETE_STEPS = [
+export const DELETE_STEPS = [
   // Tables sans entreprise_id (jointures) — d'abord, car elles référencent
   // des lignes tenant qui vont disparaître.
   { table: 'import_records', where: (id) => sql`batch_id IN (SELECT id FROM import_batches WHERE entreprise_id = ${id})` },
@@ -338,11 +336,6 @@ const DELETE_STEPS = [
   { table: 'taux_change', where: byEntrepriseId },
   { table: 'idempotency', where: byEntrepriseId },
   { table: 'accountant_invitations', where: byEntrepriseId },
-  // Pool des démos instantanées (3 déc. 2026) : demo_pool référence
-  // entreprises.id et users.id — la ligne doit disparaître avant eux, sinon
-  // assertDeleteCoverage refuse TOUTE suppression d'entreprise (reset /
-  // quit démo, purge) dès que la table existe.
-  { table: 'demo_pool', where: byEntrepriseId },
   // Utilisateurs, puis SaaS, puis l'entreprise elle-même.
   { table: 'users', where: byEntrepriseId },
   { table: 'abonnements', where: byEntrepriseId },

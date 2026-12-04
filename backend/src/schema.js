@@ -107,22 +107,6 @@ export const parametresPlateforme = pgTable('parametres_plateforme', {
 // démo) ; la ligne du pool est supprimée avec l'entreprise (DELETE_STEPS,
 // services/trialLifecycle.js). Une démo disponible n'est JAMAIS purgée
 // (listDemoCandidates l'exclut) : c'est du stock, pas une démo utilisée.
-// Table tenant (entreprise_id) : couverte par la suppression ordonnée et
-// par RLS (MULTI_TENANT_TABLES est dérivé du schéma).
-export const demoPool = pgTable('demo_pool', {
-  id: serial('id').primaryKey(),
-  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
-  userId: integer('user_id').references(() => users.id).notNull(),
-  statut: varchar('statut', { length: 20 }).notNull().default('disponible'), // disponible, attribuee
-  attributedAt: timestamp('attributed_at'),
-  attributedIp: varchar('attributed_ip', { length: 45 }),
-  createdAt: timestamp('created_at').notNull().defaultNow(),
-  updatedAt: timestamp('updated_at').notNull().defaultNow(),
-}, (table) => ({
-  entrepriseUnique: uniqueIndex('demo_pool_entreprise_unique').on(table.entrepriseId),
-  statutCreeIdx: index('demo_pool_statut_created_idx').on(table.statut, table.createdAt),
-}));
-
 // Suivi des projets et des financements d'associations, isolés par entreprise.
 export const projetsAssociatifs = pgTable('projets_associatifs', {
   id: serial('id').primaryKey(),

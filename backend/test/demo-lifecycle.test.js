@@ -28,7 +28,7 @@ import {
 import { DEMO_SUBSCRIPTION_NOTE } from '../src/services/demoGuard.js';
 import { TRIAL_SUBSCRIPTION_NOTE, TRIAL_DURATION_DAYS } from '../src/services/trialSubscription.js';
 import { createDemoEnterprise, seedDemoEnterprise } from '../src/services/demoSeed.js';
-import { assignPooledDemo, getPoolStatus, refillDemoPool } from '../src/services/demoPool.js';
+import { getFixedDemo, resetFixedDemo } from '../src/services/fixedDemo.js';
 import { getPlanCapabilities } from '../src/services/planEntitlements.js';
 import { runtimeContext } from '../src/runtime-context.js';
 
@@ -532,7 +532,7 @@ test('seedDemoEnterprise échoue proprement sur une entreprise sans plan SYSCOHA
   }
 });
 
-test('pool de démos instantanées : refill, attribution, exclusion de la purge, suppression', {
+test('démo fixe : ouverture toujours identique, reset restaure le seed complet, exclusion de la purge', {
   skip: !DB_ENABLED,
   timeout: 600000,
 }, async () => {
@@ -574,71 +574,106 @@ test('pool de démos instantanées : refill, attribution, exclusion de la purge,
         pays: 'Togo', devise: 'XOF', tauxTva: '18.00', systemeComptable: 'SYSCOHADA',
       });
 
-      // Pool vide au départ.
-      assert.deepEqual(await getPoolStatus(), { disponible: 0, attribuee: 0, plusAncienneDisponible: null });
-      assert.equal(await assignPooledDemo({}), null, 'pool vide → null (repli génération à la demande)');
-
-      // Remplissage : 2 démos pré-créées (exercice 2025 complet chacune).
-      const refill1 = await refillDemoPool({ target: 2 });
-      assert.equal(refill1.creees, 2, '2 démos créées');
-      assert.equal(refill1.disponible, 2, '2 démos disponibles');
-      const status1 = await getPoolStatus();
-      assert.equal(status1.disponible, 2);
-      assert.equal(status1.attribuee, 0);
-
-      // Attribution : la plus ancienne disponible, marquée `attribuee`.
-      const attribuee1 = await assignPooledDemo({ ipAddress: '203.0.113.10', userAgent: 'test-pool' });
-      assert.ok(attribuee1, 'une démo est attribuée');
-      assert.equal(attribuee1.pooled, true);
-      assert.equal(attribuee1.entreprise.isDemo, true);
-      assert.equal(attribuee1.user.entrepriseId, attribuee1.entreprise.id);
-      const [ligne1] = await schemaDb.select().from(databaseSchema.demoPool)
-        .where(eq(databaseSchema.demoPool.entrepriseId, attribuee1.entreprise.id));
-      assert.equal(ligne1.statut, 'attribuee', 'ligne du pool marquée attribuée');
-      assert.ok(ligne1.attributedAt, 'date d’attribution renseignée');
-      assert.equal(ligne1.attributedIp, '203.0.113.10');
-      const status2 = await getPoolStatus();
-      assert.equal(status2.disponible, 1, '1 disponible restante');
-      assert.equal(status2.attribuee, 1, '1 attribuée');
-
-      // Deuxième attribution : une AUTRE entreprise.
-      const attribuee2 = await assignPooledDemo({ ipAddress: '203.0.113.11' });
-      assert.ok(attribuee2);
-      assert.notEqual(attribuee2.entreprise.id, attribuee1.entreprise.id, 'deux visiteurs ≠ deux démos');
-      assert.equal(await assignPooledDemo({}), null, 'pool vidé → null');
-
-      // Exclusion de la purge : une démo disponible VIEILLE n'est pas
-      // candidate (c'est du stock), une démo attribuée vieille l'est.
-      const refill2 = await refillDemoPool({ target: 1 });
-      assert.equal(refill2.creees, 1, '1 démo recréée pour le test de purge');
-      const [ligneStock] = await schemaDb.select().from(databaseSchema.demoPool)
-        .where(eq(databaseSchema.demoPool.statut, 'disponible'));
-      await schemaDb.execute(sql`
-        UPDATE entreprises SET created_at = now() - make_interval(days => 10)
-        WHERE id = ${ligneStock.entrepriseId}
-      `);
-      const candidats = await listDemoCandidates(schemaDb, 7);
-      assert.equal(
-        candidats.filter((c) => c.id === ligneStock.entrepriseId).length, 0,
-        'démo disponible vieille : exclue de la purge',
-      );
-      await schemaDb.update(databaseSchema.demoPool).set({ statut: 'attribuee' })
-        .where(eq(databaseSchema.demoPool.id, ligneStock.id));
-      const candidats2 = await listDemoCandidates(schemaDb, 7);
-      assert.equal(
-        candidats2.filter((c) => c.id === ligneStock.entrepriseId).length, 1,
-        'démo attribuée vieille : candidate à la purge',
-      );
-
-      // Suppression d'une démo du pool : la ligne du pool disparaît avec
-      // l'entreprise (DELETE_STEPS — sinon assertDeleteCoverage bloque).
-      const deleted = await deleteEnterpriseData(attribuee1.entreprise.id, {
-        motif: 'demo_expiree', supprimePar: 'test:demo-pool',
+      // La démo créée ici joue le rôle de la démo fixe (ids via env,
+      // lus paresseusement par getFixedDemoEntrepriseId/UserId).
+      const demo = await createDemoEnterprise({
+        ipAddress: '203.0.113.10', userAgent: 'test-demo-fixe',
       });
-      assert.equal(deleted.deleted, true);
-      const lignesRestantes = await schemaDb.select().from(databaseSchema.demoPool)
-        .where(eq(databaseSchema.demoPool.entrepriseId, attribuee1.entreprise.id));
-      assert.equal(lignesRestantes.length, 0, 'ligne du pool supprimée avec l’entreprise');
+      const fixedId = demo.entreprise.id;
+      const fixedUserId = demo.user.id;
+      process.env.FIXED_DEMO_ENTREPRISE_ID = String(fixedId);
+      process.env.FIXED_DEMO_USER_ID = String(fixedUserId);
+      try {
+        assert.equal(demo.seed.facturesClient, 24, 'seed : 24 factures de vente');
+        assert.equal(demo.seed.facturesFournisseur, 20, 'seed : 20 factures d’achat');
+        assert.equal(
+          demo.seed.mouvements.reduce((s, r) => s + r.nombre, 0), 82,
+          'seed : 82 mouvements de stock',
+        );
+        assert.equal(demo.seed.completude.categoriesStock, 2, 'seed : 2 catégories de stock');
+        assert.equal(demo.seed.completude.produitPrix, 3, 'seed : 3 lignes de table de prix');
+        assert.equal(demo.seed.completude.alertes, 1, 'seed : 1 alerte de stock (Riz, secondaire)');
+        assert.equal(demo.seed.completude.ecrituresRecurrentes, 2, 'seed : 2 écritures récurrentes');
+        assert.equal(demo.seed.completude.projets, 1, 'seed : 1 projet associatif');
+        assert.equal(demo.seed.completude.clesApi, 1, 'seed : 1 clé API');
+        assert.equal(demo.seed.completude.webhooks, 1, 'seed : 1 webhook');
+        assert.equal(demo.seed.completude.tauxChange, 2, 'seed : 2 taux de change');
+        assert.equal(demo.seed.completude.utilisateurs, 2, 'seed : 2 utilisateurs');
+        assert.ok(demo.seed.completude.auditLogs >= 7, 'seed : au moins 7 lignes d’audit');
+        assert.ok(demo.seed.cloture.ecritureCloture, 'seed : exercice 2025 fermé');
+
+        // Ouverture : deux appels successifs donnent la MÊME démo.
+        const ouverture1 = await getFixedDemo();
+        const ouverture2 = await getFixedDemo();
+        assert.equal(ouverture1.entreprise.id, fixedId);
+        assert.equal(ouverture2.entreprise.id, fixedId);
+        assert.equal(ouverture1.user.id, fixedUserId);
+        assert.equal(ouverture2.user.id, fixedUserId);
+
+        // Abonnement et fiche SaaS avant reset (doivent survivre).
+        const [abonnementAvant] = await schemaDb.select().from(databaseSchema.abonnements)
+          .where(eq(databaseSchema.abonnements.entrepriseId, fixedId));
+        assert.ok(abonnementAvant, 'abonnement démo présent avant reset');
+
+        // Modification volontaire : un client ajouté + une facture supprimée.
+        await schemaDb.insert(databaseSchema.clients).values({
+          entrepriseId: fixedId, nom: 'Client visiteur (test)', telephone: '+228 90 00 00 00',
+        });
+        await schemaDb.execute(sql`
+          DELETE FROM factures WHERE entreprise_id = ${fixedId}
+          AND id = (SELECT id FROM factures WHERE entreprise_id = ${fixedId} ORDER BY id LIMIT 1)
+        `);
+
+        // Reset : restaure EXACTEMENT le seed (mêmes identifiants).
+        const reset1 = await resetFixedDemo();
+        assert.equal(reset1.entreprise.id, fixedId, 'reset : même entreprise');
+        assert.equal(reset1.user.id, fixedUserId, 'reset : même utilisateur');
+        assert.equal(reset1.seed.facturesClient, 24, 'reset : 24 ventes restaurées');
+        assert.equal(reset1.seed.facturesFournisseur, 20, 'reset : 20 achats restaurés');
+        assert.equal(
+          reset1.seed.mouvements.reduce((s, r) => s + r.nombre, 0), 82,
+          'reset : 82 mouvements restaurés',
+        );
+        assert.equal(reset1.seed.completude.alertes, 1, 'reset : 1 alerte restaurée');
+        const [abonnementApres] = await schemaDb.select().from(databaseSchema.abonnements)
+          .where(eq(databaseSchema.abonnements.entrepriseId, fixedId));
+        assert.equal(abonnementApres.id, abonnementAvant.id, 'reset : abonnement conservé');
+        const clientsVisiteur = await schemaDb.select().from(databaseSchema.clients)
+          .where(and(
+            eq(databaseSchema.clients.entrepriseId, fixedId),
+            eq(databaseSchema.clients.nom, 'Client visiteur (test)'),
+          ));
+        assert.equal(clientsVisiteur.length, 0, 'reset : le client ajouté par le visiteur a disparu');
+
+        // Reset idempotent : un second reset donne les mêmes totaux.
+        const reset2 = await resetFixedDemo();
+        assert.equal(reset2.seed.facturesClient, 24);
+        assert.equal(
+          reset2.seed.mouvements.reduce((s, r) => s + r.nombre, 0), 82,
+        );
+
+        // Exclusion de la purge : la démo fixe VIEILLE n'est pas candidate,
+        // une autre vieille démo l'est.
+        const autreDemo = await createDemoEnterprise({
+          ipAddress: '203.0.113.11', userAgent: 'test-demo-fixe-autre',
+        });
+        await schemaDb.execute(sql`
+          UPDATE entreprises SET created_at = now() - make_interval(days => 10)
+          WHERE id IN (${fixedId}, ${autreDemo.entreprise.id})
+        `);
+        const candidats = await listDemoCandidates(schemaDb, 7);
+        assert.equal(
+          candidats.filter((c) => c.id === fixedId).length, 0,
+          'démo fixe vieille : exclue de la purge',
+        );
+        assert.equal(
+          candidats.filter((c) => c.id === autreDemo.entreprise.id).length, 1,
+          'autre vieille démo : candidate à la purge',
+        );
+      } finally {
+        delete process.env.FIXED_DEMO_ENTREPRISE_ID;
+        delete process.env.FIXED_DEMO_USER_ID;
+      }
     });
   } finally {
     if (schemaPool) await schemaPool.end();
