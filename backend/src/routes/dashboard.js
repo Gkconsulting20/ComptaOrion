@@ -247,6 +247,9 @@ async function getLedgerSales(entrepriseId, period) {
       // L'écriture de clôture solde les comptes 70x : elle fausserait les
       // ventes lues dans le grand livre quand il n'y a pas de factures.
       not(like(ecritures.numeroPiece, 'CLOTURE-%')),
+      // L'écriture d'ouverture reporte le solde de TVA (443) au 1er janvier :
+      // elle fausserait les ventes TTC lues dans le grand livre.
+      not(like(ecritures.numeroPiece, 'OUVERTURE-%')),
     ))
     .groupBy(comptesComptables.numero);
   let ventesHT = 0;
@@ -283,6 +286,9 @@ async function getLedgerCostOfSales(entrepriseId, period) {
       // L'écriture de clôture solde le compte 603 : elle fausserait le CMV
       // lu dans le grand livre quand il n'y a pas de factures.
       not(like(ecritures.numeroPiece, 'CLOTURE-%')),
+      // Par symétrie avec les ventes : l'écriture d'ouverture ne doit pas
+      // entrer dans un flux de l'exercice.
+      not(like(ecritures.numeroPiece, 'OUVERTURE-%')),
     ));
   return Number(rows[0]?.montant || 0);
 }
