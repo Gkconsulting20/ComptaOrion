@@ -1,6 +1,6 @@
 import express from 'express';
 import { db } from '../db.js';
-import { produits, categoriesStock, entrepots, stockParEntrepot, mouvementsStock, alertesStock, inventairesTournants, bonsReception, lignesReception, fournisseurs, ecritures, lignesEcritures, comptesComptables, journaux } from '../schema.js';
+import { produits, categoriesStock, entrepots, stockParEntrepot, mouvementsStock, alertesStock, inventairesTournants, lignInventairesTournants, bonsReception, lignesReception, fournisseurs, ecritures, lignesEcritures, comptesComptables, journaux, users } from '../schema.js';
 import { eq, and, desc, inArray, sql } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { generateNumeroEcriture } from '../services/comptabiliteService.js';
@@ -371,13 +371,20 @@ router.post('/mouvements', async (req, res) => {
         });
       }
 
+      // Prix unitaire affiché au journal : pour une entrée manuelle sans prix
+      // saisi, on retombe sur le coût moyen du produit (même valeur que la
+      // couche de valorisation créée ci-dessous).
+      const prixMouvement = type === 'entree'
+        ? ((prix ?? Number(productSnapshot.coutMoyen || 0)) || null)
+        : prix;
+
       const [createdMovement] = await tx.insert(mouvementsStock).values({
         entrepriseId: entId,
         produitId: prodId,
         entrepotId: parseInt(entrepotId),
         type,
         quantite: qte,
-        prixUnitaire: prix,
+        prixUnitaire: prixMouvement,
         reference,
         userId: req.user?.id || null,
       }).returning();
@@ -394,11 +401,17 @@ router.post('/mouvements', async (req, res) => {
           ensureOpening: false,
         });
       } else if (type !== 'transfert') {
-        await consumeStockValuation(tx, {
+        const costing = await consumeStockValuation(tx, {
           entrepriseId: entId,
           produitId: prodId,
           quantity: qte,
         });
+        // Sortie / ajustement sans prix saisi : le CMV unitaire consommé.
+        if (prix == null && costing?.coutConsomme > 0 && qte > 0) {
+          await tx.update(mouvementsStock).set({
+            prixUnitaire: (costing.coutConsomme / qte).toFixed(4),
+          }).where(eq(mouvementsStock.id, createdMovement.id));
+        }
       }
 
       if (type !== 'transfert') {
@@ -1101,6 +1114,48 @@ function sanitizeInt(val) {
   const parsed = parseInt(val, 10);
   return isNaN(parsed) ? null : parsed;
 }
+
+// Liste des inventaires tournants (onglet Inventaires) avec leurs lignes
+// (quantité système / quantité comptée / écart) et leur entrepôt.
+router.get('/inventaires', async (req, res) => {
+  try {
+    const inventaires = await db.select({
+      id: inventairesTournants.id,
+      numero: inventairesTournants.numero,
+      dateDebut: inventairesTournants.dateDebut,
+      dateFin: inventairesTournants.dateFin,
+      statut: inventairesTournants.statut,
+      entrepotNom: entrepots.nom,
+      userNom: users.nom,
+      userPrenom: users.prenom,
+    }).from(inventairesTournants)
+      .leftJoin(entrepots, eq(inventairesTournants.entrepotId, entrepots.id))
+      .leftJoin(users, eq(inventairesTournants.userId, users.id))
+      .where(eq(inventairesTournants.entrepriseId, req.entrepriseId))
+      .orderBy(desc(inventairesTournants.dateDebut), desc(inventairesTournants.id));
+    if (!inventaires.length) return res.json([]);
+    const lignes = await db.select({
+      inventaireId: lignInventairesTournants.inventaireId,
+      produitNom: produits.nom,
+      produitReference: produits.reference,
+      quantiteSysteme: lignInventairesTournants.quantiteSysteme,
+      quantiteComptee: lignInventairesTournants.quantiteComptee,
+      ecart: lignInventairesTournants.ecart,
+    }).from(lignInventairesTournants)
+      .leftJoin(produits, eq(lignInventairesTournants.produitId, produits.id))
+      .where(inArray(lignInventairesTournants.inventaireId, inventaires.map((inv) => inv.id)))
+      .orderBy(lignInventairesTournants.id);
+    const lignesParInventaire = new Map();
+    for (const ligne of lignes) {
+      const liste = lignesParInventaire.get(ligne.inventaireId) || [];
+      liste.push(ligne);
+      lignesParInventaire.set(ligne.inventaireId, liste);
+    }
+    res.json(inventaires.map((inv) => ({ ...inv, lignes: lignesParInventaire.get(inv.id) || [] })));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
 
 // Rapport mouvements de stock
 router.get('/rapports/mouvements', async (req, res) => {

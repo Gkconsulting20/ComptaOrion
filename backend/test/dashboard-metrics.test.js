@@ -38,6 +38,15 @@ test('calcule DSO/DPO à partir du solde moyen et du flux de période', () => {
   assert.equal(calculateWorkingCapitalDays(0, 1000, 20000, 0), null);
 });
 
+test('calcule le DIO de la démo 2025 (stock moyen / CMV) et le CCC qui en découle', () => {
+  // Démo, exercice 2025 : stock d'ouverture 0, stock de clôture 917 595,41,
+  // CMV 3 623 650,86 sur 365 jours → DIO 46 jours ; CCC = 3 + 46 − 3 = 46.
+  assert.equal(calculateWorkingCapitalDays(0, 917595.41, 3623650.86, 365), 46);
+  assert.equal(calculateWorkingCapitalDays(0, 917595.41, null, 365), null);
+  assert.equal(calculateCashConversionCycle(3, 46, 3), 46);
+  assert.equal(calculateCashConversionCycle(3, null, 3), null);
+});
+
 test('la marge brute conserve les pertes et refuse un CMV incomplet', () => {
   assert.deepEqual(calculateGrossMargin(100, 130, true), { cmv: 130, marginPercent: -30 });
   assert.deepEqual(calculateGrossMargin(100, null, false), { cmv: null, marginPercent: null });

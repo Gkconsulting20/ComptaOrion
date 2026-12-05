@@ -226,7 +226,10 @@ export default function PeriodFilter({
     onDateFinChange(dates.dateFin);
     setPeriodeActive(type);
     if (onApply) {
-      setTimeout(() => onApply(), 100);
+      // Transmettre les nouvelles dates : sans elles, onApply appellerait le
+      // chargeur du parent avec les dates de l'état précédent (fermeture
+      // périmée) et l'affichage garderait l'ancienne période.
+      setTimeout(() => onApply(dates.dateDebut, dates.dateFin), 100);
     }
   };
 

@@ -330,6 +330,10 @@ router.post('/', async (req, res) => {
             produitId: product.id,
             type: 'entree',
             quantite: quantiteRecue.toString(),
+            // Prix unitaire d'achat calculé depuis la commande (même valeur
+            // que prix_unitaire_estime de la ligne) : le journal des
+            // mouvements l'affiche au lieu de « — ».
+            prixUnitaire: purchaseUnitCost.toFixed(2),
             entrepotId: warehouseId,
             reference: receiptNumber,
             notes: notes || `Réception commande ${commande.numeroCommande}${numeroLivraison ? ` - BL ${numeroLivraison}` : ''}`,

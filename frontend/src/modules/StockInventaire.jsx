@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import DownloadReportButton from '../components/DownloadReportButton';
 import api from '../api';
 import { readApiList, readAutomaticCosting } from '../utils/apiList.js';
@@ -212,6 +212,9 @@ function JournalMouvementsTab({ produits, entrepots }) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [filters, setFilters] = useState({ dateDebut: '', dateFin: '', produitId: '', type: '', entrepotId: '' });
+  // La connexion Neon peut échouer une fois à froid : une seule nouvelle
+  // tentative automatique avant d'afficher l'erreur.
+  const retriedRef = useRef(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -227,6 +230,11 @@ function JournalMouvementsTab({ produits, entrepots }) {
       setMouvements(Array.isArray(res) ? res : (res?.data || []));
     } catch (err) {
       console.error('Erreur chargement journal des mouvements:', err);
+      if (!retriedRef.current) {
+        retriedRef.current = true;
+        setTimeout(() => loadData(), 900);
+        return;
+      }
       setLoadError(err.message || 'Impossible de charger le journal des mouvements.');
       setMouvements([]);
     } finally {
@@ -234,7 +242,7 @@ function JournalMouvementsTab({ produits, entrepots }) {
     }
   };
 
-  useEffect(() => { loadData(); }, [filters]);
+  useEffect(() => { retriedRef.current = false; loadData(); }, [filters]);
 
   const typeLabels = { entree: 'Entrée', sortie: 'Sortie', transfert: 'Transfert', ajustement: 'Ajustement' };
   const totalParType = (type) => mouvements
@@ -333,7 +341,12 @@ function JournalMouvementsTab({ produits, entrepots }) {
       </div>
 
       {loading && <div style={{ padding: '20px', textAlign: 'center' }}>Chargement...</div>}
-      {loadError && <div role="alert" style={{ padding: '15px', background: '#f8d7da', borderRadius: '8px', color: '#721c24' }}>{loadError}</div>}
+      {loadError && (
+        <div role="alert" style={{ padding: '15px', background: '#f8d7da', borderRadius: '8px', color: '#721c24', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <span style={{ flex: 1 }}>{loadError}</span>
+          <button type="button" onClick={() => { retriedRef.current = false; loadData(); }} style={{ padding: '7px 14px', backgroundColor: '#721c24', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer', fontSize: '12px', fontWeight: 650 }}>Réessayer</button>
+        </div>
+      )}
 
       {!loading && !loadError && (
         <div id="journal-mouvements-content">
@@ -349,7 +362,7 @@ function JournalMouvementsTab({ produits, entrepots }) {
                 { key: 'type', label: 'Type', render: (val) => typeLabels[val] || val },
                 { key: 'entrepot_nom', label: 'Entrepôt', render: (val) => val || '—' },
                 { key: 'quantite', label: 'Quantité', render: (val) => Number(val || 0).toLocaleString('fr-FR') },
-                { key: 'prixUnitaire', label: 'Prix unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
+                { key: 'prix_unitaire', label: 'Prix unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
                 { key: 'reference', label: 'Référence', render: (val) => val || '—' },
                 { key: 'user_nom', label: 'Par', render: (val, row) => formatAuteur(row.user_nom, row.user_prenom, row.user_id) },
               ]}
@@ -527,6 +540,31 @@ export function StockInventaire() {
   const [stockReport, setStockReport] = useState({ products: [], total: 0, loading: false, error: '' });
   const [selectedProduit, setSelectedProduit] = useState(null);
   const [showProduitDetails, setShowProduitDetails] = useState(false);
+  const [inventaires, setInventaires] = useState([]);
+  const [inventairesLoading, setInventairesLoading] = useState(false);
+  const [inventairesError, setInventairesError] = useState('');
+
+  // Onglet Inventaires : liste des comptages terminés avec leurs lignes
+  // (quantité système / comptée / écart).
+  useEffect(() => {
+    if (activeTab !== 'inventaires') return;
+    let cancelled = false;
+    setInventairesLoading(true);
+    setInventairesError('');
+    api.get('/stock/inventaires').then((res) => {
+      if (!cancelled) {
+        setInventaires(Array.isArray(res) ? res : (res?.data || []));
+        setInventairesLoading(false);
+      }
+    }).catch((error) => {
+      if (!cancelled) {
+        setInventaires([]);
+        setInventairesLoading(false);
+        setInventairesError(error.message || 'Impossible de charger les inventaires.');
+      }
+    });
+    return () => { cancelled = true; };
+  }, [activeTab]);
 
   useEffect(() => {
     if (activeTab !== 'rapports') return;
@@ -1199,9 +1237,47 @@ export function StockInventaire() {
         <div>
           <h3>📋 Inventaires Tournants</h3>
           <p style={{ color: '#7f8c8d', marginBottom: '15px' }}>
-            Enregistrez les comptages physiques.
+            Enregistrez les comptages physiques. Chaque comptage compare la quantité en stock (système) à la quantité réellement comptée : l'écart crée un mouvement d'ajustement, visible dans l'onglet Journal avec la référence du comptage (INV-…).
           </p>
           <Button onClick={() => openModal('inventaire')}>📝 Nouveau Comptage</Button>
+          {inventairesLoading && <div style={{ padding: '20px', textAlign: 'center' }}>Chargement...</div>}
+          {inventairesError && <div role="alert" style={{ padding: '15px', background: '#f8d7da', borderRadius: '8px', color: '#721c24', marginTop: '15px' }}>{inventairesError}</div>}
+          {!inventairesLoading && !inventairesError && inventaires.length === 0 && (
+            <div style={{ padding: '20px', background: '#f8f9fa', borderRadius: '8px', color: '#666', marginTop: '15px', textAlign: 'center' }}>
+              Aucun inventaire enregistré.
+            </div>
+          )}
+          {!inventairesLoading && !inventairesError && inventaires.map((inv) => (
+            <div key={inv.id} style={{ marginTop: '20px', border: '1px solid #e0e0e0', borderRadius: '8px', padding: '15px', backgroundColor: '#fff' }}>
+              <div style={{ display: 'flex', gap: '15px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' }}>
+                <strong>{inv.numero || `Inventaire #${inv.id}`}</strong>
+                <span>{inv.dateDebut ? new Date(inv.dateDebut).toLocaleDateString('fr-FR') : '—'}</span>
+                <span>{inv.entrepotNom || '—'}</span>
+                <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '12px', backgroundColor: inv.statut === 'valide' ? '#d4edda' : inv.statut === 'termine' ? '#fff3cd' : '#e2e3e5', color: inv.statut === 'valide' ? '#155724' : inv.statut === 'termine' ? '#856404' : '#383d41' }}>
+                  {inv.statut === 'valide' ? 'Validé' : inv.statut === 'termine' ? 'Terminé' : inv.statut === 'en_cours' ? 'En cours' : (inv.statut || '—')}
+                </span>
+                {(inv.userNom || inv.userPrenom) && <span style={{ color: '#666', fontSize: '12px' }}>par {formatAuteur(inv.userNom, inv.userPrenom, null)}</span>}
+              </div>
+              {(inv.lignes || []).length > 0 ? (
+                <Table
+                  actions={false}
+                  columns={[
+                    { key: 'produitNom', label: 'Produit', render: (val, row) => `${row.produitReference || ''} ${val || ''}`.trim() },
+                    { key: 'quantiteSysteme', label: 'Qté système', render: (val) => Number(val || 0).toLocaleString('fr-FR') },
+                    { key: 'quantiteComptee', label: 'Qté comptée', render: (val) => Number(val || 0).toLocaleString('fr-FR') },
+                    { key: 'ecart', label: 'Écart', render: (val) => (
+                      <span style={{ fontWeight: 'bold', color: Number(val || 0) === 0 ? '#28a745' : '#dc3545' }}>
+                        {Number(val || 0) > 0 ? '+' : ''}{Number(val || 0).toLocaleString('fr-FR')}
+                      </span>
+                    ) },
+                  ]}
+                  data={inv.lignes}
+                />
+              ) : (
+                <div style={{ color: '#999', fontSize: '13px' }}>Aucune ligne comptée.</div>
+              )}
+            </div>
+          ))}
         </div>
       )}
 

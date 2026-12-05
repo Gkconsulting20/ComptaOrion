@@ -83,8 +83,17 @@ export function DashboardView() {
   const [ventesMensuelles, setVentesMensuelles] = useState([]);
   const [depensesCategories, setDepensesCategories] = useState([]);
   
-  // Filtres de période - utiliser année fiscale par défaut
-  const initialDates = getPeriodeDates('fiscal_courant');
+  // Filtres de période : année fiscale courante par défaut — sauf pour la
+  // démo, dont les données sont sur l'exercice précédent : elle s'ouvre sur
+  // l'année fiscale précédente pour que le prospect voie les données.
+  const isDemoEntreprise = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('entreprise') || 'null')?.isDemo === true;
+    } catch {
+      return false;
+    }
+  })();
+  const initialDates = getPeriodeDates(isDemoEntreprise ? 'fiscal_precedent' : 'fiscal_courant');
   const [dateDebut, setDateDebut] = useState(initialDates.dateDebut);
   const [dateFin, setDateFin] = useState(initialDates.dateFin);
   
@@ -100,10 +109,13 @@ export function DashboardView() {
     loadDashboard();
   }, [dateDebut, dateFin]);
 
-  const loadDashboard = async () => {
+  // Les dates peuvent être passées en paramètres (appel depuis le sélecteur
+  // de période) : sans elles, la fonction lirait les dates de l'état avant
+  // leur mise à jour et rechargerait l'ancienne période.
+  const loadDashboard = async (debutOverride, finOverride) => {
     setLoading(true);
     try {
-      const params = `?dateDebut=${dateDebut}&dateFin=${dateFin}`;
+      const params = `?dateDebut=${debutOverride || dateDebut}&dateFin=${finOverride || dateFin}`;
       const [kpisRes, ventesRes, depensesRes] = await Promise.all([
         api.get(`/dashboard/global${params}`),
         api.get(`/dashboard/ventes-mensuelles${params}`),

@@ -16,7 +16,7 @@ import {
   comptesComptables,
   valorisationsStock,
 } from '../schema.js';
-import { eq, and, gte, lte, desc, sql, inArray, like, or } from 'drizzle-orm';
+import { eq, and, gte, lte, desc, sql, inArray, like, or, not } from 'drizzle-orm';
 import {
   VALID_SALES_STATUSES,
   VALID_PURCHASE_STATUSES,
@@ -24,6 +24,7 @@ import {
   calculateCashConversionCycle,
   calculateCurrentInventoryValue,
   calculateGrossMargin,
+  calculateWorkingCapitalDays,
   buildMonthlySalesSeries,
   countInclusiveDays,
   dateOnly,
@@ -163,6 +164,10 @@ async function getAccountedExpensesByAccount(entrepriseId, period) {
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
       like(comptesComptables.numero, '6%'),
+      // Écriture technique de clôture (CLOTURE-AAAA) : elle solde les comptes
+      // de charges au 31/12 — ce n'est pas une charge de l'exercice, sinon
+      // les dépenses d'un exercice clôturé tombent à 0.
+      not(like(ecritures.numeroPiece, 'CLOTURE-%')),
     ))
     .groupBy(comptesComptables.numero, comptesComptables.nom)
     .orderBy(desc(sql`SUM(${lignesEcritures.debit} - ${lignesEcritures.credit})`));
@@ -179,6 +184,9 @@ async function getAccountedExpenseDetails(entrepriseId, period, numeroCompte = n
     gte(ecritures.dateEcriture, period.start),
     lte(ecritures.dateEcriture, period.effectiveEnd),
     like(comptesComptables.numero, '6%'),
+    // Même exclusion que les charges agrégées : l'écriture de clôture ne
+    // doit pas apparaître dans le détail des dépenses.
+    not(like(ecritures.numeroPiece, 'CLOTURE-%')),
   ];
   if (numeroCompte) conditions.push(eq(comptesComptables.numero, String(numeroCompte)));
 
@@ -236,6 +244,9 @@ async function getLedgerSales(entrepriseId, period) {
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
       or(like(comptesComptables.numero, '70%'), like(comptesComptables.numero, '443%')),
+      // L'écriture de clôture solde les comptes 70x : elle fausserait les
+      // ventes lues dans le grand livre quand il n'y a pas de factures.
+      not(like(ecritures.numeroPiece, 'CLOTURE-%')),
     ))
     .groupBy(comptesComptables.numero);
   let ventesHT = 0;
@@ -269,6 +280,9 @@ async function getLedgerCostOfSales(entrepriseId, period) {
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
       or(like(comptesComptables.numero, '601%'), like(comptesComptables.numero, '603%')),
+      // L'écriture de clôture solde le compte 603 : elle fausserait le CMV
+      // lu dans le grand livre quand il n'y a pas de factures.
+      not(like(ecritures.numeroPiece, 'CLOTURE-%')),
     ));
   return Number(rows[0]?.montant || 0);
 }
@@ -296,6 +310,10 @@ async function getLedgerCashflow(entrepriseId, period) {
         like(comptesComptables.numero, '52%'),
         like(comptesComptables.numero, '57%'),
       ),
+      // Écriture technique d'ouverture (OUVERTURE-AAAA) : elle reporte les
+      // soldes de trésorerie au 1er janvier — ce n'est pas un flux de
+      // l'exercice, sinon le cash-flow de l'année suivante reprend le report.
+      not(like(ecritures.numeroPiece, 'OUVERTURE-%')),
     ));
   return Number(rows[0]?.montant || 0);
 }
@@ -435,8 +453,22 @@ router.get('/global', async (req, res) => {
       : inventoryValue.value;
     const valeurStockDisponible = ledgerStock.hasLines ? true : inventoryValue.complete;
 
-    // Il n'existe pas encore d'instantanés historiques permettant d'obtenir le stock moyen de la période.
-    const dio = null;
+    // DIO : stock moyen de la période (solde du compte 31 à l'ouverture et
+    // à la clôture, d'après le grand livre) rapporté au CMV. Le stock
+    // d'ouverture est le solde du compte 31 la veille du début de période.
+    // Sans CMV établi sur la période, le DIO reste indisponible (null).
+    const jourAvantDebut = (() => {
+      const debut = new Date(`${period.start}T00:00:00.000Z`);
+      debut.setUTCDate(debut.getUTCDate() - 1);
+      return debut.toISOString().slice(0, 10);
+    })();
+    const stockOuverture = await getLedgerStockValue(eId, { effectiveEnd: jourAvantDebut });
+    const dio = calculateWorkingCapitalDays(
+      stockOuverture.value,
+      ledgerStock.value,
+      costOfSales.complete ? costOfSales.cmv : null,
+      period.days,
+    );
     const ccc = calculateCashConversionCycle(dso, dio, dpo);
 
     res.json({
@@ -463,7 +495,7 @@ router.get('/global', async (req, res) => {
       ccc,
       valeurStock,
       valeurStockDisponible,
-      dioIndisponibleRaison: 'L’application ne conserve pas encore de valorisations historiques du stock.',
+      dioIndisponibleRaison: dio == null ? 'Stock moyen ou CMV non disponible sur la période.' : null,
     });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });

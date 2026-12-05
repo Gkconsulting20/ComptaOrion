@@ -361,7 +361,10 @@ async function fulfillInvoice(tx, entrepriseId, userId, facture, entrepotId) {
     }).where(eq(factureItems.id, item.id));
     await tx.insert(mouvementsStock).values({
       entrepriseId, produitId: item.produitId, type: 'sortie', quantite: quantity,
-      prixUnitaire: Number(item.prixUnitaire), reference: `Facture ${facture.numeroFacture}`,
+      // Prix unitaire = coût unitaire CMV consommé (couches de valorisation),
+      // pas le prix de vente : le journal affiche le coût réel de la sortie.
+      prixUnitaire: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
+      reference: `Facture ${facture.numeroFacture}`,
       notes: `Vente client - Facture ${facture.numeroFacture}`, userId, entrepotId,
     });
     await tx.update(produits).set({
@@ -883,9 +886,21 @@ async function applyInventory(tx, entrepriseId, userId, {
     // Comme POST /produits/:id/ajuster-stock : mouvement d'ajustement
     // (quantité = |écart|), couche de valorisation créée ou consommée,
     // stock global + stock par entrepôt mis à jour.
+    // Prix unitaire de l'ajustement : CMV consommé (écart négatif) ou coût
+    // moyen du produit (écart positif) — le journal l'affiche au lieu de « — ».
+    let prixAjustement = Number(count.produit.coutMoyen || 0) || null;
+    if (ecart < 0) {
+      const costingAjustement = await consumeStockValuation(tx, {
+        entrepriseId, produitId: count.produit.id, quantity: Math.abs(ecart),
+      });
+      if (costingAjustement.coutConsomme > 0) {
+        prixAjustement = costingAjustement.coutConsomme / Math.abs(ecart);
+      }
+    }
     const [movement] = await tx.insert(mouvementsStock).values({
       entrepriseId, produitId: count.produit.id, type: 'ajustement',
       quantite: String(Math.abs(ecart)), reference: numero, entrepotId,
+      prixUnitaire: prixAjustement != null ? prixAjustement.toFixed(4) : null,
       notes: notes || `Ajustement inventaire ${numero} (démo)`, userId,
     }).returning();
     if (ecart > 0) {
@@ -895,11 +910,8 @@ async function applyInventory(tx, entrepriseId, userId, {
         quantity: ecart, totalCost: ecart * unitCost, unitCost,
         productSnapshot: count.produit, ensureOpening: false,
       });
-    } else {
-      await consumeStockValuation(tx, {
-        entrepriseId, produitId: count.produit.id, quantity: Math.abs(ecart),
-      });
     }
+    // Écart négatif : la consommation des couches est déjà faite ci-dessus.
     await tx.update(produits).set({
       quantite: sql`${produits.quantite} + ${ecart}`, updatedAt: new Date(),
     }).where(eq(produits.id, count.produit.id));

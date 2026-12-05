@@ -796,7 +796,10 @@ router.put('/:id', async (req, res) => {
               produitId: item.produitId,
               type: 'sortie',
               quantite: quantity,
-              prixUnitaire: Number(item.prixUnitaire),
+              // Prix unitaire = coût unitaire CMV consommé (couches de
+              // valorisation), pas le prix de vente : le journal affiche le
+              // coût réel de la sortie de stock.
+              prixUnitaire: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
               reference: `Facture ${updatedFacture.numeroFacture}`,
               entrepotId: await resolveEntrepotId(tx, req.entrepriseId, item.produitId),
               notes: `Vente client - Facture ${updatedFacture.numeroFacture}`,
