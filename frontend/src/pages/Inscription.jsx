@@ -545,7 +545,7 @@ export function Inscription() {
                 backgroundColor: '#e8f5e9',
                 color: '#256b48',
               }}>
-                Les 30 jours commencent à la création de votre organisation. Aucun paiement n’est demandé.
+                Les 30 jours commencent à la vérification de votre adresse e-mail. Aucun paiement n’est demandé.
               </div>
 
               <div style={{ marginTop: '20px' }}>

@@ -2,7 +2,7 @@ import { db } from '../db.js';
 import { entreprises } from '../schema.js';
 import { eq } from 'drizzle-orm';
 
-export const DEMO_BLOCKED_MESSAGE = 'Cette action est indisponible en démonstration.';
+export const DEMO_BLOCKED_MESSAGE = 'Démonstration en lecture seule : les données sont figées. Créez votre compte pour saisir vos propres données.';
 export const DEMO_SUBSCRIPTION_NOTE = 'Démonstration — sans expiration d’essai';
 
 /**

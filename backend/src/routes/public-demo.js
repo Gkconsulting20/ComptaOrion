@@ -10,14 +10,14 @@
 // POST /api/public/demo — ouvre la démo fixe, pose les cookies
 // d'authentification et renvoie { user, entreprise, isDemo: true }.
 // Réponse 200 (spécification).
-// POST /api/public/demo/reset — authentifié, entreprise démo uniquement :
-// remet la démo fixe EXACTEMENT comme le seed (wipe + reseed sur place).
+// POST /api/public/demo/reset — refusé depuis le 11 déc. 2026 : démo
+// figée en lecture seule, un visiteur ne réinitialise pas la démo
+// partagée (restauration nocturne par script uniquement).
 // POST /api/public/demo/quit — efface seulement les cookies (la démo
 // fixe n'est JAMAIS supprimée).
 import express from 'express';
 import { generateToken, setAuthCookies, clearAuthCookies, authMiddleware } from '../auth.js';
-import { getFixedDemo, resetFixedDemo } from '../services/fixedDemo.js';
-import { isFixedDemo as isFixedDemoId } from '../services/demoGuard.js';
+import { getFixedDemo } from '../services/fixedDemo.js';
 
 const router = express.Router();
 
@@ -66,22 +66,12 @@ router.post('/demo', async (req, res) => {
 });
 
 router.post('/demo/reset', authMiddleware, async (req, res) => {
-  try {
-    const entrepriseId = Number(req.user?.entrepriseId);
-    if (!Number.isSafeInteger(entrepriseId)) return res.status(401).json({ message: 'Session invalide.' });
-    // Seule la démo fixe peut être réinitialisée ici (les autres démos,
-    // pré-pool, ne passent pas par cette route).
-    if (!isFixedDemoId(entrepriseId)) {
-      return res.status(403).json({ message: 'Cette action est réservée à la démonstration.' });
-    }
-    const { entreprise, user } = await resetFixedDemo();
-    return issueDemoSession(res, user, entreprise);
-  } catch (error) {
-    console.error('Réinitialisation de la démonstration échouée:', error);
-    return res.status(500).json({
-      message: 'La démonstration n’a pas pu être réinitialisée. Réessayez dans quelques instants.',
-    });
-  }
+  // Démo figée (Cap, 11 déc. 2026) : un visiteur ne réinitialise plus la
+  // démo partagée (cela déconnectait aussi les autres visiteurs). La
+  // restauration nocturne passe par le script reset-fixed-demo.js.
+  return res.status(403).json({
+    message: 'Démonstration en lecture seule : les données sont figées.',
+  });
 });
 
 router.post('/demo/quit', authMiddleware, async (req, res) => {

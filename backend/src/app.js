@@ -34,6 +34,7 @@ import associationAccountingRoutes from './routes/association-accounting.js';
 import { authMiddleware, entrepriseIsolation, saasAdminOnly, requireRole } from './auth.js';
 import { idempotencyMiddleware } from './middleware/idempotency.js';
 import { tenantAccessControl } from './middleware/tenant-access.js';
+import { demoReadOnlyGuard } from './middleware/demo-readonly.js';
 import { createTenantMiddleware } from './utils/rlsPolicies.js';
 import userManagementRoutes from './routes/user-management.js';
 import {
@@ -103,7 +104,9 @@ app.use('/api/saas-admin', authMiddleware, saasAdminOnly,
 
 // L'isolation RLS est optionnelle : lorsqu'elle est activée, le contexte
 // tenant est fixé dans une transaction qui couvre toute la requête protégée.
-app.use('/api', authMiddleware, entrepriseIsolation, createTenantMiddleware(), tenantAccessControl, idempotencyMiddleware);
+// demoReadOnlyGuard : démo figée en lecture seule (Cap, 11 déc. 2026) —
+// un visiteur de la démo ne peut modifier aucune donnée partagée.
+app.use('/api', authMiddleware, entrepriseIsolation, createTenantMiddleware(), tenantAccessControl, demoReadOnlyGuard, idempotencyMiddleware);
 app.use('/api/user-management', userManagementRoutes);
 app.use('/api/accountant-invitations', companyAccountantInvitationRoutes);
 app.use('/api/associations', associationAccountingRoutes);
