@@ -9,7 +9,7 @@ import {
   lignesEcritures,
   entreprises,
 } from '../schema.js';
-import { generateNumeroEcriture } from '../services/comptabiliteService.js';
+import { generateNumeroEcriture, getMappedAutomaticAccount } from '../services/comptabiliteService.js';
 import { calculateFiscalClosing, closeFiscalYear, getFiscalPeriodForYear } from '../services/fiscalYearClosing.js';
 import { extractAuditInfo, logAudit } from '../utils/auditLogger.js';
 import { markClosedFiscalPeriodConflict } from '../services/fiscalPeriodErrors.js';
@@ -124,6 +124,8 @@ async function loadLedgerRows(executor, entrepriseId, dateFin, excludedEntryId =
     compteComptableId: lignesEcritures.compteComptableId,
     numero: comptesComptables.numero,
     nom: comptesComptables.nom,
+    type: comptesComptables.type,
+    categorie: comptesComptables.categorie,
     debit: lignesEcritures.debit,
     credit: lignesEcritures.credit
   })
@@ -211,14 +213,18 @@ router.get('/preview', async (req, res) => {
       ? latestClosure.ecritureContrepassationOuvertureId
       : null;
     const rows = await loadLedgerRows(db, entrepriseId, period.dateFin, excludedOpeningReversal);
-    const previewResultAccount = {
-      id: -1,
-      numero: '120',
-      nom: 'Résultat de l’exercice (bénéfice)'
-    };
     const withoutResultAccount = calculateFiscalClosing(rows, period);
-    const resultAccount = {
-      ...previewResultAccount,
+    // Compte de résultat défini par l'entreprise (rôle optionnel) ou
+    // défaut SYSCOHADA 120 / 129.
+    const mappedResultAccount = withoutResultAccount.resultatNet === 0
+      ? null
+      : await getMappedAutomaticAccount(
+          entrepriseId,
+          withoutResultAccount.resultatNet < 0 ? 'result_loss' : 'result_profit',
+          db,
+        );
+    const resultAccount = mappedResultAccount || {
+      id: -1,
       numero: withoutResultAccount.compteResultatNumero,
       nom: withoutResultAccount.compteResultatNumero === '120'
         ? 'Résultat de l’exercice (bénéfice)'
@@ -264,8 +270,8 @@ router.get('/preview', async (req, res) => {
             ? 'Le bilan d’ouverture prévisionnel ne s’équilibre pas. Vérifiez les écritures de l’exercice et les clôtures antérieures.'
           : null,
       message: summary.resultatNet >= 0
-        ? `Bénéfice de ${summary.resultatNet.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} à reporter sur le compte 120`
-        : `Perte de ${Math.abs(summary.resultatNet).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} à reporter sur le compte 129`
+        ? `Bénéfice de ${summary.resultatNet.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} à reporter sur le compte ${summary.compteResultatNumero}`
+        : `Perte de ${Math.abs(summary.resultatNet).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} à reporter sur le compte ${summary.compteResultatNumero}`
     });
   } catch (error) {
     console.error('Erreur preview clôture exercice:', error);

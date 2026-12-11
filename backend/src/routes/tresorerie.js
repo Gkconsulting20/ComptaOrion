@@ -429,10 +429,12 @@ router.delete('/comptes/:id', async (req, res) => {
 // GET comptes comptables classe 5 (trésorerie)
 router.get('/comptes-comptables', async (req, res) => {
   try {
+    // Aucun code bloqué : l'entreprise associe le compte de son plan
+    // (classe 5 en SYSCOHADA par défaut, ou tout compte actif personnalisé).
     const comptes = await db.select().from(comptesComptables)
       .where(and(
         eq(comptesComptables.entrepriseId, req.entrepriseId),
-        like(comptesComptables.numero, '5%')
+        eq(comptesComptables.actif, true)
       ));
     
     res.json(comptes);

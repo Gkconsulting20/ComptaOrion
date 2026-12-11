@@ -12,13 +12,40 @@ import { isValidPaymentDelay, isValidCashDiscountTerms, isValidPreferredPaymentM
 import { buildThirdPartyStatement } from '../services/thirdPartyLedger.js';
 import { formatClientNumberFromId } from '../services/clientIdentity.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
+import { getMappedAutomaticAccount } from '../services/comptabiliteService.js';
 
 const router = express.Router();
-const ALLOWED_CLIENT_COLLECTIVE_ACCOUNTS = new Set(['4111', '4112']);
 
-async function findClientCollectiveAccount(entrepriseId, numero) {
+// Compte collectif d'un client, défini par l'entreprise (règle de Cap,
+// 11 déc. 2026 : aucun code bloqué). Résolution, dans l'ordre :
+// 1. compte explicite choisi par l'utilisateur (id ou numéro d'un compte
+//    actif de son plan, quel que soit son code) ;
+// 2. valeurs historiques '4111' / '4112' : en plan personnalisé, le compte
+//    associé au rôle « Clients » / « Clients - services » ; en SYSCOHADA,
+//    le compte 4111 / 4112 du plan.
+async function findClientCollectiveAccount(entrepriseId, numero, compteComptableId) {
+  const explicitId = Number(compteComptableId);
+  if (Number.isSafeInteger(explicitId) && explicitId > 0) {
+    const [account] = await db.select({
+      id: comptesComptables.id,
+      numero: comptesComptables.numero,
+    }).from(comptesComptables).where(and(
+      eq(comptesComptables.entrepriseId, Number(entrepriseId)),
+      eq(comptesComptables.id, explicitId),
+      eq(comptesComptables.actif, true),
+    )).limit(1);
+    return account || null;
+  }
   const accountNumber = String(numero ?? '').trim();
-  if (!ALLOWED_CLIENT_COLLECTIVE_ACCOUNTS.has(accountNumber)) return null;
+  if (!accountNumber) return null;
+  if (accountNumber === '4111' || accountNumber === '4112') {
+    const mapped = await getMappedAutomaticAccount(
+      entrepriseId,
+      accountNumber === '4112' ? 'customer_services' : 'customer',
+      db,
+    );
+    if (mapped) return { id: mapped.id, numero: mapped.numero };
+  }
   const [account] = await db.select({
     id: comptesComptables.id,
     numero: comptesComptables.numero,
@@ -986,6 +1013,7 @@ router.post('/', async (req, res) => {
       echeancesPersonnalisees,
       modesPaiementPreferes,
       compteClientNumero = '4111',
+      compteComptableId,
     } = req.body;
 
     // Validation des champs obligatoires
@@ -1074,11 +1102,11 @@ router.post('/', async (req, res) => {
       });
     }
 
-    const collectiveAccount = await findClientCollectiveAccount(req.entrepriseId, compteClientNumero);
+    const collectiveAccount = await findClientCollectiveAccount(req.entrepriseId, compteClientNumero, compteComptableId);
     if (!collectiveAccount) {
       return res.status(400).json({
         success: false,
-        message: 'Choisissez un compte collectif actif : 4111 pour les ventes de biens ou 4112 pour les prestations de services.',
+        message: 'Choisissez un compte collectif actif de votre plan comptable (par défaut 4111 pour les ventes de biens ou 4112 pour les prestations de services).',
       });
     }
 
@@ -1199,6 +1227,7 @@ router.put('/:id', async (req, res) => {
       echeancesPersonnalisees,
       modesPaiementPreferes,
       compteClientNumero,
+      compteComptableId,
     } = req.body;
 
     // Vérifier que le client existe et appartient à l'entreprise
@@ -1305,26 +1334,20 @@ router.put('/:id', async (req, res) => {
       });
     }
 
-    const collectiveAccount = compteClientNumero === undefined
+    const collectiveAccount = (compteClientNumero === undefined && compteComptableId === undefined)
       ? null
-      : await findClientCollectiveAccount(req.entrepriseId, compteClientNumero);
-    if (compteClientNumero !== undefined && !collectiveAccount) {
+      : await findClientCollectiveAccount(req.entrepriseId, compteClientNumero, compteComptableId);
+    if ((compteClientNumero !== undefined || compteComptableId !== undefined) && !collectiveAccount) {
       return res.status(400).json({
         success: false,
-        message: 'Choisissez un compte collectif actif : 4111 pour les ventes de biens ou 4112 pour les prestations de services.',
+        message: 'Choisissez un compte collectif actif de votre plan comptable (par défaut 4111 pour les ventes de biens ou 4112 pour les prestations de services).',
       });
     }
     if (collectiveAccount) {
-      const previousAccount = existingClient[0].compteComptableId
-        ? await db.select({ numero: comptesComptables.numero }).from(comptesComptables).where(and(
-          eq(comptesComptables.id, existingClient[0].compteComptableId),
-          eq(comptesComptables.entrepriseId, Number(req.entrepriseId)),
-        )).limit(1)
-        : [];
-      const previousAccountNumber = ['4111', '4112'].includes(String(previousAccount[0]?.numero))
-        ? String(previousAccount[0].numero)
-        : '4111';
-      if (previousAccountNumber !== String(collectiveAccount.numero)) {
+      // Changement réel de collectif uniquement (une fiche ancienne sans
+      // affectation qui reçoit le compte par défaut n'est pas un changement).
+      if (existingClient[0].compteComptableId
+        && Number(existingClient[0].compteComptableId) !== Number(collectiveAccount.id)) {
         const [openInvoice] = await db.select({ id: factures.id }).from(factures).where(and(
           eq(factures.entrepriseId, Number(req.entrepriseId)),
           eq(factures.clientId, Number(id)),

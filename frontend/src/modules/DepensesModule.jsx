@@ -62,9 +62,9 @@ export function DepensesModule() {
       setDepenses(depensesRes || []);
       setCategories(categoriesRes || []);
       setProjetsAssociatifs(projectsRes || []);
-      setComptesCharges((accountsRes || []).filter((account) =>
-        account.actif && String(account.numero || '').startsWith('6')
-      ));
+      // Compte de catégorie défini par l'entreprise : aucun code bloqué
+      // (classe 6 en SYSCOHADA par défaut, ou tout compte actif du plan).
+      setComptesCharges((accountsRes || []).filter((account) => account.actif));
     } catch (error) {
       console.error('Erreur:', error);
     } finally {

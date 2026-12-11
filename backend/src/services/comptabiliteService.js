@@ -14,7 +14,7 @@ import { eq, and, inArray, sql } from 'drizzle-orm';
 import { formatJournalEntryNumber } from './sequentialNumbering.js';
 import { markClosedFiscalPeriodConflict } from './fiscalPeriodErrors.js';
 import { buildCashSettlementEntryLines } from './cashDiscountAccounting.js';
-import { ACCOUNTING_ACCOUNT_ROLES, isPriceVarianceAccount } from './accountingAccountMappings.js';
+import { ACCOUNTING_ACCOUNT_ROLES, ACCOUNTING_ACCOUNT_ROLE_BY_KEY, isPriceVarianceAccount } from './accountingAccountMappings.js';
 
 const JOURNAL_CODES = {
   ACHATS: 'AC',
@@ -121,6 +121,9 @@ async function getMappedAccount(entrepriseId, roleKey, executor) {
   )).limit(1);
   const roleLabel = ACCOUNT_ROLE_LABEL_BY_KEY.get(roleKey) || roleKey;
   if (!mapping) {
+    // Rôle optionnel non associé : repli sur le numéro SYSCOHADA par
+    // défaut (comportement historique exact), jamais de blocage.
+    if (ACCOUNTING_ACCOUNT_ROLE_BY_KEY.get(roleKey)?.optional) return null;
     throw new Error(`Le compte automatique « ${roleLabel} » n’est pas associé au plan personnalisé.`);
   }
 
@@ -133,6 +136,31 @@ async function getMappedAccount(entrepriseId, roleKey, executor) {
     throw new Error(`Le compte associé à « ${roleLabel} » est absent ou inactif.`);
   }
   return account;
+}
+
+// Compte associé par l'entreprise à un rôle automatique (plan
+// PERSONNALISE), ou null en SYSCOHADA / rôle optionnel non associé.
+// Exporté pour les chemins hors service central (clôture, clients,
+// associations) afin qu'aucun compte ne soit imposé par le code.
+export async function getMappedAutomaticAccount(entrepriseId, roleKey, executor = db) {
+  return getMappedAccount(entrepriseId, roleKey, executor);
+}
+
+// Correspondances rôle -> id de compte pour une entreprise en plan
+// personnalisé (objet vide sinon) : permet aux lectures du grand livre
+// (tableau de bord, TVA) de suivre les comptes définis par l'utilisateur
+// en plus des préfixes SYSCOHADA par défaut.
+export async function getMappedAutomaticAccountIds(entrepriseId, executor = db) {
+  const [company] = await executor.select({
+    systemeComptable: entreprises.systemeComptable,
+  }).from(entreprises).where(eq(entreprises.id, Number(entrepriseId))).limit(1);
+  if (company?.systemeComptable !== 'PERSONNALISE') return {};
+  const mappings = await executor.select({
+    roleKey: comptesAutomatiques.roleKey,
+    compteComptableId: comptesAutomatiques.compteComptableId,
+  }).from(comptesAutomatiques)
+    .where(eq(comptesAutomatiques.entrepriseId, Number(entrepriseId)));
+  return Object.fromEntries(mappings.map((m) => [m.roleKey, Number(m.compteComptableId)]));
 }
 
 export async function getCompteByNumero(entrepriseId, numero, executor = db, roleKey) {
@@ -209,7 +237,12 @@ async function getCompteCollectifClient(entrepriseId, clientId, executor = db) {
       if (String(account?.numero) === '4111') {
         return await getMappedAccount(entrepriseId, 'customer', executor) || account;
       }
-      if (String(account?.numero) === '4112') return account;
+      if (String(account?.numero) === '4112') {
+        return await getMappedAccount(entrepriseId, 'customer_services', executor) || account;
+      }
+      // Compte collectif défini par l'utilisateur sur la fiche client :
+      // il est respecté tel quel, quel que soit son code.
+      if (account) return account;
     }
   }
 
@@ -1284,8 +1317,11 @@ export async function createEcritureChargeNoteFrais({
     'employee_advances',
   );
 
-  if (!chargeAccount || !String(chargeAccount.numero).startsWith('6')) {
-    throw Object.assign(new Error('La catégorie doit être liée à un compte de charge actif de classe 6.'), { status: 400 });
+  // Aucun code bloqué : le compte de la catégorie est celui défini par
+  // l'entreprise (SYSCOHADA classe 6 par défaut, ou tout compte actif de
+  // son plan personnalisé).
+  if (!chargeAccount) {
+    throw Object.assign(new Error('La catégorie doit être liée à un compte actif de cette entreprise.'), { status: 400 });
   }
   if (!employeeAdvanceAccount?.actif) {
     throw Object.assign(new Error('Le compte d’avances au personnel (421) est requis pour comptabiliser cette dépense.'), { status: 400 });

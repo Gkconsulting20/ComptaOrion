@@ -861,7 +861,7 @@ export function TresorerieModule() {
             </div>
 
             <div style={{ marginBottom: '15px' }}>
-              <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Compte comptable (Classe 5)</label>
+              <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Compte comptable de votre plan</label>
               <select
                 value={formData.compteComptableId || ''}
                 onChange={(e) => setFormData({ ...formData, compteComptableId: e.target.value })}

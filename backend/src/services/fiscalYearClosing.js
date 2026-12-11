@@ -10,7 +10,7 @@ import {
   lignesEcritures,
   entreprises,
 } from '../schema.js';
-import { generateNumeroEcriture } from './comptabiliteService.js';
+import { generateNumeroEcriture, getMappedAutomaticAccount } from './comptabiliteService.js';
 import { logAudit } from '../utils/auditLogger.js';
 
 function dateOnly(value) {
@@ -72,6 +72,28 @@ function accountClass(account) {
   return String(account.numero || '').charAt(0);
 }
 
+// Nature du compte définie par l'utilisateur (type charge/produit ou
+// actif/passif/capitaux) : elle prime sur le premier chiffre du code,
+// afin qu'un plan personnalisé (codes libres) se clôture correctement.
+// Sans type exploitable, repli exact sur la classe SYSCOHADA historique
+// (6/7 résultat, 1-5 bilan, 8 ignoré).
+function accountNature(account) {
+  const type = String(account.type || '').trim().toLowerCase();
+  if (['charge', 'charges', 'expense', 'expenses'].includes(type)) return 'charge';
+  if (['produit', 'produits', 'income', 'revenue', 'revenues'].includes(type)) return 'produit';
+  if (['actif', 'passif', 'capitaux'].includes(type)) {
+    // Classe 8 SYSCOHADA (soldes intermédiaires, type capitaux) :
+    // comportement historique conservé, ces comptes ne sont pas repris.
+    if (accountClass(account) === '8') return null;
+    return 'bilan';
+  }
+  const classe = accountClass(account);
+  if (classe === '6') return 'charge';
+  if (classe === '7') return 'produit';
+  if (['1', '2', '3', '4', '5'].includes(classe)) return 'bilan';
+  return null;
+}
+
 export function calculateFiscalClosing(rows, period, resultAccount) {
   const profitAndLossAccounts = new Map();
   const balanceAccounts = new Map();
@@ -83,17 +105,19 @@ export function calculateFiscalClosing(rows, period, resultAccount) {
     const account = {
       id: row.compteComptableId ?? row.accountId,
       numero: String(row.numero ?? row.accountNumber ?? ''),
-      nom: row.nom ?? row.accountName ?? ''
+      nom: row.nom ?? row.accountName ?? '',
+      type: row.type ?? row.accountType ?? null,
+      categorie: row.categorie ?? null,
     };
-    const classe = accountClass(account);
+    const nature = accountNature(account);
     const signedCents = toCents(row.debit) - toCents(row.credit);
 
-    if (['1', '2', '3', '4', '5'].includes(classe)
+    if (nature === 'bilan'
       && movementDate >= (period.balanceStartDate || '0000-01-01')) {
       const existing = balanceAccounts.get(account.id) || { account, soldeCents: 0 };
       existing.soldeCents += signedCents;
       balanceAccounts.set(account.id, existing);
-    } else if (['6', '7'].includes(classe)
+    } else if (['charge', 'produit'].includes(nature)
       && movementDate >= period.dateDebut
       && movementDate <= period.dateFin) {
       const existing = profitAndLossAccounts.get(account.id) || { account, soldeCents: 0 };
@@ -110,8 +134,7 @@ export function calculateFiscalClosing(rows, period, resultAccount) {
 
   for (const { account, soldeCents } of profitAndLossAccounts.values()) {
     if (!soldeCents) continue;
-    const classe = accountClass(account);
-    if (classe === '6') {
+    if (accountNature(account) === 'charge') {
       totalChargesCents += soldeCents;
       comptesCharges.push({ ...account, solde: fromCents(Math.abs(soldeCents)) });
     } else {
@@ -128,10 +151,14 @@ export function calculateFiscalClosing(rows, period, resultAccount) {
   }
 
   const resultatNetCents = totalProduitsCents - totalChargesCents;
-  const compteResultatNumero = resultatNetCents < 0 ? '129' : '120';
+  // Compte de résultat défini par l'entreprise (rôles optionnels
+  // result_profit / result_loss) ou défaut SYSCOHADA 120 / 129.
+  const compteResultatNumero = resultAccount?.numero
+    ? String(resultAccount.numero)
+    : (resultatNetCents < 0 ? '129' : '120');
   let compteResultatOuverture = null;
   if (resultatNetCents !== 0) {
-    if (resultAccount?.id && String(resultAccount.numero) === compteResultatNumero) {
+    if (resultAccount?.id) {
       lignesCloture.push({
         compteComptableId: resultAccount.id,
         debitCents: resultatNetCents < 0 ? Math.abs(resultatNetCents) : 0,
@@ -281,6 +308,8 @@ async function loadLedgerRows(executor, entrepriseId, dateFin, excludedEntryId =
     compteComptableId: lignesEcritures.compteComptableId,
     numero: comptesComptables.numero,
     nom: comptesComptables.nom,
+    type: comptesComptables.type,
+    categorie: comptesComptables.categorie,
     debit: lignesEcritures.debit,
     credit: lignesEcritures.credit,
   })
@@ -440,7 +469,11 @@ export async function closeFiscalYear(executor, {
   const firstPass = calculateFiscalClosing(rows, period);
   const resultAccount = firstPass.resultatNet === 0
     ? null
-    : await findOrCreateResultAccount(executor, eid, firstPass.compteResultatNumero);
+    : (await getMappedAutomaticAccount(
+        eid,
+        firstPass.resultatNet < 0 ? 'result_loss' : 'result_profit',
+        executor,
+      )) || await findOrCreateResultAccount(executor, eid, firstPass.compteResultatNumero);
   const summary = calculateFiscalClosing(rows, period, resultAccount);
   assertBalanced(summary.lignesCloture, 'debitCents', 'creditCents', 'Écriture de clôture');
   assertBalanced(summary.lignesOuverture, 'debitCents', 'creditCents', 'Bilan d’ouverture');

@@ -3,7 +3,7 @@ import { db } from '../db.js';
 import { produits, categoriesStock, entrepots, stockParEntrepot, mouvementsStock, alertesStock, inventairesTournants, lignInventairesTournants, bonsReception, lignesReception, fournisseurs, ecritures, lignesEcritures, comptesComptables, journaux, users } from '../schema.js';
 import { eq, and, desc, inArray, sql } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
-import { generateNumeroEcriture } from '../services/comptabiliteService.js';
+import { generateNumeroEcriture, getCompteByNumero } from '../services/comptabiliteService.js';
 import {
   allocateLogisticsByWeight,
   consumeStockValuation,
@@ -867,19 +867,16 @@ router.post('/receptions/:id/valider', async (req, res) => {
       journalId = journal.id;
     }
 
-    // Trouver les comptes comptables (31x Stock marchandises et 408 Fournisseurs factures non parvenues)
-    const compteStockResult = await db.execute(sql`
-      SELECT id FROM comptes_comptables WHERE entreprise_id = ${req.entrepriseId} AND numero LIKE '31%' LIMIT 1
-    `);
-    
-    const comptePontResult = await db.execute(sql`
-      SELECT id FROM comptes_comptables WHERE entreprise_id = ${req.entrepriseId} AND numero LIKE '408%' LIMIT 1
-    `);
+    // Comptes définis par l'entreprise : rôles « stock » et
+    // « factures fournisseurs non parvenues » en plan personnalisé,
+    // défauts SYSCOHADA 31 / 408 sinon (audit 11 déc. 2026 : ce chemin
+    // contournait auparavant les correspondances avec LIKE '31%'/'408%').
+    let compteStockId = (await getCompteByNumero(req.entrepriseId, '31', db, 'stock'))?.id;
+    let comptePontId = (await getCompteByNumero(req.entrepriseId, '408', db, 'supplier_pending'))?.id;
 
-    let compteStockId = compteStockResult.rows?.[0]?.id;
-    let comptePontId = comptePontResult.rows?.[0]?.id;
-
-    // Créer les comptes s'ils n'existent pas
+    // Créer les comptes par défaut s'ils n'existent pas (plan SYSCOHADA
+    // uniquement : en plan personnalisé, l'absence de correspondance lève
+    // une erreur explicite ci-dessus au lieu d'imposer un code)
     if (!compteStockId) {
       const newCompte = await db.execute(sql`
         INSERT INTO comptes_comptables (entreprise_id, numero, intitule, classe, type) 

@@ -22,7 +22,20 @@ export const ACCOUNTING_ACCOUNT_ROLES = [
   { key: 'cash_discount_granted', label: 'Escomptes accordés', defaultNumber: '673' },
   { key: 'cash_discount_received', label: 'Escomptes obtenus', defaultNumber: '773' },
   { key: 'sales_returns', label: 'Retours et réductions sur ventes', defaultNumber: '709' },
+  // Rôles optionnels (audit 11 déc. 2026, règle de Cap : l'utilisateur
+  // définit ses codes, le logiciel ne bloque aucun code). Ils couvrent les
+  // derniers comptes autrefois imposés par le code (collectif clients
+  // services, résultat de clôture). Optionnels pour la compatibilité :
+  // une entreprise déjà en plan personnalisé sans ces correspondances
+  // garde exactement le comportement SYSCOHADA par défaut (4112 / 120 /
+  // 129) jusqu'à ce qu'elle les associe elle-même.
+  { key: 'customer_services', label: 'Clients - Prestations de services', defaultNumber: '4112', optional: true },
+  { key: 'result_profit', label: 'Résultat de l’exercice (bénéfice)', defaultNumber: '120', optional: true },
+  { key: 'result_loss', label: 'Résultat de l’exercice (perte)', defaultNumber: '129', optional: true },
 ];
+
+export const REQUIRED_ACCOUNTING_ACCOUNT_ROLES = ACCOUNTING_ACCOUNT_ROLES.filter((role) => !role.optional);
+export const OPTIONAL_ACCOUNTING_ACCOUNT_ROLES = ACCOUNTING_ACCOUNT_ROLES.filter((role) => role.optional);
 
 export const PRICE_VARIANCE_ACCOUNT_TYPES = ['charge', 'charges', 'produit', 'produits'];
 const PRICE_VARIANCE_ACCOUNT_TYPE_SET = new Set([

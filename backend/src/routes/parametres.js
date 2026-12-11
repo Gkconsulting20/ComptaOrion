@@ -4,7 +4,7 @@ import { entreprises, comptesAutomatiques } from '../schema.js';
 import { eq } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { parseTauxTva } from '../utils/tauxTva.js';
-import { ACCOUNTING_ACCOUNT_ROLES } from '../services/accountingAccountMappings.js';
+import { REQUIRED_ACCOUNTING_ACCOUNT_ROLES } from '../services/accountingAccountMappings.js';
 
 const router = express.Router();
 
@@ -206,7 +206,7 @@ router.put('/entreprise', async (req, res) => {
         .from(comptesAutomatiques)
         .where(eq(comptesAutomatiques.entrepriseId, Number(req.entrepriseId)));
       const configuredRoles = new Set(mappings.map((mapping) => mapping.roleKey));
-      const missingRoles = ACCOUNTING_ACCOUNT_ROLES
+      const missingRoles = REQUIRED_ACCOUNTING_ACCOUNT_ROLES
         .filter((role) => !configuredRoles.has(role.key))
         .map((role) => role.label);
       if (missingRoles.length) {

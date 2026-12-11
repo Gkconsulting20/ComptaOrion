@@ -102,3 +102,21 @@ test('rejette une période invalide au lieu de produire des dates ambiguës', ()
     /invalides/
   );
 });
+
+test('la clôture utilise le compte de résultat défini par l’entreprise (code libre)', () => {
+  const period = getFiscalPeriodForYear('2025-01-01', '2025-12-31', 2025);
+  const rows = [
+    { date: '2025-02-01', compteComptableId: 10, numero: 'VTE-01', nom: 'Ventes', type: 'produit', debit: '0', credit: '500' },
+    { date: '2025-02-01', compteComptableId: 13, numero: 'BQ-01', nom: 'Banque', type: 'actif', debit: '500', credit: '0' },
+    { date: '2025-03-01', compteComptableId: 11, numero: 'ACH-01', nom: 'Achats', type: 'charge', debit: '200', credit: '0' },
+    { date: '2025-03-01', compteComptableId: 13, numero: 'BQ-01', nom: 'Banque', type: 'actif', debit: '0', credit: '200' },
+  ];
+  const result = calculateFiscalClosing(rows, period, { id: 99, numero: 'RES-2025', nom: 'Résultat' });
+  assert.equal(result.resultatNet, 300);
+  assert.equal(result.compteResultatNumero, 'RES-2025');
+  assert.equal(result.totalDebitClotureCents, result.totalCreditClotureCents);
+  assert.equal(result.totalDebitOuvertureCents, result.totalCreditOuvertureCents);
+  const opening = new Map(result.lignesOuverture.map((line) => [line.compteComptableId, line]));
+  assert.equal(opening.get(99).creditCents, 30000);
+  assert.equal(opening.get(13).debitCents, 30000);
+});

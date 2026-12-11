@@ -32,8 +32,10 @@ async function getChargeAccount(executor, entrepriseId, rawAccountId) {
     eq(comptesComptables.entrepriseId, Number(entrepriseId)),
     eq(comptesComptables.actif, true),
   )).limit(1);
-  if (!account || !String(account.numero).startsWith('6')) {
-    throw Object.assign(new Error('Le compte choisi doit être un compte de charge actif de classe 6 de cette entreprise.'), { status: 400 });
+  // Aucun code bloqué : compte défini par l'entreprise pour la catégorie
+  // (classe 6 en SYSCOHADA par défaut, ou tout compte actif de son plan).
+  if (!account) {
+    throw Object.assign(new Error('Le compte choisi doit être un compte actif de cette entreprise.'), { status: 400 });
   }
   return account;
 }
@@ -636,7 +638,6 @@ router.post('/remboursement', async (req, res) => {
           montant: montantRembourse.toFixed(2),
           modePaiement: methodePaiement === 'especes' ? 'especes' : 'virement',
           compteBancaireId,
-          categorieCompte: '62',
           executor: tx
         });
       } catch (comptaError) {

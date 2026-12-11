@@ -90,8 +90,10 @@ test('la fiche client accepte un nom saisi et propose les comptes collectifs bie
   const clients = await read('../src/modules/ClientsModule.jsx');
   assert.match(clients, /id="client-name"[\s\S]*?value=\{clientData\.nom \|\| ''\}[\s\S]*?const nom = event\.target\.value;[\s\S]*?setClientData\(\(current\) => \(\{ \.\.\.current, nom \}\)\)/);
   assert.match(clients, /compteClientNumero: '4111'/);
-  assert.match(clients, /Ventes de biens — 4111/);
-  assert.match(clients, /Prestations de services — 4112/);
+  assert.match(clients, /Ventes de biens — compte Clients \(4111 par défaut\)/);
+  assert.match(clients, /Prestations de services — compte Clients services \(4112 par défaut\)/);
+  // Aucun code bloqué : tout autre compte actif du plan est aussi proposé.
+  assert.match(clients, /compte actif de votre plan comptable/);
 });
 
 test('le rapprochement charge les comptes via l’API achats dédiée', async () => {

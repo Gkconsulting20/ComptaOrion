@@ -12,3 +12,24 @@ test('recognizes expense and income accounts across SYSCOHADA naming variants', 
   assert.equal(isPriceVarianceAccount({ numero: '801', type: 'capitaux', categorie: 'Résultat' }), false);
   assert.equal(isPriceVarianceAccount({ numero: '401', type: 'passif' }), false);
 });
+
+import {
+  ACCOUNTING_ACCOUNT_ROLES,
+  REQUIRED_ACCOUNTING_ACCOUNT_ROLES,
+  OPTIONAL_ACCOUNTING_ACCOUNT_ROLES,
+} from '../src/services/accountingAccountMappings.js';
+
+test('les rôles historiques restent obligatoires, les nouveaux sont optionnels (défaut SYSCOHADA)', () => {
+  assert.equal(REQUIRED_ACCOUNTING_ACCOUNT_ROLES.length, 23);
+  assert.deepEqual(
+    OPTIONAL_ACCOUNTING_ACCOUNT_ROLES.map((role) => [role.key, role.defaultNumber]),
+    [
+      ['customer_services', '4112'],
+      ['result_profit', '120'],
+      ['result_loss', '129'],
+    ],
+  );
+  assert.equal(ACCOUNTING_ACCOUNT_ROLES.length, 26);
+  const keys = ACCOUNTING_ACCOUNT_ROLES.map((role) => role.key);
+  assert.equal(new Set(keys).size, keys.length);
+});

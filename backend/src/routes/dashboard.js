@@ -32,6 +32,20 @@ import {
   sumMoney,
 } from '../services/dashboardMetrics.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
+import { getMappedAutomaticAccountIds } from '../services/comptabiliteService.js';
+
+// Lectures du grand livre : préfixes SYSCOHADA par défaut OU comptes
+// définis par l'entreprise en plan personnalisé (rôles automatiques).
+// En SYSCOHADA, aucun mapping : les conditions sont inchangées.
+async function mappedIdsForRoles(entrepriseId, roles) {
+  const mapped = await getMappedAutomaticAccountIds(entrepriseId, db);
+  return roles.map((role) => mapped[role]).filter((id) => Number.isSafeInteger(id) && id > 0);
+}
+function prefixOrMappedIds(prefixes, ids) {
+  const conditions = prefixes.map((prefix) => like(comptesComptables.numero, `${prefix}%`));
+  if (ids.length) conditions.push(inArray(comptesComptables.id, ids));
+  return or(...conditions);
+}
 
 const router = express.Router();
 const SALES_STATUS_VALUES = [...VALID_SALES_STATUSES];
@@ -88,6 +102,7 @@ async function getDashboardPeriod(req, entrepriseId) {
 
 async function getCostOfSalesForInvoices(entrepriseId, salesInvoices) {
   if (!salesInvoices.length) return { cmv: 0, complete: true };
+  const cmvAccountIds = await mappedIdsForRoles(entrepriseId, ['cost_of_goods_sold']);
 
   const invoiceIds = salesInvoices.map((invoice) => invoice.id);
   const pieces = salesInvoices
@@ -113,7 +128,7 @@ async function getCostOfSalesForInvoices(entrepriseId, salesInvoices) {
         .where(and(
           eq(ecritures.entrepriseId, entrepriseId),
           inArray(ecritures.numeroPiece, pieces),
-          like(comptesComptables.numero, '603%'),
+          prefixOrMappedIds(['603'], cmvAccountIds),
         ))
         .groupBy(ecritures.numeroPiece)
       : Promise.resolve([]),
@@ -163,7 +178,7 @@ async function getAccountedExpensesByAccount(entrepriseId, period) {
       eq(ecritures.valide, true),
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
-      like(comptesComptables.numero, '6%'),
+      or(like(comptesComptables.numero, '6%'), inArray(comptesComptables.type, ['charge', 'charges'])),
       // Écriture technique de clôture (CLOTURE-AAAA) : elle solde les comptes
       // de charges au 31/12 — ce n'est pas une charge de l'exercice, sinon
       // les dépenses d'un exercice clôturé tombent à 0.
@@ -183,7 +198,7 @@ async function getAccountedExpenseDetails(entrepriseId, period, numeroCompte = n
     eq(comptesComptables.entrepriseId, Number(entrepriseId)),
     gte(ecritures.dateEcriture, period.start),
     lte(ecritures.dateEcriture, period.effectiveEnd),
-    like(comptesComptables.numero, '6%'),
+    or(like(comptesComptables.numero, '6%'), inArray(comptesComptables.type, ['charge', 'charges'])),
     // Même exclusion que les charges agrégées : l'écriture de clôture ne
     // doit pas apparaître dans le détail des dépenses.
     not(like(ecritures.numeroPiece, 'CLOTURE-%')),
@@ -226,7 +241,11 @@ async function getAccountedExpenseDetails(entrepriseId, period, numeroCompte = n
 // est la source unique : les factures y passent aussi leurs écritures
 // (411 / 701 / 443), donc pas de double comptage.
 async function getLedgerSales(entrepriseId, period) {
+  const mapped = await getMappedAutomaticAccountIds(entrepriseId, db);
+  const salesIds = [mapped.sales].filter(Boolean);
+  const vatIds = [mapped.vat_collected].filter(Boolean);
   const rows = await db.select({
+    compteId: comptesComptables.id,
     numeroCompte: comptesComptables.numero,
     montant: sql`COALESCE(SUM(${lignesEcritures.credit} - ${lignesEcritures.debit}), 0)`,
   }).from(ecritures)
@@ -243,7 +262,7 @@ async function getLedgerSales(entrepriseId, period) {
       eq(ecritures.valide, true),
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
-      or(like(comptesComptables.numero, '70%'), like(comptesComptables.numero, '443%')),
+      prefixOrMappedIds(['70', '443'], [...salesIds, ...vatIds]),
       // L'écriture de clôture solde les comptes 70x : elle fausserait les
       // ventes lues dans le grand livre quand il n'y a pas de factures.
       not(like(ecritures.numeroPiece, 'CLOTURE-%')),
@@ -251,18 +270,21 @@ async function getLedgerSales(entrepriseId, period) {
       // elle fausserait les ventes TTC lues dans le grand livre.
       not(like(ecritures.numeroPiece, 'OUVERTURE-%')),
     ))
-    .groupBy(comptesComptables.numero);
+    .groupBy(comptesComptables.id, comptesComptables.numero);
   let ventesHT = 0;
   let tvaCollectee = 0;
   for (const row of rows) {
     const montant = Number(row.montant || 0);
-    if (String(row.numeroCompte).startsWith('70')) ventesHT += montant;
+    if (salesIds.includes(Number(row.compteId))) ventesHT += montant;
+    else if (vatIds.includes(Number(row.compteId))) tvaCollectee += montant;
+    else if (String(row.numeroCompte).startsWith('70')) ventesHT += montant;
     else if (String(row.numeroCompte).startsWith('443')) tvaCollectee += montant;
   }
   return { ventesHT, tvaCollectee, ventesTTC: ventesHT + tvaCollectee };
 }
 
 async function getLedgerCostOfSales(entrepriseId, period) {
+  const cmvIds = await mappedIdsForRoles(entrepriseId, ['merchandise_purchases', 'cost_of_goods_sold']);
   // CMV d'après le grand livre : achats de marchandises (601) + variations (603).
   // Utilisé seulement quand aucune facture n'est comptabilisée sur la période
   // (les factures ont leur propre calcul de CMV par pièce).
@@ -282,7 +304,7 @@ async function getLedgerCostOfSales(entrepriseId, period) {
       eq(ecritures.valide, true),
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
-      or(like(comptesComptables.numero, '601%'), like(comptesComptables.numero, '603%')),
+      prefixOrMappedIds(['601', '603'], cmvIds),
       // L'écriture de clôture solde le compte 603 : elle fausserait le CMV
       // lu dans le grand livre quand il n'y a pas de factures.
       not(like(ecritures.numeroPiece, 'CLOTURE-%')),
@@ -294,6 +316,7 @@ async function getLedgerCostOfSales(entrepriseId, period) {
 }
 
 async function getLedgerCashflow(entrepriseId, period) {
+  const treasuryIds = await mappedIdsForRoles(entrepriseId, ['bank', 'cash', 'checks_to_deposit']);
   // Variation nette des comptes de trésorerie (51, 52, 57) sur la période.
   const rows = await db.select({
     montant: sql`COALESCE(SUM(${lignesEcritures.debit} - ${lignesEcritures.credit}), 0)`,
@@ -311,11 +334,7 @@ async function getLedgerCashflow(entrepriseId, period) {
       eq(ecritures.valide, true),
       gte(ecritures.dateEcriture, period.start),
       lte(ecritures.dateEcriture, period.effectiveEnd),
-      or(
-        like(comptesComptables.numero, '51%'),
-        like(comptesComptables.numero, '52%'),
-        like(comptesComptables.numero, '57%'),
-      ),
+      prefixOrMappedIds(['51', '52', '57'], treasuryIds),
       // Écriture technique d'ouverture (OUVERTURE-AAAA) : elle reporte les
       // soldes de trésorerie au 1er janvier — ce n'est pas un flux de
       // l'exercice, sinon le cash-flow de l'année suivante reprend le report.
@@ -325,6 +344,7 @@ async function getLedgerCashflow(entrepriseId, period) {
 }
 
 async function getLedgerStockValue(entrepriseId, period) {
+  const stockIds = await mappedIdsForRoles(entrepriseId, ['stock']);
   // Solde du compte 31 (stocks) à la fin de la période — un solde cumulé,
   // pas un flux : on ne filtre que par la date de fin.
   const rows = await db.select({
@@ -343,7 +363,7 @@ async function getLedgerStockValue(entrepriseId, period) {
       eq(ecritures.entrepriseId, Number(entrepriseId)),
       eq(ecritures.valide, true),
       lte(ecritures.dateEcriture, period.effectiveEnd),
-      like(comptesComptables.numero, '31%'),
+      prefixOrMappedIds(['31'], stockIds),
     ));
   return { value: Number(rows[0]?.montant || 0), hasLines: Number(rows[0]?.lignes || 0) > 0 };
 }

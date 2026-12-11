@@ -80,7 +80,9 @@ function PlanComptableTab({ data, loadAllData, openModal, api }) {
     setMappingError('');
     try {
       const mappings = Object.fromEntries(
-        (mappingData?.roles || []).map((role) => [role.key, Number(mappingValues[role.key])]),
+        (mappingData?.roles || [])
+          .filter((role) => Number(mappingValues[role.key]) > 0)
+          .map((role) => [role.key, Number(mappingValues[role.key])]),
       );
       await api.put('/comptabilite/comptes-automatiques', { mappings });
       setMappingData((current) => ({ ...current, systemeComptable: 'PERSONNALISE', mappings }));
@@ -335,7 +337,7 @@ function PlanComptableTab({ data, loadAllData, openModal, api }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '12px' }}>
                 {mappingData.roles.map((role) => (
                   <label key={role.key} style={{ display: 'grid', gap: '5px', fontSize: '13px', fontWeight: 600 }}>
-                    {role.label}
+                    {role.label}{role.optional ? ` (optionnel — défaut ${role.defaultNumber})` : ''}
                     <select
                       value={mappingValues[role.key] || ''}
                       onChange={(event) => setMappingValues((current) => ({
@@ -344,7 +346,7 @@ function PlanComptableTab({ data, loadAllData, openModal, api }) {
                       }))}
                       style={{ width: '100%', minWidth: 0, padding: '9px', border: '1px solid #ccd5df', borderRadius: '6px', background: '#fff' }}
                     >
-                      <option value="">Sélectionner un compte</option>
+                      <option value="">{role.optional ? `Défaut SYSCOHADA (${role.defaultNumber})` : 'Sélectionner un compte'}</option>
                       {data.comptes.filter((account) => account.actif).map((account) => (
                         <option key={account.id} value={account.id}>
                           {account.numero} — {account.nom}
@@ -364,7 +366,7 @@ function PlanComptableTab({ data, loadAllData, openModal, api }) {
                 <Button
                   variant="primary"
                   onClick={saveCustomMappings}
-                  disabled={mappingSaving || !mappingData.roles.every((role) => Number(mappingValues[role.key]) > 0)}
+                  disabled={mappingSaving || !mappingData.roles.filter((role) => !role.optional).every((role) => Number(mappingValues[role.key]) > 0)}
                 >
                   {mappingSaving ? 'Enregistrement…' : 'Enregistrer et activer'}
                 </Button>

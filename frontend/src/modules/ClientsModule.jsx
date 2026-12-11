@@ -2605,8 +2605,10 @@ function ParametresTab() {
         api.get('/parametres/entreprise').catch(() => null),
       ]);
       setClients(readApiList(clientsRes, 'data'));
+      // Compte collectif défini par l'entreprise : tous les comptes actifs
+      // de son plan sont proposés (4111/4112 par défaut en SYSCOHADA).
       setComptesCollectifs(readApiList(accountsRes)
-        .filter((account) => account.actif !== false && ['4111', '4112'].includes(String(account.numero))));
+        .filter((account) => account.actif !== false));
       // Presets TVA : le taux de l'entreprise en tête, puis les taux usuels.
       // La liste reste modifiable ensuite (ajout / édition de taxes).
       setTaxes(buildTaxPresets(paramsRes?.data?.tauxTva));
@@ -2681,7 +2683,7 @@ function ParametresTab() {
     const account = comptesCollectifs.find(
       (item) => Number(item.id) === Number(client?.compteComptableId)
     );
-    return ['4111', '4112'].includes(String(account?.numero)) ? String(account.numero) : '4111';
+    return account?.numero ? String(account.numero) : '4111';
   };
 
   const handleEditTaxe = (taxe) => {
@@ -2763,9 +2765,7 @@ function ParametresTab() {
       label: 'Compte général',
       render: (_value, row) => {
         const account = comptesCollectifs.find((item) => Number(item.id) === Number(row?.compteComptableId));
-        const number = ['4111', '4112'].includes(String(account?.numero)) ? String(account.numero) : '4111';
-        const label = number === '4112' ? 'Clients - Ventes de services' : 'Clients - Ventes de biens';
-        return `${number} - ${label}`;
+        return account ? `${account.numero} - ${account.nom}` : '4111 - Clients - Ventes de biens';
       }
     },
   ];
@@ -3025,8 +3025,7 @@ function ParametresTab() {
           }}>
             <h4 style={{ marginTop: 0 }}>💰 Compte collectif client</h4>
             <p style={{ margin: '0 0 15px', color: '#334155', fontSize: 14 }}>
-              <strong>4111 — Clients - Ventes de biens</strong><br />
-              <strong>4112 — Clients - Ventes de services</strong><br />
+              Par défaut : <strong>4111 — Clients - Ventes de biens</strong> et <strong>4112 — Clients - Ventes de services</strong> (ou les comptes associés dans votre plan personnalisé). Vous pouvez aussi choisir tout autre compte actif de votre plan comptable.<br />
               Chaque client garde un identifiant auxiliaire unique; son compte collectif suit la nature de l’activité.
             </p>
 
@@ -3040,23 +3039,17 @@ function ParametresTab() {
                 compteClientNumero: e.target.value,
               }))}
               options={[
+                { value: '4111', label: 'Ventes de biens — compte Clients (4111 par défaut)' },
+                { value: '4112', label: 'Prestations de services — compte Clients services (4112 par défaut)' },
                 ...comptesCollectifs
-                  .filter((account) => String(account.numero) === '4111')
-                  .map((account) => ({ value: '4111', label: 'Ventes de biens — 4111' })),
-                ...comptesCollectifs
-                  .filter((account) => String(account.numero) === '4112')
-                  .map((account) => ({ value: '4112', label: 'Prestations de services — 4112' })),
+                  .filter((account) => !['4111', '4112'].includes(String(account.numero)))
+                  .map((account) => ({ value: String(account.numero), label: `${account.numero} — ${account.nom}` })),
               ]}
               required
             />
-            {!comptesCollectifs.some((account) => String(account.numero) === '4111') && (
+            {!comptesCollectifs.length && (
               <p role="alert" style={{ color: '#b42318', fontSize: 12 }}>
-                Le compte 4111 est absent ou inactif dans le plan comptable de l’entreprise. Activez-le avant de créer un client.
-              </p>
-            )}
-            {!comptesCollectifs.some((account) => String(account.numero) === '4112') && (
-              <p role="alert" style={{ color: '#b42318', fontSize: 12 }}>
-                Le compte 4112 est absent ou inactif dans le plan comptable de l’entreprise. Activez-le avant d’affecter un client aux prestations de services.
+                Aucun compte actif dans le plan comptable de l’entreprise. Créez d’abord vos comptes dans le module Comptabilité.
               </p>
             )}
 
@@ -3119,7 +3112,7 @@ function ParametresTab() {
               border: '1px solid #ffc107'
             }}>
               <div style={{ fontSize: '12px', color: '#856404' }}>
-                💡 Les échéances et l’escompte restent propres à chaque client. Les clients de biens partagent 4111; les clients de services partagent 4112.
+                💡 Les échéances et l’escompte restent propres à chaque client. Par défaut, les clients de biens partagent le compte Clients et les clients de services le compte Clients services de votre plan.
               </div>
             </div>
           </div>
@@ -3249,8 +3242,7 @@ function ParametresTab() {
               fields: [
               { label: 'Compte général', value: (() => {
                   const account = comptesCollectifs.find((item) => Number(item.id) === Number(selectedClient.compteComptableId));
-                  const number = ['4111', '4112'].includes(String(account?.numero)) ? String(account.numero) : '4111';
-                  return `${number} - ${number === '4112' ? 'Clients - Ventes de services' : 'Clients - Ventes de biens'}`;
+                  return account ? `${account.numero} - ${account.nom}` : '4111 - Clients - Ventes de biens';
                 })() },
                 { label: 'Échéance', value: Number(selectedClient.delaiPaiement ?? 30) === 0 ? 'À réception' : `${selectedClient.delaiPaiement ?? 30} jours` },
                 { label: 'Limite Crédit', value: `${Number(selectedClient.limiteCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },

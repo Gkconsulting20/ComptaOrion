@@ -12,7 +12,7 @@ import {
   projetsAssociatifs,
   versementsFinancementsProjets,
 } from '../schema.js';
-import { createEcritureComptable } from '../services/comptabiliteService.js';
+import { createEcritureComptable, getMappedAutomaticAccount } from '../services/comptabiliteService.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 
@@ -218,11 +218,14 @@ router.get('/accounts', async (req, res) => {
       id: comptesComptables.id,
       numero: comptesComptables.numero,
       nom: comptesComptables.nom,
-    }).from(comptesComptables).where(eq(comptesComptables.entrepriseId, req.entrepriseId)).orderBy(comptesComptables.numero);
+    }).from(comptesComptables).where(and(eq(comptesComptables.entrepriseId, req.entrepriseId), eq(comptesComptables.actif, true))).orderBy(comptesComptables.numero);
+    // Aucun code bloqué : l'entreprise choisit ses comptes dans son plan
+    // (SYSCOHADA par défaut ou plan personnalisé). Les trois listes
+    // proposent tous les comptes actifs ; le choix reste à l'utilisateur.
     res.json({
-      treasury: accounts.filter((account) => /^(51|52|53|54|55|57)/.test(account.numero)),
-      grants: accounts.filter((account) => /^(13|14|71|74)/.test(account.numero)),
-      expenseAccounts: accounts.filter((account) => /^(2|6)/.test(account.numero)),
+      treasury: accounts,
+      grants: accounts,
+      expenseAccounts: accounts,
     });
   } catch (error) {
     console.error('Erreur comptes associatifs:', error.message);
@@ -460,18 +463,20 @@ router.post('/projects/:id/financings/:financingId/receipts', async (req, res) =
         return { status: 400, body: { error: 'Le versement dépasse le montant restant à recevoir.', montantRestant: remaining } };
       }
       const [bank] = await tx.select().from(comptesComptables)
-        .where(and(eq(comptesComptables.id, Number(compteTresorerieId)), eq(comptesComptables.entrepriseId, req.entrepriseId))).limit(1);
+        .where(and(eq(comptesComptables.id, Number(compteTresorerieId)), eq(comptesComptables.entrepriseId, req.entrepriseId), eq(comptesComptables.actif, true))).limit(1);
       const [income] = await tx.select().from(comptesComptables)
-        .where(and(eq(comptesComptables.id, Number(compteProduitId)), eq(comptesComptables.entrepriseId, req.entrepriseId))).limit(1);
-      if (!bank || !/^(51|52|53|54|55|57)/.test(bank.numero) || !income || !/^(13|14|71|74)/.test(income.numero)) {
-        return { status: 400, body: { error: 'Choisissez un compte de banque/caisse et un compte adapté aux subventions.' } };
+        .where(and(eq(comptesComptables.id, Number(compteProduitId)), eq(comptesComptables.entrepriseId, req.entrepriseId), eq(comptesComptables.actif, true))).limit(1);
+      if (!bank || !income) {
+        return { status: 400, body: { error: 'Choisissez un compte de banque/caisse et un compte de subvention actifs de votre plan comptable.' } };
       }
+      const mappedCash = await getMappedAutomaticAccount(req.entrepriseId, 'cash', tx);
+      const isCash = mappedCash ? Number(mappedCash.id) === Number(bank.id) : String(bank.numero).startsWith('57');
       const value = Number(montant).toFixed(2);
       const entry = await createEcritureComptable({
         entrepriseId: req.entrepriseId,
-        journalCode: bank.numero.startsWith('57') ? 'CA' : 'BQ',
-        journalNom: bank.numero.startsWith('57') ? 'Caisse - financements associatifs' : 'Banque - financements associatifs',
-        journalType: bank.numero.startsWith('57') ? 'caisse' : 'banque',
+        journalCode: isCash ? 'CA' : 'BQ',
+        journalNom: isCash ? 'Caisse - financements associatifs' : 'Banque - financements associatifs',
+        journalType: isCash ? 'caisse' : 'banque',
         dateEcriture: dateVersement,
         libelle: `Versement ${financing.bailleur} - ${project.code}`,
         numeroPiece: String(numeroPiece || `${project.code}-FIN-${Date.now()}`).trim(),
@@ -607,27 +612,30 @@ router.post('/projects/:id/expenses/:expenseId/payments', async (req, res) => {
         .where(and(
           eq(comptesComptables.id, Number(compteTresorerieId)),
           eq(comptesComptables.entrepriseId, req.entrepriseId),
+          eq(comptesComptables.actif, true),
         ))
         .limit(1);
       const [charge] = await tx.select().from(comptesComptables)
         .where(and(
           eq(comptesComptables.id, Number(compteChargeId)),
           eq(comptesComptables.entrepriseId, req.entrepriseId),
+          eq(comptesComptables.actif, true),
         ))
         .limit(1);
-      if (!bank || !/^(51|52|53|54|55|57)/.test(bank.numero) ||
-          !charge || !/^(2|6)/.test(charge.numero)) {
-        return { status: 400, body: { error: 'Choisissez un compte de trésorerie (51–57) et un compte de charge ou d’immobilisation (2 ou 6).' } };
+      if (!bank || !charge) {
+        return { status: 400, body: { error: 'Choisissez un compte de trésorerie et un compte de charge ou d’immobilisation actifs de votre plan comptable.' } };
       }
+      const mappedCash = await getMappedAutomaticAccount(req.entrepriseId, 'cash', tx);
+      const isCash = mappedCash ? Number(mappedCash.id) === Number(bank.id) : String(bank.numero).startsWith('57');
 
       const amount = Number(montant).toFixed(2);
       const piece = String(numeroPiece || `${project.code}-D${expense.id}-PAY-${Date.now()}`).trim();
-      const journalCode = bank.numero.startsWith('57') ? 'CA' : 'BQ';
+      const journalCode = isCash ? 'CA' : 'BQ';
       const entry = await createEcritureComptable({
         entrepriseId: req.entrepriseId,
         journalCode,
-        journalNom: bank.numero.startsWith('57') ? 'Journal de caisse - dépenses de projet' : 'Journal de banque - dépenses de projet',
-        journalType: bank.numero.startsWith('57') ? 'caisse' : 'banque',
+        journalNom: isCash ? 'Journal de caisse - dépenses de projet' : 'Journal de banque - dépenses de projet',
+        journalType: isCash ? 'caisse' : 'banque',
         dateEcriture: datePaiement,
         libelle: `Paiement ${expense.description || 'dépense'} - ${project.code}`,
         numeroPiece: piece,

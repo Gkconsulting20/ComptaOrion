@@ -43,6 +43,16 @@ export function resolvePaysFiscal(paysParametres, paysEntreprise) {
   return normaliser(paysParametres) || normaliser(paysEntreprise) || null;
 }
 
+// Compte TVA défini par l'entreprise (plan personnalisé), en plus des
+// préfixes SYSCOHADA 443 / 445 par défaut — sous-requête, sans aller-retour
+// supplémentaire (calculerTva tourne aussi dans une transaction).
+const mappedAccountSubquery = (entrepriseId, roleKey) => sql`(
+  SELECT ca.compte_comptable_id FROM comptes_automatiques ca
+  JOIN entreprises ent ON ent.id = ca.entreprise_id
+    AND ent.systeme_comptable = 'PERSONNALISE'
+  WHERE ca.entreprise_id = ${entrepriseId} AND ca.role_key = ${roleKey}
+)`;
+
 export async function calculerTva(entrepriseId, dateDebut, dateFin, executor = db) {
   // Les deux requêtes sont exécutées SÉQUENTIELLEMENT, pas en Promise.all :
   // calculerTva est aussi appelée avec une transaction (déclaration TVA),
@@ -59,8 +69,9 @@ export async function calculerTva(entrepriseId, dateDebut, dateFin, executor = d
     JOIN comptes_comptables cc ON le.compte_comptable_id = cc.id
     WHERE e.entreprise_id = ${entrepriseId}
       AND e.valide = true
-      AND cc.numero LIKE '443%'
-      AND cc.numero NOT LIKE '4434%'
+      AND ((cc.numero LIKE '443%' AND cc.numero NOT LIKE '4434%')
+        OR cc.id IN ${mappedAccountSubquery(entrepriseId, 'vat_collected')})
+      AND cc.id NOT IN ${mappedAccountSubquery(entrepriseId, 'vat_payable')}
       ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
       ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
     GROUP BY cc.numero, cc.nom
@@ -75,7 +86,8 @@ export async function calculerTva(entrepriseId, dateDebut, dateFin, executor = d
     JOIN comptes_comptables cc ON le.compte_comptable_id = cc.id
     WHERE e.entreprise_id = ${entrepriseId}
       AND e.valide = true
-      AND cc.numero LIKE '445%'
+      AND (cc.numero LIKE '445%'
+        OR cc.id IN ${mappedAccountSubquery(entrepriseId, 'vat_deductible')})
       ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
       ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
     GROUP BY cc.numero, cc.nom
@@ -100,8 +112,11 @@ export async function calculerTva(entrepriseId, dateDebut, dateFin, executor = d
 async function getTvaMovements(entrepriseId, type, dateDebut, dateFin) {
   const collected = type === 'collectee';
   const accountFilter = collected
-    ? sql`cc.numero LIKE '443%' AND cc.numero NOT LIKE '4434%'`
-    : sql`cc.numero LIKE '445%'`;
+    ? sql`((cc.numero LIKE '443%' AND cc.numero NOT LIKE '4434%')
+        OR cc.id IN ${mappedAccountSubquery(entrepriseId, 'vat_collected')})
+        AND cc.id NOT IN ${mappedAccountSubquery(entrepriseId, 'vat_payable')}`
+    : sql`(cc.numero LIKE '445%'
+        OR cc.id IN ${mappedAccountSubquery(entrepriseId, 'vat_deductible')})`;
   const result = await db.execute(sql`
     SELECT e.id AS "ecritureId", e.date_ecriture AS "date", j.code AS "journal",
       COALESCE(e.numero_piece, e.numero_ecriture) AS "reference", e.libelle AS "libelle",
