@@ -35,7 +35,7 @@ const OFFERS = [
   {
     name: 'Premium',
     audience: 'Pour les organisations et activités par projet',
-    description: 'Le socle Base, avec la lecture OCR des factures fournisseurs et le calcul automatique du coût réel et du prix de vente.',
+    description: 'Le socle Base, avec la lecture OCR des factures fournisseurs, le calcul automatique du coût réel et la paie togolaise.',
     features: [
       ...CORE_FEATURES,
       'Lecture OCR des factures fournisseurs par photo (français)',
@@ -43,6 +43,7 @@ const OFFERS = [
       'Prix de vente calculé depuis le coût réel reçu et la majoration choisie; aucun prix calculé avant réception',
       'Comptabilité associative : budgets, financements et dépenses par projet',
       'Suivi des paiements partiels et du solde des projets',
+      'Paie togolaise : CNSS, AMU, IRPP, bulletins, livre de paie et états DRC/IRPP (taux modifiables)',
       'Détail des montants des états financiers et accès aux opérations'
     ],
     monthlyPrice: '29 900,00 XOF',
@@ -60,7 +61,7 @@ export default function CommercialOffers() {
           <span className="commercial-offers__eyebrow">OFFRE COMMERCIALE</span>
           <h2 id="commercial-offers-title">Les forfaits ComptaOrion</h2>
           <p>Une gestion comptable et opérationnelle adaptée à la taille de l’activité.</p>
-          <p>Essai gratuit de 30 jours avec accès au calcul automatique Premium pour évaluer le logiciel.</p>
+          <p>Essai gratuit de 30 jours avec accès aux fonctions Premium (calcul automatique, paie togolaise) pour évaluer le logiciel.</p>
           <p>Offre de lancement : 2 mois gratuits sur chaque nouvel abonnement payant — la facturation commence au 3e mois ; sur 12 mois, le client paie 10 mois. La commission du commercial n’est due qu’à partir du premier paiement du client.</p>
         </div>
         <span className="commercial-offers__status">Tarifs proposés</span>
@@ -102,7 +103,7 @@ export default function CommercialOffers() {
           Assistant IA est exclu de l’offre actuelle.
           Un utilisateur supplémentaire est proposé à 2 500,00 XOF par mois.
           Le calcul automatique du coût, la lecture OCR des factures fournisseurs et la
-          comptabilité associative sont contrôlés côté serveur pour Premium et l’essai. TVA : taux de l’entreprise
+          comptabilité associative et la paie togolaise sont contrôlés côté serveur pour Premium et l’essai. TVA : taux de l’entreprise
           choisi à l’inscription, aperçu sur les ventes, déclarations (brouillons) fonctionnelles. L’accès gratuit d’un
           comptable invité reste un avantage prévu, mais son parcours de connexion, notamment le lien WhatsApp,
           doit être validé avant de le présenter comme opérationnel. Ne pas présenter la préparation fiscale comme un dépôt officiel.

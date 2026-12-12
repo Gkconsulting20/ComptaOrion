@@ -16,13 +16,15 @@ function normalizePlanName(name) {
 /**
  * Premium et l’essai gratuit de 30 jours activent les fonctions Premium
  * (calcul automatique du coût, lecture OCR des factures fournisseurs,
- * comptabilité associative) pour que les prospects puissent les tester.
+ * comptabilité associative, paie togolaise — Cap, 12 déc. 2026 :
+ * « mettre la paie uniquement dans premium ») pour que les prospects
+ * puissent les tester.
  * Les autres forfaits restent en saisie manuelle, sans OCR ni projets
  * associatifs.
  */
 export async function getPlanCapabilities(executor, entrepriseId, { cache = true } = {}) {
   if (!Number.isSafeInteger(Number(entrepriseId)) || Number(entrepriseId) <= 0) {
-    return { planName: null, automaticCosting: false, ocr: false, associationAccounting: false, isTrial: false };
+    return { planName: null, automaticCosting: false, ocr: false, associationAccounting: false, payroll: false, isTrial: false };
   }
 
   const cacheKey = String(entrepriseId);
@@ -59,6 +61,7 @@ export async function getPlanCapabilities(executor, entrepriseId, { cache = true
     automaticCosting: isPremium,
     ocr: isPremium,
     associationAccounting: isPremium,
+    payroll: isPremium,
     isTrial,
   };
 

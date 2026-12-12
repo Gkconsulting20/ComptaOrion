@@ -366,13 +366,25 @@ test('création de 2 démos consécutives, seed cohérent, purge dry-run', {
         .where(eq(databaseSchema.cloturesExercices.entrepriseId, demo1.entreprise.id));
       assert.equal(clotureRow.exercice, 2025, 'ligne clotures_exercices 2025');
       assert.equal(clotureRow.statut, 'ferme', 'exercice fermé');
-      // Bilan d'ouverture 2026 : actif = passif = 4 016 395,41 (trésorerie
-      // 1 172 614 + chèque 5112 118 000 + créances 359 900 + stocks +
-      // compte d'attente 471 5 000) ; résultat 2026 = 0 (aucune activité).
+      // Bilan 2026 : actif = passif = 4 016 395,41 (inchangé : la paie
+      // de janv. 2026 validée non payée crée des dettes 421/431/4471
+      // compensées par la charge 641/645 au résultat).
+      // Paie janv. 2026 (démo refaite, 12 déc. 2026) : 4 bulletins,
+      // brut 856 854, net 727 766, CNSS+AMU 269 910, IRPP 6 971,
+      // coût employeur 1 049 647 ; charge nette 641+645 = 1 019 647
+      // (brut − avantages 30 000 + charges patronales 192 793).
+      assert.equal(seed.paie.employes, 4, 'paie démo : 4 employés');
+      assert.equal(seed.paie.statut, 'validee', 'paie démo janv. 2026 validée non payée');
+      assert.equal(seed.paie.totaux.nombreBulletins, 4, 'paie démo : 4 bulletins');
+      assert.equal(seed.paie.totaux.brut, 856854, 'paie démo : brut');
+      assert.equal(seed.paie.totaux.netAPayer, 727766, 'paie démo : net à payer');
+      assert.equal(seed.paie.totaux.aReverserCnssAmu, 269910, 'paie démo : CNSS+AMU');
+      assert.equal(seed.paie.totaux.aReverserIrpp, 6971, 'paie démo : IRPP');
+      assert.equal(seed.paie.totaux.coutEmployeur, 1049647, 'paie démo : coût employeur');
       assert.equal(seed.bilan2026.actif, 4016395.41, 'bilan 2026 actif');
       assert.equal(seed.bilan2026.passif, 4016395.41, 'bilan 2026 passif');
-      assert.equal(seed.bilan2026.equilibre, true, 'bilan d’ouverture 2026 équilibré');
-      assert.equal(seed.bilan2026.resultatNet, 0, 'résultat 2026 nul (aucune activité)');
+      assert.equal(seed.bilan2026.equilibre, true, 'bilan 2026 équilibré');
+      assert.equal(seed.bilan2026.resultatNet, -1019647, 'résultat 2026 = charge de paie de janvier');
 
       // Soldes clients : jamais négatifs ; impayés de fin d'année visibles.
       const clientsSoldes = await schemaDb.select().from(databaseSchema.clients)

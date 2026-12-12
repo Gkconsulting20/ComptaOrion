@@ -179,7 +179,7 @@ export async function getCompteByNumero(entrepriseId, numero, executor = db, rol
   return comptes[0] || null;
 }
 
-async function getCompteByNumeroExact(entrepriseId, numero, executor = db, roleKey) {
+export async function getCompteByNumeroExact(entrepriseId, numero, executor = db, roleKey) {
   const mapped = await getMappedAccount(
     entrepriseId,
     roleKey || DEFAULT_ROLE_BY_ACCOUNT_NUMBER.get(String(numero)),
@@ -250,7 +250,7 @@ async function getCompteCollectifClient(entrepriseId, clientId, executor = db) {
   return getCompteByNumeroExact(entrepriseId, COMPTES_SYSCOHADA.CLIENTS, executor);
 }
 
-async function getCompteTresorerie(entrepriseId, modePaiement, compteBancaireId, executor = db) {
+export async function getCompteTresorerie(entrepriseId, modePaiement, compteBancaireId, executor = db) {
   // Sans compte bancaire configuré, on résout d'abord le compte précis du
   // plan (521 / 571, ou le compte mappé au rôle « bank » / « cash » pour un
   // plan personnalisé) : la résolution par préfixe ('52%' / '57%') sans

@@ -111,3 +111,15 @@ test('le guide distingue les possibilités fiscales des démarches officielles n
   ]) assert.match(fiscalSection, expected);
   assert.match(guide, /Aucun dépôt de déclaration auprès de l’OTR, aucune validation fiscale automatique, aucun paiement d’impôt depuis le logiciel/);
 });
+
+test('la paie togolaise est Premium dans le guide et l’offre, prix inchangés', () => {
+  assert.match(guide, /Paie togolaise \(Premium\)/);
+  assert.match(guide, /CNSS \(pension employeur 12,5 % \/ salarié 4 %/);
+  assert.match(guide, /AMU 10 % \(5 % \/ 5 % par défaut\)/);
+  assert.match(guide, /réservée au forfait Premium et incluse pendant l’essai gratuit de 30 jours/);
+  assert.match(guide, /Aucune télédéclaration/);
+  assert.doesNotMatch(guide, /Paie & RH et Immobilisations : modules supprimés/);
+  assert.match(offer, /Paie togolaise : CNSS, AMU, IRPP, bulletins, livre de paie/);
+  assert.match(offer, /9 900,00 XOF/);
+  assert.match(offer, /29 900,00 XOF/);
+});

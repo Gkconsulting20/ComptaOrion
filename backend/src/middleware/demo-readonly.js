@@ -27,6 +27,8 @@ export const DEMO_READONLY_POST_PATHS = new Set([
   '/api/devises/convertir',
   '/api/ia/chat',
   '/api/impots/parametres/tester-connexion',
+  // Calcul paie pur (aucune écriture) : simulation visible en démo.
+  '/api/paie/calculer',
 ]);
 
 export function createDemoReadOnlyGuard(checkIsDemo = isDemoEntreprise) {

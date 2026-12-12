@@ -35,6 +35,9 @@ const AssociationAccountingModule = loadNamed(
   'AssociationAccountingModule'
 );
 const DepensesModule = loadNamed(() => import('./modules/DepensesModule'), 'DepensesModule');
+// Paie (Premium, 12 déc. 2026) : lazy comme les autres modules, chargé
+// uniquement au clic — aucun poids dans le chargement initial.
+const PaieModule = loadNamed(() => import('./modules/PaieModule'), 'PaieModule');
 
 function LazyModuleFallback() {
   return (
@@ -56,6 +59,7 @@ const ALL_MODULES = [
   { id: 'tresorerie', label: 'Trésorerie', requiresSuperAdmin: false },
   { id: 'stock', label: 'Stock', requiresSuperAdmin: false },
   { id: 'depenses', label: 'Dépenses', requiresSuperAdmin: false },
+  { id: 'paie', label: 'Paie', requiresSuperAdmin: false },
   { id: 'comptabilite', label: 'Comptabilité', requiresSuperAdmin: false },
   { id: 'associations', label: 'Comptabilité associations' },
   { id: 'impots', label: 'Impôts', requiresSuperAdmin: false },
@@ -70,7 +74,7 @@ const ALL_MODULES = [
 const NAVIGATION_GROUPS = [
   { title: 'Pilotage', moduleIds: ['dashboard'] },
   { title: 'Tiers', moduleIds: ['clients', 'fournisseurs'] },
-  { title: 'Opérations', moduleIds: ['tresorerie', 'stock', 'depenses'] },
+  { title: 'Opérations', moduleIds: ['tresorerie', 'stock', 'depenses', 'paie'] },
   { title: 'Comptabilité', moduleIds: ['comptabilite', 'associations', 'impots'] },
   { title: 'Configuration', moduleIds: ['integrations', 'parametres'] },
   { title: 'Administration', moduleIds: ['saas-admin', 'authentication'] },
@@ -305,6 +309,7 @@ export default function App() {
       case 'tresorerie': return <TresorerieModule />;
       case 'stock': return <StockInventaire />;
       case 'depenses': return <DepensesModule />;
+      case 'paie': return <PaieModule />;
       case 'comptabilite': return <ModuleComptabilite />;
       case 'associations': return <AssociationAccountingModule />;
       case 'impots': return <ImpotsModule />;

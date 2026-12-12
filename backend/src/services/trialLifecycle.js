@@ -257,6 +257,12 @@ export const DELETE_STEPS = [
   { table: 'webhook_deliveries', where: (id) => sql`subscription_id IN (SELECT id FROM webhook_subscriptions WHERE entreprise_id = ${id})` },
   { table: 'inscriptions_en_attente', where: (id) => sql`entreprise_id_pour_renouvellement = ${id}` },
   // Lignes de documents et écritures (enfants directs).
+  // Module Paie (12 déc. 2026) : enfants d'abord, avant employes/ecritures.
+  { table: 'lignes_bulletin', where: byEntrepriseId },
+  { table: 'paiements_paie', where: byEntrepriseId },
+  { table: 'bulletins_paie', where: byEntrepriseId },
+  { table: 'periodes_paie', where: byEntrepriseId },
+  { table: 'parametres_paie', where: byEntrepriseId },
   { table: 'histo_generation', where: byEntrepriseId },
   { table: 'versements_financements_projets', where: byEntrepriseId },
   { table: 'paiements_depenses_projets', where: byEntrepriseId },

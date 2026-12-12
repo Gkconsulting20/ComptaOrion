@@ -32,6 +32,17 @@ export const ACCOUNTING_ACCOUNT_ROLES = [
   { key: 'customer_services', label: 'Clients - Prestations de services', defaultNumber: '4112', optional: true },
   { key: 'result_profit', label: 'Résultat de l’exercice (bénéfice)', defaultNumber: '120', optional: true },
   { key: 'result_loss', label: 'Résultat de l’exercice (perte)', defaultNumber: '129', optional: true },
+  // Module Paie (12 déc. 2026) — optionnels, défauts SYSCOHADA, aucun
+  // code bloqué. NOTE : le rôle historique employee_advances pointe sur
+  // 421 (utilisé par les notes de frais) alors que les avances au
+  // personnel relèvent du 422 ; la paie utilise donc un rôle distinct
+  // personnel_advance_recovery (422) sans toucher à l'existant.
+  { key: 'personnel_remuneration', label: 'Paie — Rémunérations du personnel', defaultNumber: '641', optional: true },
+  { key: 'personnel_social_charges', label: 'Paie — Charges de sécurité sociale', defaultNumber: '645', optional: true },
+  { key: 'personnel_payable', label: 'Paie — Personnel, rémunérations dues', defaultNumber: '421', optional: true },
+  { key: 'social_organisms', label: 'Paie — Organismes sociaux (CNSS/AMU)', defaultNumber: '431', optional: true },
+  { key: 'salary_income_tax', label: 'Paie — Impôt sur salaires (IRPP)', defaultNumber: '4471', optional: true },
+  { key: 'personnel_advance_recovery', label: 'Paie — Avances et acomptes au personnel', defaultNumber: '422', optional: true },
 ];
 
 export const REQUIRED_ACCOUNTING_ACCOUNT_ROLES = ACCOUNTING_ACCOUNT_ROLES.filter((role) => !role.optional);

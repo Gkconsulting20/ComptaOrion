@@ -41,7 +41,10 @@ test('les fonctions comptables centrales restent dans la navigation', async () =
   for (const moduleId of ['clients', 'fournisseurs', 'tresorerie', 'stock', 'comptabilite', 'associations']) {
     assert.match(source, new RegExp(`id: '${moduleId}'`));
   }
-  assert.doesNotMatch(source, /id: 'paie'/);
+  // Paie togolaise Premium ajoutée le 12 déc. 2026 (décision de Cap),
+  // chargée à la demande comme les autres modules.
+  assert.match(source, /id: 'paie'/);
+  assert.match(source, /import\('\/modules\/PaieModule'\)|import\('\.\/modules\/PaieModule'\)/);
 });
 
 test('la démo commerciale présente les modules essentiels sans paie ni IA', async () => {

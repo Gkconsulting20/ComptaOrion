@@ -34,6 +34,11 @@ const migrationScopes = new Map([
     'versements_financements_projets', 'paiements_depenses_projets',
   ])],
   ['syscohada-labels', new Set(['entreprises', 'comptes_comptables'])],
+  // Module Paie (12 déc. 2026) : nouvelles tables + colonnes employes.
+  ['paie', new Set([
+    'employes', 'parametres_paie', 'periodes_paie', 'bulletins_paie',
+    'lignes_bulletin', 'paiements_paie',
+  ])],
 ]);
 const scopedTables = scope ? migrationScopes.get(scope) : null;
 if (scope && !scopedTables) throw new Error(`Périmètre de migration inconnu: ${scope}`);
@@ -76,7 +81,8 @@ try {
       if (scopedTables && scope !== 'expense-tracking' && scope !== 'accountant-invitations' &&
           scope !== 'credit-notes-cheques' && scope !== 'commercial-adjustments' &&
             scope !== 'supplier-invoice-reconciliation' && scope !== 'custom-accounting' &&
-             scope !== 'accounting-sequences' && scope !== 'fiscal-period-lock' && scope !== 'association-reporting') {
+             scope !== 'accounting-sequences' && scope !== 'fiscal-period-lock' && scope !== 'association-reporting' &&
+            scope !== 'paie') {
         throw new Error(`Migration ciblée annulée : la table ${name} est absente.`);
       }
       actions.push(statement);
@@ -122,6 +128,21 @@ try {
   }
   if (!scope || scope === 'purchase-numbering') {
     actions.push(...PURCHASE_NUMBERING_STATEMENTS);
+  }
+  if (scope === 'paie') {
+    // Matricule employé : unique global -> unique par entreprise
+    // (l'index partiel employes_entreprise_matricule_unique est créé
+    // plus bas, après suppression de l'ancienne contrainte).
+    actions.push(`
+      DO $$ DECLARE r record; BEGIN
+        FOR r IN SELECT conname FROM pg_constraint
+          WHERE conrelid = 'employes'::regclass AND contype = 'u'
+            AND pg_get_constraintdef(oid) LIKE '%(matricule)%' LOOP
+          EXECUTE format('ALTER TABLE employes DROP CONSTRAINT %I', r.conname);
+        END LOOP;
+      END $$;
+      DROP INDEX IF EXISTS employes_matricule_unique;
+    `);
   }
   console.log(`${actions.length} ajouts ou ajustements de schéma (${apply ? 'application' : 'simulation'}).`);
   for (const sql of actions) {
@@ -196,6 +217,10 @@ try {
     'comptes_comptables_entreprise_numero_unique',
     'comptes_automatiques_entreprise_role_unique',
     'clotures_exercices_entreprise_exercice_revision_unique',
+    'employes_entreprise_matricule_unique',
+    'parametres_paie_entreprise_unique',
+    'periodes_paie_entreprise_periode_unique',
+    'bulletins_paie_periode_employe_unique',
   ]);
   const indexesForScope = scopedTables
     ? new Set(scope === 'association-reporting'
@@ -214,6 +239,9 @@ try {
               ? ['ecriture_sequences_scope_unique', 'ecritures_entreprise_numero_unique', 'journaux_entreprise_code_unique']
               : scope === 'fiscal-period-lock'
                 ? ['clotures_exercices_entreprise_exercice_revision_unique']
+                : scope === 'paie'
+                  ? ['employes_entreprise_matricule_unique', 'parametres_paie_entreprise_unique',
+                    'periodes_paie_entreprise_periode_unique', 'bulletins_paie_periode_employe_unique']
         : [])
     : permittedIndexes;
   const existingIndexes = new Set((await client.query(
@@ -436,6 +464,23 @@ try {
   }
   if (!scope || scope === 'association-reporting') {
     for (const table of migrationScopes.get('association-reporting')) {
+      if (!present.has(table) && !added.has(table)) continue;
+      console.log(`Protection des données de ${table} (${apply ? 'application' : 'simulation'})`);
+      if (apply) await client.query(`
+        ALTER TABLE ${quote(table)} ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE ${quote(table)} FORCE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS tenant_isolation ON ${quote(table)};
+        DROP POLICY IF EXISTS tenant_isolation_policy ON ${quote(table)};
+        CREATE POLICY tenant_isolation_policy ON ${quote(table)} FOR ALL
+          USING (current_setting('app.current_tenant', true) = '*' OR
+            entreprise_id = NULLIF(NULLIF(current_setting('app.current_tenant', true), ''), '*')::integer)
+          WITH CHECK (current_setting('app.current_tenant', true) = '*' OR
+            entreprise_id = NULLIF(NULLIF(current_setting('app.current_tenant', true), ''), '*')::integer);
+      `);
+    }
+  }
+  if (!scope || scope === 'paie') {
+    for (const table of ['parametres_paie', 'periodes_paie', 'bulletins_paie', 'lignes_bulletin', 'paiements_paie']) {
       if (!present.has(table) && !added.has(table)) continue;
       console.log(`Protection des données de ${table} (${apply ? 'application' : 'simulation'})`);
       if (apply) await client.query(`

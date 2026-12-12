@@ -987,7 +987,10 @@ export const employes = pgTable('employes', {
   id: serial('id').primaryKey(),
   entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
   userId: integer('user_id').references(() => users.id),
-  matricule: varchar('matricule', { length: 50 }).unique(),
+  // Matricule unique PAR ENTREPRISE (corrigé avec le module Paie,
+  // 12 déc. 2026 : l'ancien unique global bloquait deux entreprises
+  // utilisant le même matricule). Index partiel ci-dessous.
+  matricule: varchar('matricule', { length: 50 }),
   nom: varchar('nom', { length: 100 }).notNull(),
   prenom: varchar('prenom', { length: 100 }).notNull(),
   numeroCNPS: varchar('numero_cnps', { length: 50 }),
@@ -1009,6 +1012,13 @@ export const employes = pgTable('employes', {
   avantagesNatureLogement: decimal('avantages_nature_logement', { precision: 15, scale: 2 }).default('0'),
   avantagesNatureVehicule: decimal('avantages_nature_vehicule', { precision: 15, scale: 2 }).default('0'),
   avantagesNatureAutres: decimal('avantages_nature_autres', { precision: 15, scale: 2 }).default('0'),
+  // Module Paie (12 déc. 2026) : catégorie, charges de famille IRPP,
+  // mode de paiement et rubriques récurrentes avec drapeaux
+  // cotisable CNSS / AMU / imposable IRPP (jsonb).
+  categorie: varchar('categorie', { length: 100 }),
+  personnesACharge: integer('personnes_a_charge').default(0),
+  modePaiement: varchar('mode_paiement', { length: 50 }).default('virement'),
+  rubriquesRecurrentes: jsonb('rubriques_recurrentes').default([]),
   documentsCNI: text('documents_cni'),
   documentsContrat: text('documents_contrat'),
   documentsCV: text('documents_cv'),
@@ -1016,6 +1026,109 @@ export const employes = pgTable('employes', {
   actif: boolean('actif').default(true),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  entrepriseMatriculeUnique: uniqueIndex('employes_entreprise_matricule_unique')
+    .on(table.entrepriseId, table.matricule)
+    .where(sql`${table.matricule} IS NOT NULL`),
+}));
+
+// ==========================================
+// MODULE PAIE (12 déc. 2026, Premium — paie togolaise CNSS/AMU/IRPP)
+// ==========================================
+
+export const parametresPaie = pgTable('parametres_paie', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  // Tous les taux/barèmes, modifiables par entreprise (défauts officiels
+  // datés dans services/paieService.js).
+  parametres: jsonb('parametres').notNull().default({}),
+  numeroCnss: varchar('numero_cnss', { length: 50 }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  entrepriseUnique: uniqueIndex('parametres_paie_entreprise_unique').on(table.entrepriseId),
+}));
+
+export const periodesPaie = pgTable('periodes_paie', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  annee: integer('annee').notNull(),
+  mois: integer('mois').notNull(),
+  // brouillon -> validee (écriture SA, verrouillée) -> payee ; annulee
+  // par contrepassation, jamais par suppression d'écriture validée.
+  statut: varchar('statut', { length: 30 }).notNull().default('brouillon'),
+  parametresSnapshot: jsonb('parametres_snapshot'),
+  totaux: jsonb('totaux'),
+  ecritureId: integer('ecriture_id').references(() => ecritures.id),
+  ecriturePaiementId: integer('ecriture_paiement_id').references(() => ecritures.id),
+  ecritureContrepassationId: integer('ecriture_contrepassation_id').references(() => ecritures.id),
+  datePaiement: date('date_paiement'),
+  valideeLe: timestamp('validee_le'),
+  payeeLe: timestamp('payee_le'),
+  annuleeLe: timestamp('annulee_le'),
+  motifAnnulation: text('motif_annulation'),
+  userId: integer('user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  entreprisePeriodeUnique: uniqueIndex('periodes_paie_entreprise_periode_unique')
+    .on(table.entrepriseId, table.annee, table.mois),
+}));
+
+export const bulletinsPaie = pgTable('bulletins_paie', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  periodeId: integer('periode_id').references(() => periodesPaie.id).notNull(),
+  employeId: integer('employe_id').references(() => employes.id).notNull(),
+  statut: varchar('statut', { length: 30 }).notNull().default('brouillon'),
+  brut: decimal('brut', { precision: 15, scale: 2 }).notNull().default('0'),
+  netAPayer: decimal('net_a_payer', { precision: 15, scale: 2 }).notNull().default('0'),
+  coutEmployeur: decimal('cout_employeur', { precision: 15, scale: 2 }).notNull().default('0'),
+  cnssSalarie: decimal('cnss_salarie', { precision: 15, scale: 2 }).notNull().default('0'),
+  cnssEmployeur: decimal('cnss_employeur', { precision: 15, scale: 2 }).notNull().default('0'),
+  amuSalarie: decimal('amu_salarie', { precision: 15, scale: 2 }).notNull().default('0'),
+  amuEmployeur: decimal('amu_employeur', { precision: 15, scale: 2 }).notNull().default('0'),
+  irpp: decimal('irpp', { precision: 15, scale: 2 }).notNull().default('0'),
+  // Détail complet du calcul (rubriques, bases, taux, cumuls) + fiche
+  // employé figée : le bulletin reste lisible même si la fiche change.
+  detail: jsonb('detail').notNull().default({}),
+  ajustements: jsonb('ajustements').notNull().default([]),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  periodeEmployeUnique: uniqueIndex('bulletins_paie_periode_employe_unique')
+    .on(table.periodeId, table.employeId),
+}));
+
+export const lignesBulletin = pgTable('lignes_bulletin', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  bulletinId: integer('bulletin_id').references(() => bulletinsPaie.id).notNull(),
+  ordre: integer('ordre').notNull().default(0),
+  code: varchar('code', { length: 40 }).notNull(),
+  label: varchar('label', { length: 200 }).notNull(),
+  type: varchar('type', { length: 40 }).notNull(),
+  base: decimal('base', { precision: 15, scale: 2 }),
+  taux: decimal('taux', { precision: 8, scale: 3 }),
+  quantite: decimal('quantite', { precision: 12, scale: 3 }),
+  montant: decimal('montant', { precision: 15, scale: 2 }).notNull().default('0'),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+export const paiementsPaie = pgTable('paiements_paie', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  periodeId: integer('periode_id').references(() => periodesPaie.id).notNull(),
+  bulletinId: integer('bulletin_id').references(() => bulletinsPaie.id),
+  employeId: integer('employe_id').references(() => employes.id),
+  montant: decimal('montant', { precision: 15, scale: 2 }).notNull(),
+  modePaiement: varchar('mode_paiement', { length: 50 }),
+  datePaiement: date('date_paiement').notNull(),
+  compteBancaireId: integer('compte_bancaire_id').references(() => comptesBancaires.id),
+  ecritureId: integer('ecriture_id').references(() => ecritures.id),
+  statut: varchar('statut', { length: 30 }).notNull().default('paye'),
+  userId: integer('user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow(),
 });
 
 // ==========================================

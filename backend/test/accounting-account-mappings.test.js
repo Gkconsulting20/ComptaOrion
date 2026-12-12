@@ -27,9 +27,16 @@ test('les rôles historiques restent obligatoires, les nouveaux sont optionnels 
       ['customer_services', '4112'],
       ['result_profit', '120'],
       ['result_loss', '129'],
+      // Module Paie (12 déc. 2026) : rôles optionnels, défauts SYSCOHADA.
+      ['personnel_remuneration', '641'],
+      ['personnel_social_charges', '645'],
+      ['personnel_payable', '421'],
+      ['social_organisms', '431'],
+      ['salary_income_tax', '4471'],
+      ['personnel_advance_recovery', '422'],
     ],
   );
-  assert.equal(ACCOUNTING_ACCOUNT_ROLES.length, 26);
+  assert.equal(ACCOUNTING_ACCOUNT_ROLES.length, 32);
   const keys = ACCOUNTING_ACCOUNT_ROLES.map((role) => role.key);
   assert.equal(new Set(keys).size, keys.length);
 });

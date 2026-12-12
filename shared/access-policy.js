@@ -8,9 +8,10 @@ export const ROLE_ACCESS_PROFILES = {
   manager: {
     label: 'Gestionnaire',
     description: 'Accès aux opérations courantes, sans administration ni intégrations.',
+    // Paie : lecture seule pour le gestionnaire (sensibilité des salaires).
     modules: [
       'dashboard', 'clients', 'fournisseurs', 'tresorerie', 'stock',
-      'comptabilite', 'associations', 'impots', 'depenses', 'audit', 'documents',
+      'comptabilite', 'associations', 'impots', 'depenses', 'audit', 'documents', 'paie',
     ],
     writeModules: [
       'clients', 'fournisseurs', 'tresorerie', 'stock', 'comptabilite',
@@ -20,11 +21,13 @@ export const ROLE_ACCESS_PROFILES = {
   accountant: {
     label: 'Comptable',
     description: 'Accès à la comptabilité, aux dépenses, à la trésorerie et aux taxes.',
+    // Paie : saisie pour le comptable (admin + comptable écrivent,
+    // gestionnaire lit, employé/lecture seule n'y ont pas accès).
     modules: [
       'dashboard', 'clients', 'fournisseurs', 'tresorerie', 'stock',
-      'comptabilite', 'associations', 'impots', 'depenses', 'audit',
+      'comptabilite', 'associations', 'impots', 'depenses', 'audit', 'paie',
     ],
-    writeModules: ['tresorerie', 'comptabilite', 'associations', 'impots', 'depenses'],
+    writeModules: ['tresorerie', 'comptabilite', 'associations', 'impots', 'depenses', 'paie'],
   },
   employee: {
     label: 'Employé',
@@ -53,6 +56,7 @@ export const USER_MANAGEABLE_MODULES = [
   { id: 'associations', label: 'Comptabilité associations' },
   { id: 'impots', label: 'Impôts et taxes' },
   { id: 'depenses', label: 'Dépenses' },
+  { id: 'paie', label: 'Paie (Premium)' },
   { id: 'audit', label: 'Piste d’audit' },
   { id: 'documents', label: 'Documents et fichiers' },
   { id: 'parametres', label: 'Paramètres de l’entreprise' },

@@ -40,6 +40,28 @@ async function main() {
   const options = parseArgs();
   try {
     const result = await resetFixedDemo(options.entrepriseId, options.userId);
+    // Contrôles de la démo refaite avec paie (12 déc. 2026) : la paie de
+    // janvier 2026 doit être validée avec les totaux attendus, sinon le
+    // reset est considéré en échec (la transaction a déjà commité, mais
+    // le cron doit alerter plutôt que servir une démo incohérente).
+    const paie = result.seed?.paie;
+    const expected = {
+      employes: 4, statut: 'validee', brut: 856854, netAPayer: 727766,
+      aReverserCnssAmu: 269910, aReverserIrpp: 6971, coutEmployeur: 1049647,
+    };
+    const ok = paie && paie.employes === expected.employes
+      && paie.statut === expected.statut
+      && paie.totaux?.brut === expected.brut
+      && paie.totaux?.netAPayer === expected.netAPayer
+      && paie.totaux?.aReverserCnssAmu === expected.aReverserCnssAmu
+      && paie.totaux?.aReverserIrpp === expected.aReverserIrpp
+      && paie.totaux?.coutEmployeur === expected.coutEmployeur
+      && result.seed?.bilan2026?.equilibre === true
+      && result.seed?.bilan2026?.resultatNet === -1019647;
+    if (!ok) {
+      console.error('Contrôle paie de la démo en échec:', JSON.stringify(paie));
+      process.exit(4);
+    }
     console.log(JSON.stringify({
       entrepriseId: result.entreprise.id,
       userId: result.user.id,

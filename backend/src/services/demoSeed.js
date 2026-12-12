@@ -48,6 +48,7 @@ import {
   versementsFinancementsProjets, paiementsDepensesProjets,
   apiKeys, webhookSubscriptions, webhookDeliveries, backupConfigs,
   tauxChange, alertesStock, auditLogs,
+  parametresPaie, periodesPaie, bulletinsPaie,
 } from '../schema.js';
 import { initializeSyscohadaForEnterprise } from './syscohadaService.js';
 import { ACCOUNTING_ACCOUNT_ROLES } from './accountingAccountMappings.js';
@@ -71,6 +72,9 @@ import { DEMO_SUBSCRIPTION_NOTE } from './demoGuard.js';
 import { deleteEnterpriseData } from './trialLifecycle.js';
 import { closeFiscalYear } from './fiscalYearClosing.js';
 import { calculerBilan, findLatestActiveOpening } from './bilanService.js';
+import {
+  generatePeriodBulletins, recalculateBulletin, validatePeriod,
+} from './paiePeriodService.js';
 
 export const DEMO_COMPANY_NAME = 'Entreprise de démonstration';
 export const DEMO_TVA_RATE = 18;
@@ -1126,12 +1130,49 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
     }
 
     // --- Employé + catégories de dépenses --------------------------------------
-    const [employe] = await tx.insert(employes).values({
-      entrepriseId: eid, userId: demoUserId, matricule: `${p}-EMP-01`,
-      nom: 'Kouassi', prenom: 'Aya', telephone: '+228 90 55 66 77',
-      email: 'aya-kouassi@demo.invalid', poste: 'Assistante administrative',
-      departement: 'Administration', typeContrat: 'CDI', dateEmbauche: D(1, 6),
-    }).returning();
+    // Employés de démonstration (paie refaite le 12 déc. 2026, demande
+    // de Cap) : 4 profils variés pour le module Paie Premium.
+    const employesSeed = await tx.insert(employes).values([
+      {
+        entrepriseId: eid, userId: demoUserId, matricule: `${p}-EMP-01`,
+        nom: 'Kouassi', prenom: 'Aya', telephone: '+228 90 55 66 77',
+        email: 'aya-kouassi@demo.invalid', poste: 'Assistante administrative',
+        categorie: 'Employée', numeroCNPS: 'DEMO-CNSS-001',
+        departement: 'Administration', typeContrat: 'CDI', dateEmbauche: D(1, 6),
+        salaireBase: '180000.00', indemnitesRegulieresTransport: '15000.00',
+        personnesACharge: 1, modePaiement: 'virement', actif: true,
+      },
+      {
+        entrepriseId: eid, matricule: `${p}-EMP-02`,
+        nom: 'Mensah', prenom: 'Koffi', telephone: '+228 91 66 77 88',
+        email: 'koffi-mensah@demo.invalid', poste: 'Comptable',
+        categorie: 'Cadre', numeroCNPS: 'DEMO-CNSS-002',
+        departement: 'Finance', typeContrat: 'CDI', dateEmbauche: '2024-03-04',
+        salaireBase: '350000.00', indemnitesRegulieresTransport: '20000.00',
+        indemnitesRegulieresLogement: '25000.00', avantagesNatureLogement: '30000.00',
+        personnesACharge: 2, modePaiement: 'virement', actif: true,
+      },
+      {
+        entrepriseId: eid, matricule: `${p}-EMP-03`,
+        nom: 'Agbeko', prenom: 'Efua', telephone: '+228 92 77 88 99',
+        email: 'efua-agbeko@demo.invalid', poste: 'Commerciale',
+        categorie: 'Employée', numeroCNPS: 'DEMO-CNSS-003',
+        departement: 'Ventes', typeContrat: 'CDI', dateEmbauche: '2025-02-03',
+        salaireBase: '120000.00', indemnitesRegulieresTransport: '10000.00',
+        personnesACharge: 0, modePaiement: 'mobile_money', actif: true,
+        rubriquesRecurrentes: [{ label: 'Prime commerciale', amount: 20000, type: 'gain', cnss: true, amu: true, irpp: true }],
+      },
+      {
+        entrepriseId: eid, matricule: `${p}-EMP-04`,
+        nom: 'Lawson', prenom: 'Yao', telephone: '+228 93 88 99 00',
+        email: 'yao-lawson@demo.invalid', poste: 'Magasinier',
+        categorie: 'Ouvrier', numeroCNPS: 'DEMO-CNSS-004',
+        departement: 'Logistique', typeContrat: 'CDD', dateEmbauche: '2025-06-02',
+        salaireBase: '75000.00', indemnitesRegulieresTransport: '5000.00',
+        personnesACharge: 3, modePaiement: 'especes', actif: true,
+      },
+    ]).returning();
+    const [employe] = employesSeed;
 
     // Second utilisateur (complétude, 4 déc. 2026) : sans lui, l'onglet
     // « Utilisateurs » de Paramètres ne montrait que l'administrateur.
@@ -1632,6 +1673,38 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
       audit: { userId: demoUserId, ipAddress: null, userAgent: 'demo-seed' },
     });
 
+    // --- Paie de janvier 2026 (démo refaite, Cap 12 déc. 2026) ---------------------
+    // Bulletins validés comptablement (journal SA : 641/645 → 421/431/
+    // 4471/422), non payés : les totaux 2025 restent intacts, le flux
+    // complet (bulletins, livre de paie, états DRC/IRPP, écriture) est
+    // visible en lecture seule. Ajustements montrés : heures
+    // supplémentaires du dimanche (Efua) et reprise d'avance (Yao).
+    await tx.insert(parametresPaie).values({
+      entrepriseId: eid, parametres: {}, numeroCnss: 'DEMO-CNSS-EMPLOYEUR',
+    }).onConflictDoNothing();
+    const [periodePaieDemo] = await tx.insert(periodesPaie).values({
+      entrepriseId: eid, annee: 2026, mois: 1, statut: 'brouillon', userId: demoUserId,
+    }).returning();
+    await generatePeriodBulletins(tx, eid, periodePaieDemo);
+    const bulletinsDemo = await tx.select().from(bulletinsPaie)
+      .where(eq(bulletinsPaie.periodeId, periodePaieDemo.id));
+    const bulletinOf = (matricule) => bulletinsDemo.find(
+      (b) => b.detail?.employee?.matricule === matricule,
+    );
+    await recalculateBulletin(tx, eid, periodePaieDemo, bulletinOf(`${p}-EMP-03`), [
+      { type: 'heures_sup', hours: 6, category: 'sundayHolidayDay', label: 'Heures supplémentaires dimanche' },
+    ]);
+    await recalculateBulletin(tx, eid, periodePaieDemo, bulletinOf(`${p}-EMP-04`), [
+      { type: 'avance', amount: 15000, label: 'Reprise avance sur salaire' },
+    ]);
+    const paieDemo = await validatePeriod(tx, eid, periodePaieDemo.id, demoUserId);
+    await auditSeed(tx, eid, demoUserId, {
+      action: 'UPDATE', table: 'periodes_paie', recordId: periodePaieDemo.id,
+      description: `Paie validée (démo) : 01/2026, écriture ${paieDemo.ecriture.numeroEcriture}`,
+      nouvelleValeur: { statut: 'validee', totaux: paieDemo.totaux },
+      createdAt: '2026-01-31T10:00:00Z',
+    });
+
     // --- Bilan d'ouverture 2026 (post-clôture) ------------------------------------------
     const comptes = await tx.execute(sql`
       SELECT id, numero, nom, type AS "typeCompte"
@@ -1847,6 +1920,14 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
         equilibre: bilan2026.equilibre, resultatNet: bilan2026.resultatNet,
       },
       // Complétude (4 déc. 2026) : modules ajoutés au seed.
+      // Paie de démonstration (janv. 2026 validée, non payée).
+      paie: {
+        employes: employesSeed.length,
+        periode: '2026-01',
+        statut: paieDemo.periode.statut,
+        ecriture: paieDemo.ecriture.numeroEcriture,
+        totaux: paieDemo.totaux,
+      },
       completude: {
         categoriesStock: 2, produitPrix: 3, alertes: nombreAlertes,
         ecrituresRecurrentes: 2, projets: 1, budgetsProjet: 3, financementsProjet: 1,

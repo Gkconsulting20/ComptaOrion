@@ -31,6 +31,7 @@ import integrationsRoutes from './routes/integrations.js';
 import importRoutes from './routes/import.js';
 import devisesRoutes from './routes/devises.js';
 import associationAccountingRoutes from './routes/association-accounting.js';
+import paieRoutes from './routes/paie.js';
 import { authMiddleware, entrepriseIsolation, saasAdminOnly, requireRole } from './auth.js';
 import { idempotencyMiddleware } from './middleware/idempotency.js';
 import { tenantAccessControl } from './middleware/tenant-access.js';
@@ -110,6 +111,8 @@ app.use('/api', authMiddleware, entrepriseIsolation, createTenantMiddleware(), t
 app.use('/api/user-management', userManagementRoutes);
 app.use('/api/accountant-invitations', companyAccountantInvitationRoutes);
 app.use('/api/associations', associationAccountingRoutes);
+// Module Paie togolaise (Premium, 12 déc. 2026) — garde forfait dans le routeur.
+app.use('/api/paie', paieRoutes);
 
 // ===============================================
 // ROUTES CRUD DES MODULES
