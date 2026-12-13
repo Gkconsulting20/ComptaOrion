@@ -17,6 +17,7 @@ import {
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { markClosedFiscalPeriodConflict } from '../services/fiscalPeriodErrors.js';
 import { referenceAjustement } from '../services/stockMovement.js';
+import { calculerEcartComptage, creerEcritureODajustementInventaire, normaliserCauseEcart } from '../services/stockAdjustmentAccounting.js';
 
 const router = express.Router();
 
@@ -319,18 +320,16 @@ router.get('/mouvements', async (req, res) => {
 router.post('/mouvements', async (req, res) => {
   try {
     let { entrepriseId, produitId, entrepotId, type, quantite, prixUnitaire, reference } = req.body;
-    
-    // Validation: entrepôt obligatoire
+
     if (!entrepotId) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'Un entrepôt est obligatoire pour tout mouvement de stock' 
+      return res.status(400).json({
+        success: false,
+        error: 'Un entrepôt est obligatoire pour tout mouvement de stock'
       });
     }
-    
+
     const entId = parseInt(entrepriseId) || req.entrepriseId;
     const prodId = parseInt(produitId);
-    const qte = parseFloat(quantite);
     const prix = prixUnitaire ? parseFloat(prixUnitaire) : null;
 
     const [productSnapshot] = await db.select().from(produits).where(and(
@@ -347,8 +346,62 @@ router.post('/mouvements', async (req, res) => {
       });
     }
 
-    const [movement] = await db.transaction(async (tx) => {
-      if (type === 'entree') {
+    // Ajustement d'inventaire (décision de Cap, 13 déc. 2026) : l'écart est
+    // SIGNÉ (compté − système). Un comptage supérieur au système augmente
+    // le stock ; inférieur, il le diminue. L'ancien code appliquait -qte à
+    // tout ajustement : un écart positif diminuait le stock à tort.
+    // Sans quantité comptée, `quantite` signée ou la cause « écart positif »
+    // donne le sens ; à défaut, comportement historique (diminution).
+    let ecartSigne = null;
+    let causeEcart = null;
+    if (type === 'ajustement') {
+      const comptee = req.body.quantiteComptee;
+      if (comptee !== undefined && comptee !== null && comptee !== '' && Number.isFinite(Number(comptee))) {
+        if (Number(comptee) < 0) {
+          return res.status(400).json({ success: false, error: 'La quantité comptée ne peut pas être négative.' });
+        }
+        ecartSigne = calculerEcartComptage(productSnapshot.quantite, comptee);
+      } else if (Number.isFinite(Number(req.body.ecart)) && req.body.ecart !== undefined && req.body.ecart !== null && req.body.ecart !== '') {
+        ecartSigne = Number(req.body.ecart);
+      } else {
+        const qteBrute = parseFloat(quantite);
+        ecartSigne = String(req.body.cause || '').toLowerCase() === 'ecart_positif'
+          ? Math.abs(qteBrute)
+          : qteBrute;
+        if (ecartSigne > 0 && String(req.body.cause || '').toLowerCase() !== 'ecart_positif' && req.body.sens !== 'positif') {
+          // Ancien appel sans comptage ni sens : quantité = diminution.
+          ecartSigne = -Math.abs(qteBrute);
+        }
+      }
+      if (!Number.isFinite(ecartSigne) || ecartSigne === 0) {
+        return res.status(400).json({ success: false, error: 'Aucun écart d’inventaire : la quantité comptée est égale au stock système, rien à ajuster ni à comptabiliser.' });
+      }
+      if (ecartSigne < 0 && Math.abs(ecartSigne) > Number(productSnapshot.quantite || 0)) {
+        return res.status(400).json({ success: false, error: 'L’écart négatif dépasse le stock système : vérifiez la quantité comptée.' });
+      }
+      causeEcart = normaliserCauseEcart(req.body.cause, ecartSigne);
+    }
+    // Règle de Cap (13 déc. 2026) : le stock ne peut jamais être négatif.
+    // Toute quantité d'entrée/sortie/transfert doit être strictement
+    // positive, et une sortie ne peut pas dépasser le stock disponible.
+    if (!['entree', 'sortie', 'transfert', 'ajustement'].includes(type)) {
+      return res.status(400).json({ success: false, error: 'Type de mouvement invalide : entree, sortie, transfert ou ajustement.' });
+    }
+    if (type !== 'ajustement' && (!Number.isFinite(parseFloat(quantite)) || parseFloat(quantite) <= 0)) {
+      return res.status(400).json({ success: false, error: 'La quantité du mouvement doit être strictement positive : une quantité négative ou nulle est refusée.' });
+    }
+    if (type === 'sortie' && parseFloat(quantite) > Number(productSnapshot.quantite || 0)) {
+      return res.status(409).json({ success: false, error: `Stock insuffisant pour ${productSnapshot.nom} : ${productSnapshot.quantite || 0} disponible(s), sortie de ${quantite} refusée. Le stock ne peut pas devenir négatif.` });
+    }
+    const qte = type === 'ajustement' ? Math.abs(ecartSigne) : parseFloat(quantite);
+    // Valorisation de l'écart au coût moyen pondéré du produit (repli sur
+    // le prix saisi si le produit n'a pas encore de coût moyen).
+    const coutUnitaireEcart = Number(productSnapshot.coutMoyen || 0) > 0
+      ? Number(productSnapshot.coutMoyen)
+      : (prix || 0);
+
+    const resultat = await db.transaction(async (tx) => {
+      if (type === 'entree' || (type === 'ajustement' && ecartSigne > 0)) {
         await ensureOpeningValuationLayer(tx, {
           entrepriseId: entId,
           produitId: prodId,
@@ -356,9 +409,6 @@ router.post('/mouvements', async (req, res) => {
         });
       }
 
-      // Lot du 4 déc. 2026 : un ajustement référence toujours un vrai
-      // inventaire tournant (son numéro INV-AAAA-000NNN). Une référence
-      // absente ou factice (`INV-<timestamp>`) crée l'inventaire en base.
       if (type === 'ajustement') {
         reference = await referenceAjustement(tx, {
           entrepriseId: entId,
@@ -371,12 +421,11 @@ router.post('/mouvements', async (req, res) => {
         });
       }
 
-      // Prix unitaire affiché au journal : pour une entrée manuelle sans prix
-      // saisi, on retombe sur le coût moyen du produit (même valeur que la
-      // couche de valorisation créée ci-dessous).
-      const prixMouvement = type === 'entree'
-        ? ((prix ?? Number(productSnapshot.coutMoyen || 0)) || null)
-        : prix;
+      const prixMouvement = type === 'ajustement'
+        ? (coutUnitaireEcart || null)
+        : type === 'entree'
+          ? ((prix ?? Number(productSnapshot.coutMoyen || 0)) || null)
+          : prix;
 
       const [createdMovement] = await tx.insert(mouvementsStock).values({
         entrepriseId: entId,
@@ -386,17 +435,19 @@ router.post('/mouvements', async (req, res) => {
         quantite: qte,
         prixUnitaire: prixMouvement,
         reference,
+        notes: type === 'ajustement'
+          ? `Ajustement d’inventaire — ${causeEcart.label} — écart ${ecartSigne > 0 ? '+' : ''}${ecartSigne}${req.body.notes ? ` — ${req.body.notes}` : ''}`
+          : (req.body.notes || null),
         userId: req.user?.id || null,
       }).returning();
 
-      if (type === 'entree') {
-        const unitCost = prix ?? Number(productSnapshot.coutMoyen || 0);
+      if (type === 'entree' || (type === 'ajustement' && ecartSigne > 0)) {
         await createStockValuationLayer(tx, {
           entrepriseId: entId,
           produitId: prodId,
           mouvementId: createdMovement.id,
           quantity: qte,
-          unitCost,
+          unitCost: type === 'ajustement' ? coutUnitaireEcart : (prix ?? Number(productSnapshot.coutMoyen || 0)),
           productSnapshot,
           ensureOpening: false,
         });
@@ -406,8 +457,7 @@ router.post('/mouvements', async (req, res) => {
           produitId: prodId,
           quantity: qte,
         });
-        // Sortie / ajustement sans prix saisi : le CMV unitaire consommé.
-        if (prix == null && costing?.coutConsomme > 0 && qte > 0) {
+        if (type !== 'ajustement' && prix == null && costing?.coutConsomme > 0 && qte > 0) {
           await tx.update(mouvementsStock).set({
             prixUnitaire: (costing.coutConsomme / qte).toFixed(4),
           }).where(eq(mouvementsStock.id, createdMovement.id));
@@ -420,12 +470,12 @@ router.post('/mouvements', async (req, res) => {
           eq(stockParEntrepot.produitId, prodId),
           eq(stockParEntrepot.entrepotId, parseInt(entrepotId))
         )).for('update').limit(1);
-        const quantityChange = type === 'entree' ? qte : -qte;
+        const quantityChange = type === 'ajustement' ? ecartSigne : (type === 'entree' ? qte : -qte);
 
         if (currentStock) {
           await tx.update(stockParEntrepot).set({
-            quantitePresente: Number(currentStock.quantitePresente || 0) + quantityChange,
-            quantiteDisponible: Number(currentStock.quantiteDisponible || 0) + quantityChange,
+            quantitePresente: Math.max(0, Number(currentStock.quantitePresente || 0) + quantityChange),
+            quantiteDisponible: Math.max(0, Number(currentStock.quantiteDisponible || 0) + quantityChange),
             updatedAt: new Date()
           }).where(and(
             eq(stockParEntrepot.id, currentStock.id),
@@ -436,8 +486,8 @@ router.post('/mouvements', async (req, res) => {
             entrepriseId: entId,
             produitId: prodId,
             entrepotId: parseInt(entrepotId),
-            quantitePresente: type === 'entree' ? qte : 0,
-            quantiteDisponible: type === 'entree' ? qte : 0
+            quantitePresente: Math.max(0, quantityChange),
+            quantiteDisponible: Math.max(0, quantityChange)
           });
         }
 
@@ -450,27 +500,56 @@ router.post('/mouvements', async (req, res) => {
         ));
       }
 
-      return [createdMovement];
+      // Écriture OD de l'écart, dans la même transaction : le comptable
+      // choisit le compte selon la cause (bris, vol, perte…), aucun code
+      // bloqué. Écart négatif : débit compte choisi / crédit stock ;
+      // écart positif : débit stock / crédit compte choisi.
+      let ecritureOD = null;
+      if (type === 'ajustement') {
+        ecritureOD = await creerEcritureODajustementInventaire(tx, {
+          entrepriseId: entId,
+          produit: productSnapshot,
+          ecart: ecartSigne,
+          coutUnitaire: coutUnitaireEcart,
+          cause: causeEcart.key,
+          compteContrepartieId: req.body.compteContrepartieId || null,
+          compteContrepartieNumero: req.body.compteContrepartieNumero || null,
+          reference,
+          userId: req.user?.id || null,
+        });
+      }
+
+      return { movement: createdMovement, ecritureOD };
     });
 
     if (type !== 'transfert') {
       await checkStockAlerts(entId, prodId, parseInt(entrepotId));
     }
 
-    // Audit log
     const auditInfo = extractAuditInfo(req);
     await logAudit({
       ...auditInfo,
       action: 'CREATE',
       table: 'mouvements_stock',
-      recordId: movement.id,
-      nouvelleValeur: movement,
-      description: `Mouvement stock ${type}: ${quantite} unités (ref: ${reference || 'N/A'})`
+      recordId: resultat.movement.id,
+      nouvelleValeur: resultat.movement,
+      description: type === 'ajustement'
+        ? `Ajustement inventaire ${causeEcart.label}: écart ${ecartSigne} (ref: ${reference || 'N/A'}${resultat.ecritureOD ? `, OD ${resultat.ecritureOD.numeroEcriture}` : ', sans OD (coût nul)'})`
+        : `Mouvement stock ${type}: ${quantite} unités (ref: ${reference || 'N/A'})`
     });
 
-    res.json(movement);
+    res.json({
+      ...resultat.movement,
+      ...(type === 'ajustement' ? {
+        ecart: ecartSigne,
+        cause: causeEcart.key,
+        causeLabel: causeEcart.label,
+        ecritureOD: resultat.ecritureOD,
+      } : {}),
+    });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    markClosedFiscalPeriodConflict(error);
+    res.status(error.status || error.statusCode || 500).json({ success: false, error: error.message });
   }
 });
 
@@ -642,7 +721,7 @@ router.post('/receptions', async (req, res) => {
       const inputUnit = String(ligne.uniteSaisie || product.uniteMesure || 'pièce');
       if (!Number.isFinite(quantityInput) || quantityInput <= 0 ||
           !Number.isFinite(unitPriceInput) || unitPriceInput < 0) {
-        return res.status(400).json({ error: 'Quantité ou prix estimé invalide.' });
+        return res.status(400).json({ error: 'Quantité reçue invalide : elle doit être strictement positive (quantité négative ou nulle refusée, le stock ne peut pas devenir négatif), et le prix estimé ne peut pas être négatif.' });
       }
       try {
         lignesNormalisees.push({

@@ -15,6 +15,7 @@ import {
 import { createEcritureOuvertureStock } from '../services/comptabiliteService.js';
 import { referenceAjustement, resolveEntrepotId } from '../services/stockMovement.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
+import { creerEcritureODajustementInventaire, normaliserCauseEcart } from '../services/stockAdjustmentAccounting.js';
 
 const router = express.Router();
 
@@ -486,7 +487,7 @@ router.put('/:id', async (req, res) => {
     res.json({
       success: true,
       message: 'Produit mis à jour avec succès',
-      data: updatedProduit[0],
+      data: updatedProduit,
     });
   } catch (error) {
     console.error('Erreur PUT /api/produits/:id:', error);
@@ -583,7 +584,7 @@ router.delete('/:id', async (req, res) => {
 router.post('/:id/ajuster-stock', async (req, res) => {
   try {
     const { id } = req.params;
-    const { quantite, type, motif, entrepotId, quantiteComptee } = req.body;
+    const { quantite, type, motif, entrepotId, quantiteComptee, cause, compteContrepartieId, compteContrepartieNumero } = req.body;
 
     // Validation
     if (!quantite || isNaN(quantite) || quantite === 0) {
@@ -593,6 +594,20 @@ router.post('/:id/ajuster-stock', async (req, res) => {
       });
     }
 
+    // Règle de Cap (13 déc. 2026) : stock jamais négatif, quantités
+    // d'entrée/sortie strictement positives, comptage >= 0.
+    if ((type === 'entree' || type === 'sortie') && Number(quantite) <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'La quantité doit être strictement positive : une quantité négative ou nulle est refusée.',
+      });
+    }
+    if (quantiteComptee !== undefined && quantiteComptee !== null && quantiteComptee !== '' && Number(quantiteComptee) < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'La quantité comptée ne peut pas être négative : le stock ne peut pas passer sous zéro.',
+      });
+    }
     if (!type || !['entree', 'sortie', 'ajustement'].includes(type)) {
       return res.status(400).json({
         success: false,
@@ -614,7 +629,7 @@ router.post('/:id/ajuster-stock', async (req, res) => {
         nouvelleQuantite -= Math.abs(Number(quantite));
       }
       if (nouvelleQuantite < 0) {
-        throw Object.assign(new Error('Le stock ne peut pas être négatif'), { status: 400 });
+        throw Object.assign(new Error(`Stock insuffisant pour ${product.nom} : ${product.quantite || 0} disponible(s). Le stock ne peut pas devenir négatif.`), { status: 409 });
       }
       const stockDelta = nouvelleQuantite - parseFloat(product.quantite || 0);
       if (stockDelta > 0) {
@@ -707,7 +722,23 @@ router.post('/:id/ajuster-stock', async (req, res) => {
         executor: tx,
         required: true
       });
-      return updated;
+      // Ajustement d'inventaire : écriture OD de l'écart (décision de Cap,
+      // 13 déc. 2026), compte choisi par le comptable selon la cause.
+      let ecritureOD = null;
+      if (type === 'ajustement' && stockDelta !== 0) {
+        ecritureOD = await creerEcritureODajustementInventaire(tx, {
+          entrepriseId: req.entrepriseId,
+          produit: product,
+          ecart: stockDelta,
+          coutUnitaire: Number(product.coutMoyen || 0),
+          cause: cause || motif,
+          compteContrepartieId: compteContrepartieId || null,
+          compteContrepartieNumero: compteContrepartieNumero || null,
+          reference: referenceMouvement,
+          userId: req.user.id,
+        });
+      }
+      return { updated, ecritureOD, ecart: type === 'ajustement' ? stockDelta : null };
     });
     if (!updatedProduit) {
       return res.status(404).json({ success: false, message: 'Produit non trouvé' });
@@ -716,7 +747,9 @@ router.post('/:id/ajuster-stock', async (req, res) => {
     res.json({
       success: true,
       message: 'Stock ajusté avec succès',
-      data: updatedProduit,
+      data: updatedProduit.updated,
+      ecart: updatedProduit.ecart,
+      ecritureOD: updatedProduit.ecritureOD,
     });
   } catch (error) {
     console.error('Erreur POST /api/produits/:id/ajuster-stock:', error);

@@ -222,7 +222,7 @@ router.post('/', async (req, res) => {
       for (const item of items) {
         const quantiteRecue = Number(item.quantiteRecue);
         if (!Number.isFinite(quantiteRecue) || quantiteRecue < 0) {
-          throw Object.assign(new Error('Une quantité reçue est invalide.'), { status: 400 });
+          throw Object.assign(new Error('Quantité reçue invalide : elle doit être positive. Une quantité négative est refusée, le stock ne peut pas devenir négatif.'), { status: 400 });
         }
         if (quantiteRecue === 0) continue;
         const [commandeItem] = await tx.select().from(commandesAchatItems).where(and(

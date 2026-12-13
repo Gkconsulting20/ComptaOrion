@@ -11,6 +11,27 @@ import ReportPageHeader from '../components/ReportPageHeader';
 import { convertPriceFromBase, getMeasurementUnitOptions, isMassUnit } from '../utils/measurementUnits';
 import { readPendingStockReport } from '../utils/pendingStockReport.js';
 
+// Causes d'écart d'inventaire (décision de Cap, 13 déc. 2026) : le comptable
+// choisit la cause et le compte de contrepartie de l'écriture OD ; les
+// comptes SYSCOHADA proposés sont des défauts, toujours modifiables.
+const CAUSES_ECART = [
+  { value: 'bris', label: 'Bris / casse', defautNegatif: '658', defautPositif: '758' },
+  { value: 'vol', label: 'Vol / disparition', defautNegatif: '658', defautPositif: '758' },
+  { value: 'perte', label: 'Perte / détérioration', defautNegatif: '6031', defautPositif: '758' },
+  { value: 'ecart_negatif', label: 'Écart négatif inexpliqué', defautNegatif: '6031', defautPositif: '758' },
+  { value: 'ecart_positif', label: 'Écart positif (surplus)', defautNegatif: '6031', defautPositif: '758' },
+  { value: 'autre', label: 'Autre cause', defautNegatif: '6031', defautPositif: '758' },
+];
+
+function compteDefautEcart(comptes, cause, ecart) {
+  const def = CAUSES_ECART.find((c) => c.value === cause) || CAUSES_ECART[2];
+  const numero = ecart > 0 ? def.defautPositif : def.defautNegatif;
+  return (comptes || []).find((c) => String(c.numero) === numero)
+    || (comptes || []).find((c) => String(c.numero).startsWith(numero))
+    || null;
+}
+
+
 function NonFactureTab({ fournisseurs, produits }) {
   const [subTab, setSubTab] = useState('stock');
   const [stockPending, setStockPending] = useState({ items: [], totaux: {}, parFournisseur: [] });
@@ -528,7 +549,8 @@ export function StockInventaire() {
     entrepots: [],
     receptions: [],
     fournisseurs: [],
-    commandes: []
+    commandes: [],
+    comptes: []
   });
   
   const [modal, setModal] = useState({ open: false, type: null, item: null });
@@ -586,14 +608,15 @@ export function StockInventaire() {
   useEffect(() => {
     const load = async () => {
       try {
-        const [p, c, e, r, f, cmd, capabilities] = await Promise.all([
+        const [p, c, e, r, f, cmd, capabilities, comptesRes] = await Promise.all([
           api.get('/produits').catch(() => ({ data: { data: [] } })),
           api.get('/stock/categories').catch(() => ({ data: [] })),
           api.get('/stock/entrepots').catch(() => ({ data: [] })),
           api.get('/stock/receptions').catch(() => ({ data: [] })),
           api.get('/fournisseurs').catch(() => ({ data: { data: [] } })),
           api.get('/commandes-achat').catch(() => ({ data: { data: [] } })),
-          api.get('/produits/capacites').catch(() => ({ automaticCosting: false }))
+          api.get('/produits/capacites').catch(() => ({ automaticCosting: false })),
+          api.get('/comptabilite/comptes').catch(() => [])
         ]);
         setAutomaticCosting(readAutomaticCosting(capabilities));
         setData({
@@ -602,7 +625,8 @@ export function StockInventaire() {
           entrepots: readApiList(e),
           receptions: readApiList(r),
           fournisseurs: readApiList(f, 'data'),
-          commandes: readApiList(cmd, 'data')
+          commandes: readApiList(cmd, 'data'),
+          comptes: readApiList(comptesRes)
         });
       } catch (err) {
         console.error('Load error:', err);
@@ -657,7 +681,7 @@ export function StockInventaire() {
     } else if (type === 'entrepot') {
       setForm(item || { nom: '', adresse: '', responsable: '' });
     } else if (type === 'inventaire') {
-      setForm({ produitId: null, entrepotId: '', quantiteComptee: 0, notes: '' });
+      setForm({ produitId: null, entrepotId: '', quantiteComptee: 0, notes: '', cause: 'perte', compteContrepartieId: '' });
     } else if (type === 'reception') {
       setForm({ 
         fournisseurId: '', 
@@ -805,21 +829,31 @@ export function StockInventaire() {
         if (!form.entrepotId) return alert('Veuillez sélectionner un entrepôt. Créez-en un dans Paramètres → Entrepôts si nécessaire.');
         
         const ecart = parseFloat(form.quantiteComptee) - parseFloat(produit.quantite || 0);
-        if (ecart !== 0) {
-          // Lot du 4 déc. 2026 : le backend crée un vrai inventaire tournant
-          // et utilise son numéro comme référence — plus de référence
-          // factice INV-<timestamp>. La quantité comptée est transmise.
-          await api.post('/stock/mouvements', {
+        if (ecart === 0) {
+          alert('Aucun écart : la quantité comptée est égale au stock système, rien à ajuster ni à comptabiliser.');
+        } else {
+          // Le backend crée l'inventaire tournant (référence INV-…) et
+          // l'écriture OD de l'écart : cause et compte de contrepartie
+          // choisis par le comptable (bris, vol, perte…), défaut SYSCOHADA
+          // proposé mais modifiable.
+          const compteChoisi = form.compteContrepartieId
+            || compteDefautEcart(data.comptes, form.cause || 'perte', ecart)?.id;
+          const resultat = await api.post('/stock/mouvements', {
             produitId: form.produitId,
             entrepotId: parseInt(form.entrepotId),
             type: 'ajustement',
             quantite: Math.abs(ecart),
-            prixUnitaire: produit.prixAchat || 0,
             quantiteComptee: parseFloat(form.quantiteComptee),
-            notes: `Inventaire: ${form.notes || 'Ajustement'}`
+            cause: form.cause || 'perte',
+            compteContrepartieId: compteChoisi ? parseInt(compteChoisi) : undefined,
+            notes: form.notes || undefined
           });
           await reload('produits');
           await reload('mouvements');
+          const od = resultat?.ecritureOD;
+          alert(od
+            ? `Comptage enregistré : écart ${ecart > 0 ? '+' : ''}${ecart}. Écriture OD ${od.numeroEcriture} — ${od.montant.toLocaleString('fr-FR')} FCFA (${ecart < 0 ? `débit ${od.compteContrepartie.numero} / crédit ${od.compteStock.numero}` : `débit ${od.compteStock.numero} / crédit ${od.compteContrepartie.numero}`}).`
+            : `Comptage enregistré : écart ${ecart > 0 ? '+' : ''}${ecart}. Aucune écriture OD (produit sans coût moyen).`);
         }
       } else if (type === 'reception') {
         const lignesValides = form.lignes.filter(l => l.produitId && parseFloat(l.quantiteRecue) > 0);
@@ -1237,7 +1271,7 @@ export function StockInventaire() {
         <div>
           <h3>📋 Inventaires Tournants</h3>
           <p style={{ color: '#7f8c8d', marginBottom: '15px' }}>
-            Enregistrez les comptages physiques. Chaque comptage compare la quantité en stock (système) à la quantité réellement comptée : l'écart crée un mouvement d'ajustement, visible dans l'onglet Journal avec la référence du comptage (INV-…).
+            Enregistrez les comptages physiques. Chaque comptage compare la quantité en stock (système) à la quantité réellement comptée : l'écart crée un mouvement d'ajustement et une écriture OD (cause et compte choisis par le comptable : bris, vol, perte…), visibles dans l'onglet Journal avec la référence du comptage (INV-…).
           </p>
           <Button onClick={() => openModal('inventaire')}>📝 Nouveau Comptage</Button>
           {inventairesLoading && <div style={{ padding: '20px', textAlign: 'center' }}>Chargement...</div>}
@@ -1597,6 +1631,34 @@ export function StockInventaire() {
                 options={[{ value: '', label: '-- Sélectionner --' }, ...data.produits.map(p => ({ value: p.id, label: `${p.reference} - ${p.nom} (Stock: ${p.quantite || 0})` }))]}
                 required />
               <FormField label="Quantité Comptée" type="number" value={form.quantiteComptee || 0} onChange={(e) => setForm({...form, quantiteComptee: parseFloat(e.target.value) || 0})} required />
+              <FormField label="Cause de l'écart" type="select" value={form.cause || 'perte'}
+                onChange={(e) => setForm({...form, cause: e.target.value, compteContrepartieId: ''})}
+                options={CAUSES_ECART.map((c) => ({ value: c.value, label: c.label }))} />
+              {(() => {
+                const produitSel = data.produits.find((p) => p.id === parseInt(form.produitId));
+                const ecartApercu = produitSel ? (parseFloat(form.quantiteComptee) || 0) - parseFloat(produitSel.quantite || 0) : 0;
+                const compteDefaut = compteDefautEcart(data.comptes, form.cause || 'perte', ecartApercu);
+                const montantApercu = Math.abs(ecartApercu) * Number(produitSel?.coutMoyen || 0);
+                return (
+                  <>
+                    <FormField label={ecartApercu > 0 ? 'Compte à créditer (écriture OD)' : 'Compte à débiter (écriture OD)'} type="select"
+                      value={form.compteContrepartieId || compteDefaut?.id || ''}
+                      onChange={(e) => setForm({...form, compteContrepartieId: e.target.value})}
+                      options={data.comptes.filter((c) => c.actif !== false).map((c) => ({
+                        value: c.id,
+                        label: `${c.numero} — ${c.nom}${compteDefaut && c.id === compteDefaut.id ? ' (défaut proposé)' : ''}`,
+                      }))} />
+                    {produitSel && ecartApercu !== 0 && (
+                      <div style={{ padding: '12px', backgroundColor: '#eef4fb', borderRadius: '8px', marginBottom: '15px', fontSize: '14px' }}>
+                        Écart <strong>{ecartApercu > 0 ? '+' : ''}{ecartApercu}</strong> × coût moyen {Number(produitSel.coutMoyen || 0).toLocaleString('fr-FR')} FCFA
+                        = <strong>{montantApercu.toLocaleString('fr-FR')} FCFA</strong> en écriture OD
+                        {ecartApercu < 0 ? ' (débit du compte choisi / crédit du compte de stock)' : ' (débit du compte de stock / crédit du compte choisi)'}.
+                        Le compte proposé est modifiable : aucun code n'est imposé.
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <FormField label="Notes" type="textarea" value={form.notes || ''} onChange={(e) => setForm({...form, notes: e.target.value})} />
             </>
           )}

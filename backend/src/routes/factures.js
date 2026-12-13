@@ -779,7 +779,7 @@ router.put('/:id', async (req, res) => {
             )).for('update').limit(1);
             if (!product) throw Object.assign(new Error(`Produit ${item.produitId} introuvable.`), { status: 409 });
             if (Number(product.quantite || 0) + 0.001 < quantity) {
-              throw Object.assign(new Error(`Stock insuffisant pour le produit ${product.nom}.`), { status: 409 });
+              throw Object.assign(new Error(`Stock insuffisant pour le produit ${product.nom} : ${product.quantite || 0} disponible(s), ${quantity} demandé(s). Vente refusée, le stock ne peut pas devenir négatif.`), { status: 409 });
             }
 
             const costing = await consumeStockValuation(tx, {
