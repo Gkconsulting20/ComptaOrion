@@ -943,6 +943,7 @@ export function ModuleComptabilite() {
       };
       if (query.dateDebut) params.dateDebut = query.dateDebut;
       if (query.dateFin) params.dateFin = query.dateFin;
+      if (query.excludeClosure) params.excludeClosure = '1';
       const response = await api.get('/comptabilite/rapports/drill-down', params);
       setDrillModal({
         open: true,
@@ -988,7 +989,8 @@ export function ModuleComptabilite() {
       dateFin: options.dateFin || null,
       signFactor: options.signFactor === -1 ? -1 : 1,
       reportAmount: Number.isFinite(Number(options.reportAmount)) ? Number(options.reportAmount) : null,
-      metricLabel: options.metricLabel || ''
+      metricLabel: options.metricLabel || '',
+      excludeClosure: options.excludeClosure === true
     };
     requestReportDrillDown(query, title, 1);
   };
@@ -2567,7 +2569,7 @@ export function ModuleComptabilite() {
                             <span>{c.compte}</span>
                             {renderDrillableAmount(c.montant, [c], `${c.compte} - ${c.nom}`, {
                               dateDebut: periode.dateDebut,
-                              dateFin: periode.dateFin,
+                              dateFin: periode.dateFin, excludeClosure: true,
                               signFactor: -1,
                               metricLabel: 'Produit'
                             })}
@@ -2586,7 +2588,7 @@ export function ModuleComptabilite() {
                             <span>{c.compte}</span>
                             {renderDrillableAmount(c.montant, [c], `${c.compte} - ${c.nom}`, {
                               dateDebut: periode.dateDebut,
-                              dateFin: periode.dateFin,
+                              dateFin: periode.dateFin, excludeClosure: true,
                               signFactor: -1,
                               metricLabel: 'Produit financier'
                             })}
@@ -2604,7 +2606,7 @@ export function ModuleComptabilite() {
                             ...(rapportModal.data.produits?.exceptionnels || [])
                           ],
                           'Total produits',
-                          { dateDebut: periode.dateDebut, dateFin: periode.dateFin, signFactor: -1, metricLabel: 'Total produits', linkColor: '#fff' }
+                          { dateDebut: periode.dateDebut, dateFin: periode.dateFin, excludeClosure: true, signFactor: -1, metricLabel: 'Total produits', linkColor: '#fff' }
                         )}
                       </div>
                     </div>
@@ -2624,7 +2626,7 @@ export function ModuleComptabilite() {
                             <span>{c.compte}</span>
                             {renderDrillableAmount(c.montant, [c], `${c.compte} - ${c.nom}`, {
                               dateDebut: periode.dateDebut,
-                              dateFin: periode.dateFin,
+                              dateFin: periode.dateFin, excludeClosure: true,
                               signFactor: 1,
                               metricLabel: 'Charge'
                             })}
@@ -2643,7 +2645,7 @@ export function ModuleComptabilite() {
                             <span>{c.compte}</span>
                             {renderDrillableAmount(c.montant, [c], `${c.compte} - ${c.nom}`, {
                               dateDebut: periode.dateDebut,
-                              dateFin: periode.dateFin,
+                              dateFin: periode.dateFin, excludeClosure: true,
                               signFactor: 1,
                               metricLabel: 'Charge financière'
                             })}
@@ -2661,7 +2663,7 @@ export function ModuleComptabilite() {
                             ...(rapportModal.data.charges?.exceptionnelles || [])
                           ],
                           'Total charges',
-                          { dateDebut: periode.dateDebut, dateFin: periode.dateFin, signFactor: 1, metricLabel: 'Total charges', linkColor: '#fff' }
+                          { dateDebut: periode.dateDebut, dateFin: periode.dateFin, excludeClosure: true, signFactor: 1, metricLabel: 'Total charges', linkColor: '#fff' }
                         )}
                       </div>
                     </div>
@@ -2677,7 +2679,7 @@ export function ModuleComptabilite() {
                             rapportModal.data.resultatExploitation || 0,
                             [...(rapportModal.data.produits?.exploitation || []), ...(rapportModal.data.charges?.exploitation || [])],
                             'Résultat exploitation',
-                            { dateDebut: periode.dateDebut, dateFin: periode.dateFin, signFactor: -1, metricLabel: 'Résultat exploitation' }
+                            { dateDebut: periode.dateDebut, dateFin: periode.dateFin, excludeClosure: true, signFactor: -1, metricLabel: 'Résultat exploitation' }
                           )}
                         </div>
                       </div>
@@ -2688,7 +2690,7 @@ export function ModuleComptabilite() {
                             rapportModal.data.resultatFinancier || 0,
                             [...(rapportModal.data.produits?.financiers || []), ...(rapportModal.data.charges?.financieres || [])],
                             'Résultat financier',
-                            { dateDebut: periode.dateDebut, dateFin: periode.dateFin, signFactor: -1, metricLabel: 'Résultat financier' }
+                            { dateDebut: periode.dateDebut, dateFin: periode.dateFin, excludeClosure: true, signFactor: -1, metricLabel: 'Résultat financier' }
                           )}
                         </div>
                       </div>
@@ -2706,7 +2708,7 @@ export function ModuleComptabilite() {
                               ...(rapportModal.data.charges?.exceptionnelles || [])
                             ],
                             'Résultat net',
-                            { dateDebut: periode.dateDebut, dateFin: periode.dateFin, signFactor: -1, metricLabel: 'Résultat net' }
+                            { dateDebut: periode.dateDebut, dateFin: periode.dateFin, excludeClosure: true, signFactor: -1, metricLabel: 'Résultat net' }
                           )}
                         </div>
                         <div style={{ fontSize: '12px', marginTop: '5px' }}>

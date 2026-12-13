@@ -83,7 +83,7 @@ test('les prix du guide restent alignés sur les deux forfaits de l’offre', ()
 });
 
 test('le guide décrit la comptabilité SYSCOHADA, les journaux et le parcours vente', () => {
-  assert.match(guide, /Plan comptable SYSCOHADA complet \(267 comptes\)/);
+  assert.match(guide, /Plan comptable SYSCOHADA complet \(266 comptes\)/);
   assert.match(guide, /Les comptes sont configurés par l’entreprise, jamais imposés/);
   assert.match(guide, /Journaux, écritures, grand livre, balance, états financiers/);
   assert.match(guide, /Devis, factures, bons de livraison, règlements/);

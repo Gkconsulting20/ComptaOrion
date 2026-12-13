@@ -2787,7 +2787,7 @@ export function GestionFournisseurs() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '15px' }}>
                 {(() => {
                   const fournisseursAvecFacturesImpayees = data.fournisseurs.filter(f => 
-                    data.factures.some(fact => fact.fournisseurId == f.id && fact.statut !== 'payee')
+                    data.factures.some(fact => fact.fournisseurId == f.id && !['brouillon', 'payee', 'annulee'].includes(fact.statut))
                   );
                   return (
                     <FormField label="1️⃣ Sélectionner le Fournisseur (avec factures impayées)" name="fournisseurId" type="select" value={form.fournisseurId}
@@ -2807,7 +2807,7 @@ export function GestionFournisseurs() {
                       options={[
                         { value: '', label: fournisseursAvecFacturesImpayees.length > 0 ? '-- Choisir un fournisseur --' : '-- Aucun fournisseur avec facture impayée --' },
                         ...fournisseursAvecFacturesImpayees.map(f => {
-                          const facturesImpayees = data.factures.filter(fact => fact.fournisseurId == f.id && fact.statut !== 'payee');
+                          const facturesImpayees = data.factures.filter(fact => fact.fournisseurId == f.id && !['brouillon', 'payee', 'annulee'].includes(fact.statut));
                           const montantTotal = facturesImpayees.reduce((sum, fact) => sum + parseFloat(fact.montantTotal || fact.montantHT || 0), 0);
                           return { 
                             value: f.id, 
@@ -2822,12 +2822,12 @@ export function GestionFournisseurs() {
                   <FormField label="2️⃣ Sélectionner la Facture à Payer" name="factureId" type="select" value={form.factureId}
                     onChange={(e) => {
                       const facture = data.factures
-                        .filter(f => f.fournisseurId == form.fournisseurId && f.statut !== 'payee')
+                        .filter(f => f.fournisseurId == form.fournisseurId && !['brouillon', 'payee', 'annulee'].includes(f.statut))
                         .find(f => f.id === e.target.value);
                       setForm({...form, factureId: e.target.value, montant: facture?.montantTotal || facture?.montantHT || 0});
                     }}
                     options={data.factures
-                      .filter(f => f.fournisseurId == form.fournisseurId && f.statut !== 'payee')
+                      .filter(f => f.fournisseurId == form.fournisseurId && !['brouillon', 'payee', 'annulee'].includes(f.statut))
                       .sort((a, b) => new Date(a.dateFacture) - new Date(b.dateFacture))
                       .map(f => ({ 
                         value: f.id, 

@@ -16,7 +16,7 @@ import {
   comptesComptables,
   valorisationsStock,
 } from '../schema.js';
-import { eq, and, gte, lte, desc, sql, inArray, like, or, not } from 'drizzle-orm';
+import { eq, and, gt, gte, lte, desc, sql, inArray, like, or, not } from 'drizzle-orm';
 import {
   VALID_SALES_STATUSES,
   VALID_PURCHASE_STATUSES,
@@ -33,6 +33,7 @@ import {
 } from '../services/dashboardMetrics.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { getMappedAutomaticAccountIds } from '../services/comptabiliteService.js';
+import { findLatestActiveOpening, toDateOnly } from '../services/bilanService.js';
 
 // Lectures du grand livre : préfixes SYSCOHADA par défaut OU comptes
 // définis par l'entreprise en plan personnalisé (rôles automatiques).
@@ -346,7 +347,16 @@ async function getLedgerCashflow(entrepriseId, period) {
 async function getLedgerStockValue(entrepriseId, period) {
   const stockIds = await mappedIdsForRoles(entrepriseId, ['stock']);
   // Solde du compte 31 (stocks) à la fin de la période — un solde cumulé,
-  // pas un flux : on ne filtre que par la date de fin.
+  // pas un flux. Après une clôture, repartir de la dernière ouverture à
+  // nouveaux active (comme le bilan) : sinon le report à nouveau double
+  // le solde de l'exercice précédent.
+  const opening = await findLatestActiveOpening(db, Number(entrepriseId), period.effectiveEnd);
+  const openingCondition = opening
+    ? or(
+      eq(ecritures.id, opening.ecritureOuvertureId),
+      gt(ecritures.dateEcriture, toDateOnly(opening.dateEcriture)),
+    )
+    : undefined;
   const rows = await db.select({
     montant: sql`COALESCE(SUM(${lignesEcritures.debit} - ${lignesEcritures.credit}), 0)`,
     lignes: sql`COUNT(*)`,
@@ -364,6 +374,7 @@ async function getLedgerStockValue(entrepriseId, period) {
       eq(ecritures.valide, true),
       lte(ecritures.dateEcriture, period.effectiveEnd),
       prefixOrMappedIds(['31'], stockIds),
+      openingCondition,
     ));
   return { value: Number(rows[0]?.montant || 0), hasLines: Number(rows[0]?.lignes || 0) > 0 };
 }

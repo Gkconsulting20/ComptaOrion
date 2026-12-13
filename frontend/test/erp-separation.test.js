@@ -75,7 +75,7 @@ test('l’inscription publique propose uniquement l’essai gratuit et demande u
   assert.match(source, /Aucun forfait actif n’est disponible/);
   assert.match(source, /name="motDePasse"/);
   assert.match(source, /name="confirmationMotDePasse"/);
-  assert.match(source, /Les 30 jours commencent à la création de votre organisation/);
+  assert.match(source, /Les 30 jours commencent à la vérification de votre adresse e-mail/);
   assert.doesNotMatch(source, /methodePaiement|Procéder au Paiement/);
   assert.match(login, /window\.location\.assign\('\/inscription'\)/);
   assert.doesNotMatch(login, /fetch\('\/api\/auth\/register'/);

@@ -831,6 +831,17 @@ function FacturesClientTab() {
     }
   };
 
+  const handleValiderFacture = async (facture) => {
+    if (!confirm(`Valider la facture ${facture.numeroFacture} ? Le stock sortira et le coût des marchandises vendues sera comptabilisé.`)) return;
+    try {
+      await api.put(`/factures/${facture.id}`, { statut: 'envoyee' });
+      alert('Facture validée : elle peut maintenant être encaissée.');
+      loadData();
+    } catch (error) {
+      alert('Erreur: ' + error.message);
+    }
+  };
+
   // Envoi de la facture par e-mail (28 nov. 2026) : le webhook Make ne
   // transporte pas de pièce jointe — l'e-mail contient un lien sécurisé
   // de téléchargement (une seule facture, 30 jours) vers la page imprimable.
@@ -1037,9 +1048,14 @@ function FacturesClientTab() {
               </>
             )}
             {facture.statut === 'brouillon' && (
-              <Button size="small" variant="danger" onClick={() => handleAnnulerFacture(facture.id)}>
-                ❌ Annuler
-              </Button>
+              <>
+                <Button size="small" variant="success" onClick={() => handleValiderFacture(facture)}>
+                  ✅ Valider / envoyer
+                </Button>
+                <Button size="small" variant="danger" onClick={() => handleAnnulerFacture(facture.id)}>
+                  ❌ Annuler
+                </Button>
+              </>
             )}
           </div>
         )}
@@ -2162,7 +2178,7 @@ function PaiementsTab() {
   ];
 
   const facturesImpayees = facturesList
-    .filter(f => f.facture?.statut !== 'payee' && f.facture?.statut !== 'annulee')
+    .filter(f => !['brouillon', 'payee', 'annulee'].includes(f.facture?.statut))
     .map(f => ({ ...f.facture, client: f.client }));
 
   if (loading) return <p>Chargement...</p>;

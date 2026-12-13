@@ -19,8 +19,8 @@ export const ACCOUNTING_ACCOUNT_ROLES = [
   { key: 'sales', label: 'Ventes', defaultNumber: '701' },
   { key: 'vat_deductible', label: 'TVA déductible', defaultNumber: '445' },
   { key: 'vat_collected', label: 'TVA collectée', defaultNumber: '443' },
-  { key: 'cash_discount_granted', label: 'Escomptes accordés', defaultNumber: '673' },
-  { key: 'cash_discount_received', label: 'Escomptes obtenus', defaultNumber: '773' },
+  { key: 'cash_discount_granted', label: 'Escomptes accordés', defaultNumber: '665' },
+  { key: 'cash_discount_received', label: 'Escomptes obtenus', defaultNumber: '765' },
   { key: 'sales_returns', label: 'Retours et réductions sur ventes', defaultNumber: '709' },
   // Rôles optionnels (audit 11 déc. 2026, règle de Cap : l'utilisateur
   // définit ses codes, le logiciel ne bloque aucun code). Ils couvrent les

@@ -1035,16 +1035,16 @@ router.get('/rapports/etat-stocks', async (req, res) => {
     const result = await db.execute(sql`
       SELECT 
         p.id, p.reference, p.nom, p.unite_mesure, p.prix_achat, p.cout_moyen, p.prix_vente,
-        COALESCE(SUM(spe.quantite_presente), 0) as quantite_totale,
-        COALESCE(SUM(spe.quantite_disponible), 0) as quantite_disponible,
+        COALESCE(NULLIF(SUM(spe.quantite_presente), 0), p.quantite, 0) as quantite_totale,
+        COALESCE(NULLIF(SUM(spe.quantite_disponible), 0), p.quantite, 0) as quantite_disponible,
         COALESCE(SUM(spe.quantite_reservee), 0) as quantite_reservee,
-        COALESCE(SUM(spe.quantite_presente), 0) * COALESCE(p.cout_moyen, 0) as valeur_stock,
+        COALESCE(NULLIF(SUM(spe.quantite_presente), 0), p.quantite, 0) * COALESCE(p.cout_moyen, 0) as valeur_stock,
         c.nom as categorie_nom
       FROM produits p
-      LEFT JOIN stock_par_entrepot spe ON p.id = spe.produit_id
-      LEFT JOIN categories_stock c ON p.categorie_id = c.id
+      LEFT JOIN stock_par_entrepot spe ON p.id = spe.produit_id AND spe.entreprise_id = p.entreprise_id
+      LEFT JOIN categories_stock c ON p.categorie_id = c.id AND c.entreprise_id = p.entreprise_id
       WHERE p.entreprise_id = ${req.entrepriseId} AND p.actif = true
-      GROUP BY p.id, p.reference, p.nom, p.unite_mesure, p.prix_achat, p.cout_moyen, p.prix_vente, c.nom
+      GROUP BY p.id, p.reference, p.nom, p.unite_mesure, p.prix_achat, p.cout_moyen, p.prix_vente, p.quantite, c.nom
       ORDER BY p.nom
     `);
     

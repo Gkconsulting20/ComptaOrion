@@ -250,12 +250,11 @@ test('création de 2 démos consécutives, seed cohérent, purge dry-run', {
       assert.equal(comptes.length, 266, 'plan SYSCOHADA complet (266 comptes)');
       const comptesAuto = await schemaDb.select().from(databaseSchema.comptesAutomatiques)
         .where(eq(databaseSchema.comptesAutomatiques.entrepriseId, demo1.entreprise.id));
-      // 21 rôles sur 23 : 673 (escomptes accordés) et 773 (escomptes obtenus)
-      // n'existent pas dans le plan SYSCOHADA et sont ignorés (voir seed).
-      assert.equal(comptesAuto.length, 21, '21 comptes automatiques configurés (2 rôles d’escompte absents du plan)');
+      // Les 32 rôles ont un défaut SYSCOHADA (escomptes 665/765 inclus).
+      assert.equal(comptesAuto.length, 32, '32 comptes automatiques configurés');
       const rolesConfigures = new Set(comptesAuto.map((c) => c.roleKey));
-      assert.equal(rolesConfigures.has('cash_discount_granted'), false);
-      assert.equal(rolesConfigures.has('cash_discount_received'), false);
+      assert.equal(rolesConfigures.has('cash_discount_granted'), true);
+      assert.equal(rolesConfigures.has('cash_discount_received'), true);
       assert.equal(rolesConfigures.has('stock'), true);
       assert.equal(rolesConfigures.has('supplier'), true);
       assert.equal(rolesConfigures.has('customer'), true);
@@ -359,7 +358,7 @@ test('création de 2 démos consécutives, seed cohérent, purge dry-run', {
       // Clôture 2025 + bilan d'ouverture 2026 équilibré.
       assert.equal(seed.cloture.exercice, 2025, 'clôture exercice 2025');
       assert.equal(seed.cloture.typeResultat, 'benefice', 'exercice 2025 bénéficiaire');
-      assert.equal(seed.cloture.resultatNet, 84295.41, 'résultat net 2025 : 84 295,41');
+      assert.equal(seed.cloture.resultatNet, 599295.41, 'résultat net 2025 : 599 295,41 (associations +515 000 incluses)');
       assert.ok(seed.cloture.ecritureCloture, 'écriture de clôture créée');
       assert.ok(seed.cloture.ecritureOuverture, 'écriture d’ouverture 2026 créée');
       const [clotureRow] = await schemaDb.select().from(databaseSchema.cloturesExercices)

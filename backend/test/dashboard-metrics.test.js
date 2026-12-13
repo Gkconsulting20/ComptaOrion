@@ -39,11 +39,14 @@ test('calcule DSO/DPO à partir du solde moyen et du flux de période', () => {
 });
 
 test('calcule le DIO de la démo 2025 (stock moyen / CMV) et le CCC qui en découle', () => {
-  // Démo, exercice 2025 : stock d'ouverture 0, stock de clôture 917 595,41,
-  // CMV 3 623 650,86 sur 365 jours → DIO 46 jours ; CCC = 3 + 46 − 3 = 46.
-  assert.equal(calculateWorkingCapitalDays(0, 917595.41, 3623650.86, 365), 46);
-  assert.equal(calculateWorkingCapitalDays(0, 917595.41, null, 365), null);
-  assert.equal(calculateCashConversionCycle(3, 46, 3), 46);
+  // Démo, exercice 2025 : stock GL de clôture 2 407 595,41 (stock initial
+  // d'ouverture 1 490 000 daté du 1er janvier 2025 inclus), CMV
+  // 3 623 650,86 sur 365 jours. Le stock d'ouverture du tableau de bord
+  // est le solde de la veille du 1er janvier (0) → DIO 121 jours ;
+  // CCC = 3 + 121 − 3 = 121.
+  assert.equal(calculateWorkingCapitalDays(0, 2407595.41, 3623650.86, 365), 121);
+  assert.equal(calculateWorkingCapitalDays(0, 2407595.41, null, 365), null);
+  assert.equal(calculateCashConversionCycle(3, 121, 3), 121);
   assert.equal(calculateCashConversionCycle(3, null, 3), null);
 });
 

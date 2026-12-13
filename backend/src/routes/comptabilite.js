@@ -571,6 +571,7 @@ router.get('/rapports/resultat', async (req, res) => {
         AND e.valide = true
         AND le.entreprise_id = ${eId}
         AND cc.entreprise_id = ${eId}
+        AND COALESCE(e.numero_piece, '') NOT LIKE 'CLOTURE-%'
       ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
       ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
       GROUP BY le.compte_comptable_id
@@ -688,6 +689,11 @@ router.get('/rapports/drill-down', async (req, res) => {
     const accountIdsSql = sql.join(accountIds.map(id => sql`${id}`), sql`, `);
     const dateDebutFilter = dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``;
     const dateFinFilter = dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``;
+    // Compte de résultat d'un exercice clos : le détail doit exclure
+    // l'écriture technique de clôture, comme le rapport lui-même.
+    const closureFilter = req.query.excludeClosure === '1'
+      ? sql`AND COALESCE(e.numero_piece, '') NOT LIKE 'CLOTURE-%'`
+      : sql``;
 
     const mouvementsResult = await db.execute(sql`
       SELECT
@@ -714,6 +720,7 @@ router.get('/rapports/drill-down', async (req, res) => {
         AND le.compte_comptable_id IN (${accountIdsSql})
         ${dateDebutFilter}
         ${dateFinFilter}
+        ${closureFilter}
       ORDER BY e.date_ecriture, e.id, le.id
       LIMIT ${limit} OFFSET ${offset}
     `);
@@ -730,6 +737,7 @@ router.get('/rapports/drill-down', async (req, res) => {
         AND le.compte_comptable_id IN (${accountIdsSql})
         ${dateDebutFilter}
         ${dateFinFilter}
+        ${closureFilter}
     `);
     const totalsResult = await db.execute(sql`
       SELECT
@@ -745,6 +753,7 @@ router.get('/rapports/drill-down', async (req, res) => {
         AND le.compte_comptable_id IN (${accountIdsSql})
         ${dateDebutFilter}
         ${dateFinFilter}
+        ${closureFilter}
     `);
 
     const rows = mouvementsResult.rows || mouvementsResult || [];
@@ -1443,36 +1452,62 @@ router.get('/export/charte-comptes', async (req, res) => {
   }
 });
 
-// Export CSV des écritures
+// Export CSV des écritures (jointures explicites, isolation par session)
+function csvCell(value) {
+  const text = value == null ? '' : String(value);
+  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+async function sendEcrituresCsv(req, res) {
+  const { dateDebut, dateFin } = req.query;
+  const eId = Number(req.entrepriseId);
+  if (!Number.isSafeInteger(eId) || eId <= 0) {
+    return res.status(401).json({ error: 'Authentification requise' });
+  }
+  if ((dateDebut && !isISODate(dateDebut)) || (dateFin && !isISODate(dateFin)) ||
+      (dateDebut && dateFin && dateDebut > dateFin)) {
+    return res.status(400).json({ error: 'Période invalide' });
+  }
+  const result = await db.execute(sql`
+    SELECT e.date_ecriture AS date, COALESCE(j.code, '') AS journal,
+           COALESCE(e.numero_ecriture, '') AS numero_ecriture,
+           COALESCE(e.numero_piece, '') AS numero_piece,
+           COALESCE(le.libelle, e.libelle, '') AS libelle,
+           cc.numero AS compte_numero, cc.nom AS compte_nom,
+           COALESCE(le.debit, 0) AS debit, COALESCE(le.credit, 0) AS credit,
+           e.valide
+    FROM lignes_ecriture le
+    JOIN ecritures e ON e.id = le.ecriture_id
+    JOIN comptes_comptables cc ON cc.id = le.compte_comptable_id
+    LEFT JOIN journaux j ON j.id = e.journal_id AND j.entreprise_id = ${eId}
+    WHERE e.entreprise_id = ${eId}
+      AND le.entreprise_id = ${eId}
+      AND cc.entreprise_id = ${eId}
+      ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
+      ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
+    ORDER BY e.date_ecriture, e.id, le.id
+  `);
+  const rows = result.rows || result || [];
+  const csv = [
+    'Date;Journal;Numéro écriture;Numéro pièce;Libellé;Compte;Intitulé compte;Débit;Crédit;Validée',
+    ...rows.map(row => [
+      String(row.date || '').slice(0, 10), row.journal, row.numero_ecriture,
+      row.numero_piece, row.libelle, row.compte_numero, row.compte_nom,
+      Number(row.debit || 0).toFixed(2), Number(row.credit || 0).toFixed(2),
+      row.valide ? 'oui' : 'non',
+    ].map(csvCell).join(';')),
+  ].join('\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename=ecritures.csv');
+  return res.send('\uFEFF' + csv);
+}
+
 router.get('/export/ecritures', async (req, res) => {
   try {
-    const { dateDebut, dateFin } = req.query;
-    const eId = req.entrepriseId || parseInt(req.query.entrepriseId);
-    if (!eId || isNaN(eId)) {
-      return res.status(400).json({ error: 'entrepriseId requis' });
-    }
-    
-    let query = eq(ecritures.entrepriseId, eId);
-    
-    const allEcritures = await db.query.ecritures.findMany({
-      where: query,
-      with: { lignes: true }
-    });
-    
-    const csv = [
-      'Date;Journal;Numero;Libelle;Compte;Debit;Credit',
-      ...allEcritures.flatMap(e => 
-        (e.lignes || []).map(l => 
-          `${e.date};${e.journalId};${e.numeroPiece};${e.libelle};${l.compteId};${l.debit};${l.credit}`
-        )
-      )
-    ].join('\n');
-    
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename=ecritures.csv');
-    res.send('\uFEFF' + csv);
+    return await sendEcrituresCsv(req, res);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('Erreur export écritures:', error);
+    return res.status(500).json({ error: error.message });
   }
 });
 
@@ -2975,6 +3010,9 @@ router.get('/compte-resultat', async (req, res) => {
     const conditions = [
       eq(lignesEcritures.entrepriseId, entrepriseId),
       eq(ecritures.valide, true),
+      // L'écriture technique de clôture solde les comptes 6/7 : l'inclure
+      // ramènerait le compte de résultat d'un exercice clos à zéro.
+      sql`COALESCE(${ecritures.numeroPiece}, '') NOT LIKE 'CLOTURE-%'`,
     ];
     if (dateDebut) conditions.push(gte(ecritures.dateEcriture, new Date(dateDebut)));
     if (dateFin) conditions.push(lte(ecritures.dateEcriture, new Date(dateFin)));
@@ -3301,24 +3339,16 @@ router.get('/compte-mouvements/:numeroCompte', async (req, res) => {
 
 router.get('/export', async (req, res) => {
   try {
-    const { entrepriseId, type } = req.query; // type: ecritures, grand-livre, balance
-
+    const { type } = req.query;
     if (type === 'ecritures') {
-      const entries = await db.query.ecritures.findMany({
-        where: eq(ecritures.entrepriseId, parseInt(entrepriseId))
-      });
-      const headers = 'Date,Journal,Référence,Description,Débit,Crédit,Statut\n';
-      const rows = entries.map(e =>
-        `"${e.dateEcriture}","${e.journalId}","${e.reference}","${e.description}","${e.totalDebit}","${e.totalCredit}","${e.statut}"`
-      ).join('\n');
-
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="ecritures.csv"');
-      res.send(headers + rows);
+      return await sendEcrituresCsv(req, res);
     }
-    res.json({ message: 'Export généré' });
+    return res.status(400).json({
+      error: 'Type d’export non pris en charge. Utilisez type=ecritures ou les exports dédiés (comptes, charte-comptes).',
+    });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('Erreur export:', error);
+    return res.status(500).json({ error: error.message });
   }
 });
 

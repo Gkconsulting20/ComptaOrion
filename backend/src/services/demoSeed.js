@@ -233,10 +233,9 @@ async function auditSeed(tx, entrepriseId, userId, { action, table, recordId, de
 }
 
 async function configureComptesAutomatiques(tx, entrepriseId) {
-  // Les 23 rôles de accountingAccountMappings.js ne sont pas tous couverts
-  // par le plan SYSCOHADA : 673 (escomptes accordés) et 773 (escomptes
-  // obtenus) n'existent pas dans le plan — ils ne servent que pour les plans
-  // personnalisés. On configure les rôles couverts et on ignore les autres
+  // Tous les rôles de accountingAccountMappings.js ont un compte par
+  // défaut dans le plan SYSCOHADA (escomptes : 665 accordés / 765 obtenus).
+  // On configure les rôles couverts et on ignore les autres par sécurité
   // (le plan SYSCOHADA, lui, ne doit jamais être modifié).
   // Regroupement par lots (28 nov. 2026) : 1 SELECT + 1 INSERT au lieu
   // d'un SELECT + INSERT par rôle (~46 allers-retours Neon).
@@ -1096,7 +1095,10 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
       await createEcritureOuvertureStock({
         entrepriseId: eid, produitId: produit.id, produitNom: produit.nom,
         reference: produit.reference,
-        montant: (m.stockPrincipal + m.stockSecondaire) * m.cout, executor: tx,
+        montant: (m.stockPrincipal + m.stockSecondaire) * m.cout,
+        // Démo figée : le stock initial appartient à l'ouverture de
+        // l'exercice 2025, pas au jour du reseed nocturne.
+        dateEcriture: '2025-01-01', executor: tx,
       });
       await ensureOpeningValuationLayer(tx, {
         entrepriseId: eid, produitId: produit.id, productSnapshot: produit, force: true,

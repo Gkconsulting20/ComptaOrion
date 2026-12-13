@@ -957,6 +957,12 @@ router.post('/factures/:id/paiement', async (req, res) => {
         eq(facturesAchat.entrepriseId, req.entrepriseId)
       )).for('update').limit(1);
       if (!factureData) throw Object.assign(new Error('Facture non trouvée'), { status: 404 });
+      if (factureData.statut === 'brouillon') {
+        throw Object.assign(new Error('Validez la facture fournisseur avant d’enregistrer un paiement.'), { status: 400 });
+      }
+      if (factureData.statut === 'annulee') {
+        throw Object.assign(new Error('Facture fournisseur annulée'), { status: 400 });
+      }
       const soldeRestant = Number(factureData.soldeRestant);
       let discount = null;
       if (appliquerEscompte) {

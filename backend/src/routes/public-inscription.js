@@ -136,13 +136,20 @@ router.get('/plans', async (req, res) => {
     ))
     .orderBy(plansAbonnement.prix);
 
+    // Descriptions publiques canoniques (alignées sur le guide et l'offre
+    // commerciale) : les descriptions stockées en base peuvent être
+    // périmées (ex. paie togolaise absente du Premium).
+    const canonicalDescriptions = {
+      9900: 'Socle ERP SYSCOHADA : ventes, achats, trésorerie, stock, comptabilité, module Dépenses, TVA et clôture d’exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.',
+      29900: 'Fonctions Base, plus lecture OCR des factures fournisseurs, calcul automatique du coût réel et du prix de vente, comptabilité associative, paie togolaise (CNSS, AMU, IRPP, bulletins et livre de paie) et détail des états financiers. 3 utilisateurs inclus, support prioritaire.',
+    };
     res.json(plans.map(plan => (Number(plan.prix) === 0 ? {
       ...plan,
       periode: '30 jours',
-      descriptionFeatures: 'Essai de 30 jours dès la création de votre organisation, sans paiement.',
+      descriptionFeatures: 'Essai gratuit de 30 jours avec les fonctions Premium, sans paiement. Les 30 jours commencent à la vérification de votre adresse e-mail.',
     } : {
       ...plan,
-      descriptionFeatures: plan.descriptionFeatures || 'Plan complet',
+      descriptionFeatures: canonicalDescriptions[Number(plan.prix)] || plan.descriptionFeatures || 'Plan complet',
     })));
   } catch (error) {
     console.error('Erreur récupération plans:', error);

@@ -376,6 +376,12 @@ router.post('/:id/paiement', async (req, res) => {
     if (!factureData) {
       throw Object.assign(new Error('Facture non trouvée'), { status: 404 });
     }
+    if (factureData.statut === 'brouillon') {
+      throw Object.assign(new Error('Validez la facture avant d’enregistrer un paiement : la sortie de stock et le coût des marchandises vendues sont déclenchés à la validation.'), { status: 400 });
+    }
+    if (factureData.statut === 'annulee') {
+      throw Object.assign(new Error('Facture annulée'), { status: 400 });
+    }
 
     const montantPaiement = parseFloat(montant);
     const soldeRestant = parseFloat(factureData.soldeRestant);
@@ -403,7 +409,6 @@ router.post('/:id/paiement', async (req, res) => {
     if (montantPaiement + discountTTC > soldeRestant + 0.01) {
       throw Object.assign(new Error('Le paiement dépasse le solde restant'), { status: 400 });
     }
-    if (factureData.statut === 'annulee') throw Object.assign(new Error('Facture annulée'), { status:400 });
     let compte;
     if (compteBancaireId && modePaiement !== 'cheque') {
       [compte] = await tx.select().from(comptesBancaires)
@@ -453,6 +458,9 @@ router.post('/:id/paiement', async (req, res) => {
         eq(factures.entrepriseId, req.entrepriseId)
       ));
 
+    const clientData = await tx.select().from(clients).where(and(eq(clients.id, factureData.clientId),eq(clients.entrepriseId,req.entrepriseId))).limit(1);
+    const clientInfo = clientData[0] || {};
+
     // Impact automatique sur TRÉSORERIE
     if (compteBancaireId && modePaiement !== 'cheque') {
       // Enregistrer la transaction de trésorerie
@@ -464,7 +472,8 @@ router.post('/:id/paiement', async (req, res) => {
         dateTransaction: datePaiement || new Date().toISOString().split('T')[0],
         categorie: 'Vente',
         description: `Paiement facture ${factureData.numeroFacture}`,
-        tiersNom: null,
+        tiersNom: clientInfo.nom || null,
+        modePaiement,
         numeroPiece: reference || `PAI-${newPaiement.id}`,
         userId: req.user.id,
       });
@@ -484,9 +493,7 @@ router.post('/:id/paiement', async (req, res) => {
 
     // Impact automatique sur COMPTABILITÉ
     // Débit: Banque/Caisse - Crédit: Client (411)
-      const clientData = await tx.select().from(clients).where(and(eq(clients.id, factureData.clientId),eq(clients.entrepriseId,req.entrepriseId))).limit(1);
-      const clientInfo = clientData[0] || {};
-      
+
       const ecriture = await createEcriturePaiementClient({
         entrepriseId: req.entrepriseId,
         clientId: factureData.clientId,

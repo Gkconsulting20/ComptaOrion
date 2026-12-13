@@ -58,8 +58,8 @@ const COMPTES_SYSCOHADA = {
   VENTES_MARCHANDISES: '701',
   TVA_DEDUCTIBLE: '445',
   TVA_COLLECTEE: '443',
-  ESCOMPTE_ACCORDE: '673',
-  ESCOMPTE_OBTENU: '773',
+  ESCOMPTE_ACCORDE: '665',
+  ESCOMPTE_OBTENU: '765',
   ECARTS_PRIX: '603'
 };
 
@@ -877,6 +877,7 @@ export async function createEcritureOuvertureStock({
   produitNom,
   reference,
   montant,
+  dateEcriture = null,
   executor = db,
 }) {
   const amount = Math.round((Number(montant) || 0) * 100) / 100;
@@ -919,7 +920,7 @@ export async function createEcritureOuvertureStock({
     journalCode: JOURNAL_CODES.OD,
     journalNom: 'Journal des Opérations Diverses',
     journalType: 'od',
-    dateEcriture: new Date().toISOString().slice(0, 10),
+    dateEcriture: dateEcriture || new Date().toISOString().slice(0, 10),
     libelle: `Stock d'ouverture - ${produitNom}`,
     numeroPiece,
     lignes: [
@@ -967,7 +968,7 @@ export async function createEcriturePaiementFournisseur(params) {
     ? await getCompteByNumero(entrepriseId, COMPTES_SYSCOHADA.ESCOMPTE_OBTENU, executor)
     : null;
   if (discountHT > 0 && !discountAccount) {
-    throw new Error('Configurez le compte 773 (escomptes obtenus) avant d’appliquer un escompte fournisseur.');
+    throw new Error('Configurez le compte d’escomptes obtenus (765 par défaut) avant d’appliquer un escompte fournisseur.');
   }
 
   const ecrituresLignes = buildCashSettlementEntryLines({
@@ -1031,7 +1032,7 @@ export async function createEcriturePaiementClient(params) {
     ? await getCompteByNumero(entrepriseId, COMPTES_SYSCOHADA.ESCOMPTE_ACCORDE, executor)
     : null;
   if (discountHT > 0 && !discountAccount) {
-    throw new Error('Configurez le compte 673 (escomptes accordés) avant d’appliquer un escompte client.');
+    throw new Error('Configurez le compte d’escomptes accordés (665 par défaut) avant d’appliquer un escompte client.');
   }
 
   const ecrituresLignes = buildCashSettlementEntryLines({
