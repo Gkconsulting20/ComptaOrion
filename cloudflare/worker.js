@@ -4,43 +4,16 @@ import { createRequestDatabase } from '../backend/src/db.js';
 import { runtimeContext } from '../backend/src/runtime-context.js';
 import { purgeExpiredTrials } from '../backend/src/services/trialLifecycle.js';
 
-// ---------------------------------------------------------------------------
-// Réutilisation du pool Neon entre requêtes (28 nov. 2026, perf. point 6a).
-// Chaque requête /api créait un NeonPool neuf puis le fermait (pool.end) :
-// connexion WebSocket + TLS + authentification Postgres vers Francfort à
-// chaque fois, soit ~1 s par appel API (ex. /api/public/plans ~1,2 s).
-// Le pool est désormais conservé en mémoire de l'isolate et réutilisé par
-// les requêtes suivantes ; un SELECT 1 vérifie qu'il est toujours vivant
-// (après une mise en veille Neon de ~5 min, la socket est morte : le pool
-// est alors jeté et reconstruit, sans 500 visible pour l'utilisateur).
-// Le cron garde son propre pool frais (créé + fermé à chaque exécution).
-// ---------------------------------------------------------------------------
-const requestDatabases = new Map();
-
-async function getLiveRequestDatabase(connectionString) {
-  let cached = requestDatabases.get(connectionString);
-  if (cached) {
-    try {
-      await cached.pool.query('SELECT 1');
-      return cached;
-    } catch {
-      requestDatabases.delete(connectionString);
-      try { await cached.pool.end(); } catch { /* pool déjà mort */ }
-    }
-  }
-  cached = createRequestDatabase(connectionString);
-  // Si un client inactif du pool meurt (socket Neon fermée), on jette
-  // le pool du cache : la prochaine requête en reconstruit un propre,
-  // au lieu de réutiliser un pool mort. Le gestionnaire 'error' posé
-  // dans createRequestDatabase empêche l'exception 1101.
-  cached.pool.on('error', () => {
-    if (requestDatabases.get(connectionString) === cached) {
-      requestDatabases.delete(connectionString);
-    }
-  });
-  requestDatabases.set(connectionString, cached);
-  return cached;
-}
+// Pool Neon PAR REQUÊTE (corrigé le 12 déc. 2026). La réutilisation
+// du pool entre requêtes (28 nov.) est interdite par Cloudflare
+// Workers : un client WebSocket créé dans le contexte d'une requête
+// ne peut pas servir une autre requête (« Cannot perform I/O on
+// behalf of a different request », erreur 1101 intermittente sur
+// ~1 requête API sur 2, constatée en direct le 12 déc. : module
+// paie qui ne s'ouvre pas, validation impossible). Chaque requête
+// crée donc son pool et le ferme après la réponse. Le cron garde
+// son propre pool frais (créé + fermé à chaque exécution).
+// Correctif durable possible plus tard : binding Hyperdrive.
 
 app.listen(3000);
 const server = httpServerHandler({ port: 3000 });
@@ -103,10 +76,14 @@ export default {
       if (!connectionString || !env.JWT_SECRET || !env.JWT_REFRESH_SECRET) {
         return Response.json({ error: 'Configuration serveur incomplète' }, { status: 503 });
       }
-      const database = await getLiveRequestDatabase(connectionString);
-      return runtimeContext.run({ ...database, uploads: env.UPLOADS }, async () => {
-        return await server.fetch(request, env, ctx);
-      });
+      const database = createRequestDatabase(connectionString);
+      try {
+        return await runtimeContext.run({ ...database, uploads: env.UPLOADS }, async () => {
+          return await server.fetch(request, env, ctx);
+        });
+      } finally {
+        ctx.waitUntil(database.pool.end().catch(() => { /* pool déjà fermé */ }));
+      }
     }
     return env.ASSETS.fetch(request);
   },
