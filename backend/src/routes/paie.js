@@ -7,7 +7,8 @@ import express from 'express';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db.js';
 import {
-  bulletinsPaie, comptesBancaires, congesEmployes, employes, paiementsPaie,
+  bulletinsPaie, comptesBancaires, comptesComptables, congesEmployes,
+  depenses, ecritures, employes, journaux, lignesEcritures, paiementsPaie,
   parametresPaie, periodesPaie, users,
 } from '../schema.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';

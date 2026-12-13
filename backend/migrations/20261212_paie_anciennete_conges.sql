@@ -18,3 +18,7 @@ CREATE TABLE IF NOT EXISTS "conges_employes" (
 	"created_at" timestamp DEFAULT now(),
 	"updated_at" timestamp DEFAULT now()
 );
+
+-- Plan personnalisé : valeur d'énumération manquante en production
+-- (bloquait l'enregistrement des comptes automatiques personnalisés).
+ALTER TYPE systeme_comptable ADD VALUE IF NOT EXISTS 'PERSONNALISE';
