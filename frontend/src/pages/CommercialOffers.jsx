@@ -28,6 +28,7 @@ const OFFERS = [
       ...CORE_FEATURES,
       'Coût de revient et prix de vente définis manuellement'
     ],
+    usersIncluded: 3,
     monthlyPrice: '9 900,00 XOF',
     annualPrice: '99 000,00 XOF',
     accent: 'base'
@@ -46,6 +47,7 @@ const OFFERS = [
       'Paie togolaise : CNSS, AMU, IRPP, bulletins, livre de paie et états DRC/IRPP (taux modifiables)',
       'Détail des montants des états financiers et accès aux opérations'
     ],
+    usersIncluded: 10,
     monthlyPrice: '29 900,00 XOF',
     annualPrice: '299 000,00 XOF',
     accent: 'premium',
@@ -82,7 +84,7 @@ export default function CommercialOffers() {
                 <strong>{offer.monthlyPrice}</strong>
                 <span>/ mois</span>
               </div>
-              <small>Par entreprise · 3 utilisateurs inclus</small>
+              <small>Par entreprise · {offer.usersIncluded} utilisateurs inclus</small>
               <div className="commercial-offer-card__annual">
                 {offer.annualPrice} / an · 2 mois offerts
               </div>

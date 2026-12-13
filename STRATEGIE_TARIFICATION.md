@@ -76,6 +76,7 @@
 - ✅ Calcul automatique du coût réel (CMUP par défaut, FIFO sur choix explicite), frais logistiques répartis selon le poids, prix de vente calculé depuis le coût réel et la majoration choisie
 - ✅ Comptabilité associative : budgets, financements et dépenses par projet
 - ✅ Détail des montants des états financiers et accès aux opérations
+- ✅ 10 utilisateurs (décision Cap, 13 déc. 2026 ; Base et Essai : 3)
 
 **Cible :** Organisations et activités par projet (associations, ONG, PME multi-projets).
 
