@@ -119,7 +119,7 @@ test('la paie togolaise est Premium dans le guide et l’offre, prix inchangés'
   assert.match(guide, /réservée au forfait Premium et incluse pendant l’essai gratuit de 30 jours/);
   assert.match(guide, /Aucune télédéclaration/);
   assert.doesNotMatch(guide, /Paie & RH et Immobilisations : modules supprimés/);
-  assert.match(offer, /Paie togolaise : CNSS, AMU, IRPP, bulletins, livre de paie/);
+  assert.match(offer, /Paie togolaise : CNSS, AMU, IRPP, prime d’ancienneté et congés automatiques, bulletins, livre de paie/);
   assert.match(offer, /9 900,00 XOF/);
   assert.match(offer, /29 900,00 XOF/);
 });

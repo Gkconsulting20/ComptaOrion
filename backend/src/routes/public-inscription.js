@@ -141,7 +141,7 @@ router.get('/plans', async (req, res) => {
     // périmées (ex. paie togolaise absente du Premium).
     const canonicalDescriptions = {
       9900: 'Socle ERP SYSCOHADA : ventes, achats, trésorerie, stock, comptabilité, module Dépenses, TVA et clôture d’exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.',
-      29900: 'Fonctions Base, plus lecture OCR des factures fournisseurs, calcul automatique du coût réel et du prix de vente, comptabilité associative, paie togolaise (CNSS, AMU, IRPP, bulletins et livre de paie) et détail des états financiers. 10 utilisateurs inclus, support prioritaire.',
+      29900: 'Fonctions Base, plus lecture OCR des factures fournisseurs, calcul automatique du coût réel et du prix de vente, comptabilité associative, paie togolaise (CNSS, AMU, IRPP, ancienneté et congés automatiques, bulletins, livre de paie, export CSV des écritures pour les auditeurs) et détail des états financiers. 10 utilisateurs inclus, support prioritaire.',
     };
     res.json(plans.map(plan => (Number(plan.prix) === 0 ? {
       ...plan,

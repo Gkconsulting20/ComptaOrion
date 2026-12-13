@@ -7,7 +7,7 @@ const CORE_FEATURES = [
   'Retours et avoirs, notes de débit client et avoirs qualité fournisseur',
   'Commandes fournisseur, réceptions de stock et factures directes pour les services sans stock',
   'Trésorerie : banque, caisse, prévisions, réception et dépôt des chèques clients',
-  'Stock, entrepôts, unités et conversions',
+  'Stock, entrepôts, unités et conversions ; comptage d’inventaire avec écriture OD selon la cause choisie par le comptable (bris, vol, perte), stock jamais négatif',
   'Dépenses : création, approbations manager puis comptable, remboursement sur le compte bancaire exact (521 virement / 571 espèces) ; aucune TVA déductible automatique',
   'TVA au taux de l’entreprise choisi à l’inscription (0 %, 18 % ou personnalisé), avec aperçu TVA sur les ventes',
   'Clôture et réouverture d’exercice, avec protection des périodes clôturées',
@@ -44,7 +44,7 @@ const OFFERS = [
       'Prix de vente calculé depuis le coût réel reçu et la majoration choisie; aucun prix calculé avant réception',
       'Comptabilité associative : budgets, financements et dépenses par projet',
       'Suivi des paiements partiels et du solde des projets',
-      'Paie togolaise : CNSS, AMU, IRPP, bulletins, livre de paie et états DRC/IRPP (taux modifiables)',
+      'Paie togolaise : CNSS, AMU, IRPP, prime d’ancienneté et congés automatiques, bulletins, livre de paie, états DRC/IRPP, remboursement de notes de frais sur le bulletin et export CSV des écritures pour les auditeurs (taux modifiables)',
       'Détail des montants des états financiers et accès aux opérations'
     ],
     usersIncluded: 10,
