@@ -177,6 +177,13 @@ test('paie : gating Premium — Base refusé, Premium et essai acceptés', async
   assert.equal(trial.isTrial, true);
   const none = await getPlanCapabilities(fakeExecutor(null, null), 7, { cache: false });
   assert.equal(none.payroll, false);
+  // Entreprise plateforme ORIONEXA (id 1, admin Cap) : aucun abonnement
+  // en base, accès complet quand même — régression du 12 déc. 2026
+  // (« le module paie ne s'ouvre pas » chez Cap).
+  const platform = await getPlanCapabilities(fakeExecutor(null, null), 1, { cache: false });
+  assert.equal(platform.payroll, true);
+  assert.equal(platform.automaticCosting, true);
+  assert.equal(platform.associationAccounting, true);
 });
 
 test('paie : accès par rôle — admin/comptable écrivent, gestionnaire lit, autres rien', () => {

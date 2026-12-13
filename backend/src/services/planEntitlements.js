@@ -27,6 +27,19 @@ export async function getPlanCapabilities(executor, entrepriseId, { cache = true
     return { planName: null, automaticCosting: false, ocr: false, associationAccounting: false, payroll: false, isTrial: false };
   }
 
+  // Entreprise plateforme ORIONEXA (id 1, compte admin de Cap) : aucun
+  // abonnement en base, mais accès complet — sans ce contournement, la
+  // paie (et l'OCR, les associations…) renvoient 403 Premium chez Cap
+  // lui-même, alors qu'ils fonctionnent en démo/essai. Signalé le
+  // 12 déc. 2026 : « le module paie ne s'ouvre pas ».
+  if (Number(entrepriseId) === 1) {
+    return {
+      planName: 'ORIONEXA (plateforme)',
+      automaticCosting: true, ocr: true, associationAccounting: true,
+      payroll: true, isTrial: false,
+    };
+  }
+
   const cacheKey = String(entrepriseId);
   let companyCache;
   if (cache) {
