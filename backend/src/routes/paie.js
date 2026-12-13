@@ -4,15 +4,16 @@
 // une requête par écran, isolation tenant stricte (entreprise_id du
 // JWT, jamais du corps de la requête).
 import express from 'express';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db.js';
 import {
-  bulletinsPaie, comptesBancaires, employes, paiementsPaie,
-  parametresPaie, periodesPaie,
+  bulletinsPaie, comptesBancaires, congesEmployes, employes, paiementsPaie,
+  parametresPaie, periodesPaie, users,
 } from '../schema.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import {
-  calculatePayslip, sanitizePaieParameters, sanitizeRubrique, summarizePayslips,
+  calculatePayslip, leaveBalance, sanitizePaieParameters, sanitizeRubrique,
+  seniorityRate, seniorityYears, summarizePayslips,
 } from '../services/paieService.js';
 import {
   cancelPeriod, employerHeader, generatePeriodBulletins, getPaieSettings,
@@ -75,6 +76,9 @@ function employeeValues(body, entrepriseId) {
     dateEmbauche: isoDate(body.dateEmbauche) ? body.dateEmbauche : null,
     dateFinContrat: isoDate(body.dateFinContrat) ? body.dateFinContrat : null,
     salaireBase: money(body.salaireBase),
+    salaireMinimumCategorie: Number(body.salaireMinimumCategorie) > 0
+      ? money(body.salaireMinimumCategorie) : null,
+    dateDepart: isoDate(body.dateDepart) ? body.dateDepart : null,
     indemnitesRegulieresTransport: money(body.indemnitesRegulieresTransport),
     indemnitesRegulieresLogement: money(body.indemnitesRegulieresLogement),
     indemnitesRegulieresAutres: money(body.indemnitesRegulieresAutres),
@@ -104,7 +108,7 @@ function fail(res, error, fallback) {
 // trésorerie + en-tête employeur, en une réponse.
 router.get('/bootstrap', async (req, res) => {
   try {
-    const [settings, employees, periods, bankAccounts, employer] = await Promise.all([
+    const [settings, employees, periods, bankAccounts, employer, conges] = await Promise.all([
       getPaieSettings(db, req.entrepriseId),
       db.select().from(employes)
         .where(eq(employes.entrepriseId, req.entrepriseId))
@@ -118,11 +122,27 @@ router.get('/bootstrap', async (req, res) => {
       }).from(comptesBancaires)
         .where(and(eq(comptesBancaires.entrepriseId, req.entrepriseId), eq(comptesBancaires.actif, true))),
       employerHeader(db, req.entrepriseId),
+      db.select().from(congesEmployes)
+        .where(eq(congesEmployes.entrepriseId, req.entrepriseId))
+        .orderBy(desc(congesEmployes.dateDebut)).limit(200),
     ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const enrich = (employee) => {
+      const taken = conges.filter((c) => c.employeId === employee.id)
+        .reduce((sum, c) => sum + (Number(c.jours) || 0), 0);
+      const years = seniorityYears(employee.dateEmbauche, today);
+      return {
+        ...publicEmployee(employee),
+        ancienneteAnnees: years,
+        primeAncienneteTaux: seniorityRate(years, settings.parametres),
+        conges: leaveBalance(employee, taken, today, settings.parametres),
+      };
+    };
     res.json({
       parametres: settings.parametres,
       numeroCnss: settings.numeroCnss,
-      employes: employees.map(publicEmployee),
+      employes: employees.map(enrich),
+      conges,
       periodes: periods,
       comptesBancaires: bankAccounts,
       employeur: employer,
@@ -178,6 +198,8 @@ router.post('/calculer', async (req, res) => {
       parameters: req.body?.parametres
         ? sanitizePaieParameters(req.body.parametres) : settings.parametres,
       month: req.body?.mois || 1,
+      year: req.body?.annee || null,
+      leave: req.body?.conges || null,
       prior: req.body?.prior || null,
     });
     const { parameters, ...result } = payslip;
@@ -206,6 +228,14 @@ router.post('/employes', async (req, res) => {
     return res.status(400).json({ error: 'Le nom et le prénom de l’employé sont requis.' });
   }
   try {
+    // Identité unique : si un compte utilisateur de l'entreprise porte
+    // le même e-mail, l'employé lui est lié (notes de frais = lui-même).
+    if (values.email) {
+      const [linkedUser] = await db.select({ id: users.id }).from(users)
+        .where(and(eq(users.email, values.email),
+          eq(users.entrepriseId, req.entrepriseId))).limit(1);
+      if (linkedUser) values.userId = linkedUser.id;
+    }
     const [created] = await db.insert(employes).values(values).returning();
     await logAudit({
       ...extractAuditInfo(req), action: 'CREATE', table: 'employes',
@@ -260,6 +290,55 @@ router.delete('/employes/:id', async (req, res) => {
   } catch (error) {
     return fail(res, error, 'Impossible de désactiver l’employé.');
   }
+});
+
+// --- Congés -------------------------------------------------------------
+
+router.get('/conges', async (req, res) => {
+  try {
+    const rows = await db.select().from(congesEmployes)
+      .where(eq(congesEmployes.entrepriseId, req.entrepriseId))
+      .orderBy(desc(congesEmployes.dateDebut)).limit(200);
+    res.json(rows);
+  } catch (error) { fail(res, error, 'Impossible de charger les congés.'); }
+});
+
+router.post('/conges', async (req, res) => {
+  const employeId = Number(req.body?.employeId);
+  const { dateDebut, dateFin } = req.body || {};
+  if (!safeId(employeId) || !isoDate(dateDebut) || !isoDate(dateFin) || dateFin < dateDebut) {
+    return res.status(400).json({ error: 'Employé et dates de congé valides requis.' });
+  }
+  const joursCalcule = Math.round(
+    (Date.parse(`${dateFin}T00:00:00Z`) - Date.parse(`${dateDebut}T00:00:00Z`)) / 86400000,
+  ) + 1;
+  const jours = Number(req.body?.jours) > 0 ? Number(req.body.jours) : joursCalcule;
+  try {
+    const [employee] = await db.select({ id: employes.id }).from(employes)
+      .where(and(eq(employes.id, employeId), eq(employes.entrepriseId, req.entrepriseId))).limit(1);
+    if (!employee) return res.status(404).json({ error: 'Employé introuvable.' });
+    const [created] = await db.insert(congesEmployes).values({
+      entrepriseId: req.entrepriseId, employeId, dateDebut, dateFin,
+      jours: jours.toFixed(2), motif: text(req.body?.motif, 255),
+    }).returning();
+    await logAudit({
+      ...extractAuditInfo(req), action: 'CREATE', table: 'conges_employes',
+      recordId: created.id, nouvelleValeur: created,
+      description: `Congé enregistré : ${jours} j du ${dateDebut} au ${dateFin}`,
+    });
+    return res.status(201).json(created);
+  } catch (error) { return fail(res, error, 'Impossible d’enregistrer le congé.'); }
+});
+
+router.delete('/conges/:id', async (req, res) => {
+  if (!safeId(req.params.id)) return res.status(400).json({ error: 'Congé invalide.' });
+  try {
+    const [deleted] = await db.delete(congesEmployes)
+      .where(and(eq(congesEmployes.id, Number(req.params.id)),
+        eq(congesEmployes.entrepriseId, req.entrepriseId))).returning();
+    if (!deleted) return res.status(404).json({ error: 'Congé introuvable.' });
+    return res.json({ ok: true });
+  } catch (error) { return fail(res, error, 'Impossible de supprimer le congé.'); }
 });
 
 // --- Périodes -----------------------------------------------------------
@@ -323,6 +402,80 @@ router.post('/periodes', async (req, res) => {
   }
 });
 
+/**
+ * Export CSV des écritures comptables générées par la paie
+ * (validation, paiement, contrepassations), pour les auditeurs.
+ * ?annee=2026[&mois=1] — comptes réellement utilisés (SYSCOHADA par
+ * défaut, comptes personnalisés de l'entreprise le cas échéant).
+ */
+router.get('/ecritures.csv', async (req, res) => {
+  try {
+    const annee = Number(req.query.annee);
+    const mois = req.query.mois ? Number(req.query.mois) : null;
+    if (!Number.isInteger(annee)) {
+      return res.status(400).json({ error: 'Paramètre annee requis.' });
+    }
+    const conditions = [
+      eq(periodesPaie.entrepriseId, req.entrepriseId),
+      eq(periodesPaie.annee, annee),
+    ];
+    if (mois) conditions.push(eq(periodesPaie.mois, mois));
+    const periodes = await db.select().from(periodesPaie)
+      .where(and(...conditions)).orderBy(asc(periodesPaie.mois));
+    const ids = [...new Set(periodes.flatMap((p) => [
+      p.ecritureId, p.ecriturePaiementId, p.ecritureContrepassationId,
+    ]).filter(Boolean))];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [[
+      'Période', 'Date', 'Journal', 'N° pièce', 'Libellé écriture',
+      'Compte', 'Intitulé du compte', 'Libellé ligne', 'Débit', 'Crédit',
+    ].map(esc).join(';')];
+    let totalDebit = 0; let totalCredit = 0;
+    if (ids.length > 0) {
+      const lignes = await db.select({
+        ecritureId: lignesEcritures.ecritureId,
+        debit: lignesEcritures.debit, credit: lignesEcritures.credit,
+        libelleLigne: lignesEcritures.libelle,
+        numero: comptesComptables.numero, intitule: comptesComptables.nom,
+        date: ecritures.dateEcriture, libelle: ecritures.libelle,
+        numeroPiece: ecritures.numeroPiece, journalCode: journaux.code,
+      }).from(lignesEcritures)
+        .innerJoin(ecritures, eq(ecritures.id, lignesEcritures.ecritureId))
+        .innerJoin(comptesComptables, eq(comptesComptables.id, lignesEcritures.compteComptableId))
+        .leftJoin(journaux, eq(journaux.id, ecritures.journalId))
+        .where(and(
+          eq(lignesEcritures.entrepriseId, req.entrepriseId),
+          inArray(lignesEcritures.ecritureId, ids),
+        ))
+        .orderBy(asc(ecritures.dateEcriture), asc(lignesEcritures.ecritureId), asc(lignesEcritures.id));
+      const periodeParEcriture = new Map();
+      for (const p of periodes) {
+        for (const id of [p.ecritureId, p.ecriturePaiementId, p.ecritureContrepassationId]) {
+          if (id) periodeParEcriture.set(id, `${p.annee}-${String(p.mois).padStart(2, '0')}`);
+        }
+      }
+      for (const l of lignes) {
+        totalDebit += Number(l.debit || 0);
+        totalCredit += Number(l.credit || 0);
+        rows.push([
+          periodeParEcriture.get(l.ecritureId) || '',
+          String(l.date).slice(0, 10), l.journalCode || '', l.numeroPiece || '',
+          l.libelle || '', l.numero || '', l.intitule || '', l.libelleLigne || '',
+          Number(l.debit || 0).toFixed(2), Number(l.credit || 0).toFixed(2),
+        ].map(esc).join(';'));
+      }
+    }
+    rows.push(['', '', '', '', 'TOTAUX', '', '', '',
+      totalDebit.toFixed(2), totalCredit.toFixed(2)].map(esc).join(';'));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition',
+      `attachment; filename=ecritures_paie_${annee}${mois ? `_${String(mois).padStart(2, '0')}` : ''}.csv`);
+    return res.send('\uFEFF' + rows.join('\r\n'));
+  } catch (error) {
+    return handleError(res, error, 'export des écritures de paie');
+  }
+});
+
 router.get('/periodes/:id', async (req, res) => {
   if (!safeId(req.params.id)) return res.status(400).json({ error: 'Période invalide.' });
   try {
@@ -337,7 +490,22 @@ router.get('/periodes/:id', async (req, res) => {
       db.select().from(paiementsPaie)
         .where(and(eq(paiementsPaie.periodeId, periode.id), eq(paiementsPaie.entrepriseId, req.entrepriseId))),
       employerHeader(db, req.entrepriseId),
+      db.select().from(congesEmployes)
+        .where(eq(congesEmployes.entrepriseId, req.entrepriseId))
+        .orderBy(desc(congesEmployes.dateDebut)).limit(200),
     ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const enrich = (employee) => {
+      const taken = conges.filter((c) => c.employeId === employee.id)
+        .reduce((sum, c) => sum + (Number(c.jours) || 0), 0);
+      const years = seniorityYears(employee.dateEmbauche, today);
+      return {
+        ...publicEmployee(employee),
+        ancienneteAnnees: years,
+        primeAncienneteTaux: seniorityRate(years, settings.parametres),
+        conges: leaveBalance(employee, taken, today, settings.parametres),
+      };
+    };
     const totaux = summarizePayslips(bulletins.map((b) => b.detail));
     // États récapitulatifs : DRC CNSS+AMU et bordereau IRPP (exports
     // PDF/CSV côté frontend, aucune télédéclaration).

@@ -13,6 +13,7 @@ export function DepensesModule() {
   const [categories, setCategories] = useState([]);
   const [comptesCharges, setComptesCharges] = useState([]);
   const [projetsAssociatifs, setProjetsAssociatifs] = useState([]);
+  const [employes, setEmployes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
@@ -34,6 +35,7 @@ export function DepensesModule() {
   const [formData, setFormData] = useState({
     categorieId: '',
     projetId: '',
+    beneficiaireEmployeId: '',
     montant: 0,
     dateDepense: new Date().toISOString().split('T')[0],
     description: '',
@@ -53,12 +55,14 @@ export function DepensesModule() {
   const loadData = async () => {
     try {
       const params = `?dateDebut=${dateDebut}&dateFin=${dateFin}`;
-      const [depensesRes, categoriesRes, projectsRes, accountsRes] = await Promise.all([
+      const [depensesRes, categoriesRes, projectsRes, accountsRes, employesRes] = await Promise.all([
         api.get(`/depenses/list${params}`),
         api.get('/depenses/categories'),
         api.get('/depenses/projects-options'),
         api.get('/comptabilite/comptes'),
+        api.get('/depenses/employes').catch(() => []),
       ]);
+      setEmployes(employesRes || []);
       setDepenses(depensesRes || []);
       setCategories(categoriesRes || []);
       setProjetsAssociatifs(projectsRes || []);
@@ -181,6 +185,7 @@ export function DepensesModule() {
     setFormData({
       categorieId: '',
       projetId: '',
+      beneficiaireEmployeId: '',
       montant: 0,
       dateDepense: new Date().toISOString().split('T')[0],
       description: '',
@@ -191,6 +196,7 @@ export function DepensesModule() {
   const columns = [
     { key: 'id', label: 'ID' },
     { key: 'description', label: 'Description' },
+    { key: 'employeNom', label: 'Employé', render: (val) => val || '—' },
     { key: 'montant', label: 'Montant', render: (val) => `${val} XOF` },
     { key: 'dateDepense', label: 'Date', render: (val) => val?.split('T')[0] || '-' },
     { 
@@ -280,6 +286,17 @@ export function DepensesModule() {
               value: project.id,
               label: `${project.code} — ${project.nom}`,
             }))]}
+          />
+          <FormField
+            label="Employé bénéficiaire (annuaire commun Paie/Dépenses)"
+            name="beneficiaireEmployeId"
+            type="select"
+            value={formData.beneficiaireEmployeId || ''}
+            onChange={(e) => setFormData({ ...formData, beneficiaireEmployeId: e.target.value })}
+            options={[{ value: '', label: 'Moi-même / non précisé' },
+              ...employes.filter((e) => e.actif !== false).map((e) => ({
+                value: e.id, label: `${e.prenom} ${e.nom}${e.poste ? ` — ${e.poste}` : ''}`,
+              }))]}
           />
           <FormField
             label="Montant (XOF)"

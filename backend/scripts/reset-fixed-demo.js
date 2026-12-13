@@ -46,8 +46,8 @@ async function main() {
     // le cron doit alerter plutôt que servir une démo incohérente).
     const paie = result.seed?.paie;
     const expected = {
-      employes: 4, statut: 'validee', brut: 856854, netAPayer: 727766,
-      aReverserCnssAmu: 269910, aReverserIrpp: 6971, coutEmployeur: 1049647,
+      employes: 4, statut: 'validee', brut: 859959, netAPayer: 730532,
+      aReverserCnssAmu: 270887, aReverserIrpp: 7031, coutEmployeur: 1053450,
     };
     const ok = paie && paie.employes === expected.employes
       && paie.statut === expected.statut
@@ -57,7 +57,7 @@ async function main() {
       && paie.totaux?.aReverserIrpp === expected.aReverserIrpp
       && paie.totaux?.coutEmployeur === expected.coutEmployeur
       && result.seed?.bilan2026?.equilibre === true
-      && result.seed?.bilan2026?.resultatNet === -1019647;
+      && result.seed?.bilan2026?.resultatNet === -1023450;
     if (!ok) {
       console.error('Contrôle paie de la démo en échec:', JSON.stringify(paie));
       process.exit(4);

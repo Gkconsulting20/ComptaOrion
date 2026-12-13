@@ -48,7 +48,7 @@ import {
   versementsFinancementsProjets, paiementsDepensesProjets,
   apiKeys, webhookSubscriptions, webhookDeliveries, backupConfigs,
   tauxChange, alertesStock, auditLogs,
-  parametresPaie, periodesPaie, bulletinsPaie,
+  parametresPaie, periodesPaie, bulletinsPaie, congesEmployes,
 } from '../schema.js';
 import { initializeSyscohadaForEnterprise } from './syscohadaService.js';
 import { ACCOUNTING_ACCOUNT_ROLES } from './accountingAccountMappings.js';
@@ -1138,8 +1138,9 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
         nom: 'Kouassi', prenom: 'Aya', telephone: '+228 90 55 66 77',
         email: 'aya-kouassi@demo.invalid', poste: 'Assistante administrative',
         categorie: 'Employée', numeroCNPS: 'DEMO-CNSS-001',
-        departement: 'Administration', typeContrat: 'CDI', dateEmbauche: D(1, 6),
-        salaireBase: '180000.00', indemnitesRegulieresTransport: '15000.00',
+        departement: 'Administration', typeContrat: 'CDI', dateEmbauche: '2022-01-03',
+        salaireBase: '180000.00', salaireMinimumCategorie: '103500.00',
+        indemnitesRegulieresTransport: '15000.00',
         personnesACharge: 1, modePaiement: 'virement', actif: true,
       },
       {
@@ -1148,7 +1149,8 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
         email: 'koffi-mensah@demo.invalid', poste: 'Comptable',
         categorie: 'Cadre', numeroCNPS: 'DEMO-CNSS-002',
         departement: 'Finance', typeContrat: 'CDI', dateEmbauche: '2024-03-04',
-        salaireBase: '350000.00', indemnitesRegulieresTransport: '20000.00',
+        salaireBase: '350000.00', salaireMinimumCategorie: '161500.00',
+        indemnitesRegulieresTransport: '20000.00',
         indemnitesRegulieresLogement: '25000.00', avantagesNatureLogement: '30000.00',
         personnesACharge: 2, modePaiement: 'virement', actif: true,
       },
@@ -1682,6 +1684,13 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
     await tx.insert(parametresPaie).values({
       entrepriseId: eid, parametres: {}, numeroCnss: 'DEMO-CNSS-EMPLOYEUR',
     }).onConflictDoNothing();
+    // Congé déjà pris (déc. 2025) : solde visible, sans effet sur la
+    // paie de janvier 2026 ni sur les totaux 2025.
+    await tx.insert(congesEmployes).values({
+      entrepriseId: eid, employeId: employesSeed[2].id,
+      dateDebut: '2025-12-08', dateFin: '2025-12-17', jours: '10.00',
+      motif: 'Congé annuel (démo)',
+    });
     const [periodePaieDemo] = await tx.insert(periodesPaie).values({
       entrepriseId: eid, annee: 2026, mois: 1, statut: 'brouillon', userId: demoUserId,
     }).returning();

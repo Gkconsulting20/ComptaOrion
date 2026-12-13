@@ -259,6 +259,7 @@ export const DELETE_STEPS = [
   // Lignes de documents et écritures (enfants directs).
   // Module Paie (12 déc. 2026) : enfants d'abord, avant employes/ecritures.
   { table: 'lignes_bulletin', where: byEntrepriseId },
+  { table: 'conges_employes', where: byEntrepriseId },
   { table: 'paiements_paie', where: byEntrepriseId },
   { table: 'bulletins_paie', where: byEntrepriseId },
   { table: 'periodes_paie', where: byEntrepriseId },

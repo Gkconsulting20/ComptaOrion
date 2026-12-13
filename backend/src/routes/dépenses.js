@@ -143,6 +143,20 @@ router.put('/categories/:id', async (req, res) => {
 // ENREGISTREMENT DÉPENSES
 // ==========================================
 
+// Annuaire employés COMMUN Dépenses/Paie (une seule identité, Cap
+// 12 déc. 2026) : les employés créés dans la Paie sont utilisables ici.
+router.get('/employes', async (req, res) => {
+  try {
+    const rows = await db.select({
+      id: employes.id, nom: employes.nom, prenom: employes.prenom,
+      matricule: employes.matricule, poste: employes.poste, actif: employes.actif,
+    }).from(employes)
+      .where(eq(employes.entrepriseId, req.entrepriseId))
+      .orderBy(employes.nom, employes.prenom);
+    res.json(rows);
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
 router.post('/create', async (req, res) => {
   try {
     const { categorieId, montant, dateDepense, description, justificatifUrl, récurrente, fréquenceRécurrence } = req.body;
@@ -166,6 +180,29 @@ router.post('/create', async (req, res) => {
     const parsedDate = dateDepense ? new Date(dateDepense) : new Date();
     if (!Number.isFinite(numericAmount) || numericAmount <= 0 || Number.isNaN(parsedDate.getTime()) || !String(description || '').trim()) {
       return res.status(400).json({ error: 'Montant, date et description sont obligatoires et doivent être valides' });
+    }
+    // Bénéficiaire employé (table employes commune) : explicite, sinon
+    // l'employé lié au compte connecté (employes.user_id).
+    let beneficiaireEmployeId = null;
+    const rawBeneficiaire = req.body.beneficiaireEmployeId ?? req.body.employeBeneficiaireId;
+    if (rawBeneficiaire) {
+      const bid = Number(rawBeneficiaire);
+      if (!Number.isSafeInteger(bid) || bid <= 0) {
+        return res.status(400).json({ error: 'Employé bénéficiaire invalide' });
+      }
+      const [beneficiaire] = await db.select({ id: employes.id, actif: employes.actif })
+        .from(employes)
+        .where(and(eq(employes.id, bid), eq(employes.entrepriseId, req.entrepriseId))).limit(1);
+      if (!beneficiaire) return res.status(404).json({ error: 'Employé bénéficiaire introuvable' });
+      if (beneficiaire.actif === false) {
+        return res.status(409).json({ error: 'Cet employé est inactif : réactivez-le dans la Paie avant une nouvelle note de frais.' });
+      }
+      beneficiaireEmployeId = bid;
+    } else {
+      const [linked] = await db.select({ id: employes.id }).from(employes)
+        .where(and(eq(employes.userId, req.user.id),
+          eq(employes.entrepriseId, req.entrepriseId))).limit(1);
+      beneficiaireEmployeId = linked?.id || null;
     }
     const result = await db.transaction(async (tx) => {
     const idempotency = await claimIdempotentOperation({
@@ -218,6 +255,7 @@ router.post('/create', async (req, res) => {
       entrepriseId: req.entrepriseId,
       projetId,
       employeId: req.user.id,
+      beneficiaireEmployeId,
       categorieId: categorie.id,
       montant: numericAmount,
       dateDepense: parsedDate,
@@ -273,12 +311,23 @@ router.get('/list', async (req, res) => {
   try {
     const { employeId } = req.query;
     const where = [eq(depenses.entrepriseId, req.entrepriseId)];
-    if (employeId) where.push(eq(depenses.employeId, parseInt(employeId)));
+    if (employeId) where.push(eq(depenses.beneficiaireEmployeId, parseInt(employeId)));
 
     const depensesList = await db.query.depenses.findMany({
       where: and(...where)
     });
-    res.json(depensesList);
+    const annuaire = await db.select({
+      id: employes.id, nom: employes.nom, prenom: employes.prenom, actif: employes.actif,
+    }).from(employes).where(eq(employes.entrepriseId, req.entrepriseId));
+    const byId = new Map(annuaire.map((e) => [e.id, e]));
+    res.json(depensesList.map((d) => {
+      const beneficiaire = d.beneficiaireEmployeId ? byId.get(d.beneficiaireEmployeId) : null;
+      return {
+        ...d,
+        employeNom: beneficiaire ? `${beneficiaire.prenom} ${beneficiaire.nom}`.trim() : null,
+        employeActif: beneficiaire ? beneficiaire.actif !== false : null,
+      };
+    }));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -602,9 +651,10 @@ router.post('/remboursement', async (req, res) => {
       }
 
       let employeNom = 'Employé';
-      if (depense.employeId) {
+      const beneficiaireId = depense.beneficiaireEmployeId || null;
+      if (beneficiaireId) {
         const [employe] = await tx.select().from(employes).where(and(
-          eq(employes.id, depense.employeId),
+          eq(employes.id, beneficiaireId),
           eq(employes.entrepriseId, req.entrepriseId)
         )).limit(1);
         if (employe) employeNom = `${employe.prenom || ''} ${employe.nom || ''}`.trim();

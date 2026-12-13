@@ -8,7 +8,8 @@ process.env.DATABASE_URL ??= 'postgresql://test:test@127.0.0.1:1/test';
 
 const {
   DEFAULT_PAIE_PARAMETERS, buildPayrollValidationLines, calculatePayslip,
-  sanitizePaieParameters, summarizePayslips,
+  leaveBalance, sanitizePaieParameters, seniorityRate, seniorityYears,
+  summarizePayslips,
 } = await import('../src/services/paieService.js');
 const { getPlanCapabilities } = await import('../src/services/planEntitlements.js');
 const { assertDeleteCoverage, DELETE_STEPS } = await import('../src/services/trialLifecycle.js');
@@ -210,4 +211,99 @@ test('paie : tables tenant couvertes par la suppression, calcul pur en démo', (
   assert.ok(order.indexOf('periodes_paie') < order.indexOf('employes'));
   assert.ok(order.indexOf('periodes_paie') < order.indexOf('ecritures'));
   assert.ok(DEMO_READONLY_POST_PATHS.has('/api/paie/calculer'));
+});
+
+test('paie : prime d’ancienneté CCIT art. 40 automatique et configurable', () => {
+  assert.equal(seniorityYears('2022-01-03', '2026-01-31'), 4);
+  assert.equal(seniorityRate(1), 0);
+  assert.equal(seniorityRate(2), 2);
+  assert.equal(seniorityRate(3), 2);
+  assert.equal(seniorityRate(4), 3);
+  assert.equal(seniorityRate(10), 9);
+  assert.equal(seniorityRate(40), 35);
+  // 4 ans, minimum catégorie 103 500 → prime 3 % = 3 105, cotisable.
+  const p = calculatePayslip({
+    employee: {
+      salaireBase: 180000, salaireMinimumCategorie: 103500,
+      indemnitesRegulieresTransport: 15000, dateEmbauche: '2022-01-03',
+      personnesACharge: 1,
+    },
+    month: 1, year: 2026,
+  });
+  assert.equal(p.seniority.amount, 3105);
+  assert.equal(p.brut, 198105);
+  assert.ok(p.lines.some((l) => l.code === 'PRIME_ANCIENNETE'));
+  // Désactivable par entreprise.
+  const off = calculatePayslip({
+    employee: { salaireBase: 180000, dateEmbauche: '2020-01-01' },
+    month: 1, year: 2026, parameters: { seniority: { enabled: false } },
+  });
+  assert.equal(off.seniority.amount, 0);
+});
+
+test('paie : congés — solde 2,5 j/mois et allocation sur le bulletin', () => {
+  const balance = leaveBalance({ dateEmbauche: '2024-02-03' }, 15, '2026-02-28');
+  assert.deepEqual(balance, { months: 24, acquis: 60, pris: 15, solde: 45 });
+  // 15 j de congé, référence 132 400 (base 120 000 + transport 10 000
+  // + ancienneté 2 % de 120 000) : allocation 66 200, salaire remplacé
+  // 60 000, brut 138 600, cotisations sur le total.
+  const p = calculatePayslip({
+    employee: {
+      salaireBase: 120000, indemnitesRegulieresTransport: 10000,
+      dateEmbauche: '2024-02-03',
+    },
+    month: 2, year: 2026, leave: { days: 15, acquis: 60, pris: 15, solde: 45 },
+  });
+  assert.equal(p.leave.allocation, 66200);
+  assert.equal(p.brut, 138600);
+  assert.equal(p.baseCnss, 138600);
+  assert.ok(p.lines.some((l) => l.code === 'ALLOCATION_CONGE'));
+});
+
+test('paie : identité employé unique Dépenses/Paie, comptes 421/422 clarifiés', async () => {
+  const { depenses, congesEmployes } = await import('../src/schema.js');
+  const { getTableConfig } = await import('drizzle-orm/pg-core');
+  const depCols = getTableConfig(depenses).columns.map((c) => c.name);
+  assert.ok(depCols.includes('beneficiaire_employe_id'));
+  assert.ok(MULTI_TENANT_TABLES.includes('conges_employes'));
+  assert.ok(DELETE_STEPS.some((step) => step.table === 'conges_employes'));
+  const { ACCOUNTING_ACCOUNT_ROLES } = await import('../src/services/accountingAccountMappings.js');
+  const byKey = Object.fromEntries(ACCOUNTING_ACCOUNT_ROLES.map((r) => [r.key, r]));
+  assert.equal(byKey.employee_advances.defaultNumber, '421');
+  assert.match(byKey.employee_advances.label, /notes de frais/);
+  assert.equal(byKey.personnel_advance_recovery.defaultNumber, '422');
+  assert.equal(byKey.personnel_payable.defaultNumber, '421');
+});
+
+test('remboursement note de frais via paie : non cotisable, pas de double charge', () => {
+  const p = calculatePayslip({
+    employee: { salaireBase: 100000 },
+    adjustments: [{ type: 'remboursement_depense', amount: 10000, depenseId: 7 }],
+  });
+  assert.equal(p.brut, 100000);
+  assert.equal(p.baseCnss, 100000);
+  assert.equal(p.remboursementsDepenses, 10000);
+  assert.equal(p.netAPayer, 101000);
+  const totals = summarizePayslips([p]);
+  const lines = buildPayrollValidationLines(totals, {
+    remuneration: 641, socialCharges: 645, payable: 421,
+    socialOrganisms: 431, incomeTax: 4471, advanceRecovery: 422,
+  }, 'Paie');
+  const debit421 = lines.filter((l) => l.compteComptableId === 421)
+    .reduce((s, l) => s + l.debit, 0);
+  assert.equal(debit421, 10000);
+  assert.equal(lines.filter((l) => l.compteComptableId === 641)
+    .reduce((s, l) => s + l.debit, 0), 100000);
+  assert.equal(lines.reduce((s, l) => s + l.debit, 0),
+    lines.reduce((s, l) => s + l.credit, 0));
+});
+
+test('départ en cours de mois : prorata exact + indemnité congés', () => {
+  const p = calculatePayslip({
+    employee: { salaireBase: 310000, dateDepart: '2026-01-15' },
+    month: 1, year: 2026, leave: { solde: 10 },
+  });
+  assert.equal(p.lines.find((l) => l.code === 'BASE').amount, 150000);
+  assert.equal(p.depart.indemniteConges, 103333);
+  assert.equal(p.brut, 253333);
 });

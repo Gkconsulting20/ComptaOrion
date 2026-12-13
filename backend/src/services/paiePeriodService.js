@@ -4,13 +4,15 @@
 // démo fixe (même code, mêmes écritures).
 import { and, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import {
-  bulletinsPaie, comptesBancaires, comptesComptables, employes, entreprises,
-  ecritures, journaux, lignesBulletin, lignesEcritures, paiementsPaie,
-  parametresPaie, periodesPaie,
+  bulletinsPaie, comptesBancaires, comptesComptables, congesEmployes,
+  depenses, employes, entreprises, ecritures, journaux, lignesBulletin,
+  lignesEcritures, paiementsPaie, parametresPaie, periodesPaie,
+  remboursementsEmployes,
 } from '../schema.js';
 import {
-  buildPayrollValidationLines, calculatePayslip, reverseEntryLines,
-  sanitizePaieParameters, summarizePayslips,
+  buildPayrollValidationLines, calculatePayslip, leaveBalance,
+  reverseEntryLines, sanitizePaieParameters, seniorityRate, seniorityYears,
+  summarizePayslips,
 } from './paieService.js';
 import {
   createEcritureComptable, getCompteByNumeroExact, getCompteTresorerie,
@@ -55,6 +57,7 @@ export function employeeSnapshot(employee) {
     departement: employee.departement || null,
     typeContrat: employee.typeContrat || null,
     dateEmbauche: employee.dateEmbauche || null,
+    salaireMinimumCategorie: employee.salaireMinimumCategorie || null,
     personnesACharge: Number(employee.personnesACharge) || 0,
     modePaiement: employee.modePaiement || 'virement',
   };
@@ -95,17 +98,75 @@ export async function priorYearToDate(executor, entrepriseId, annee, mois) {
   return byEmployee;
 }
 
-export function computeBulletinDetail(employee, parametres, annee, mois, adjustments, prior) {
+/** Jours de congé d'un employé tombant dans le mois (jours calendaires). */
+export function leaveDaysInMonth(conges, annee, mois) {
+  const start = Date.UTC(annee, mois - 1, 1);
+  const end = Date.UTC(annee, mois, 0);
+  let days = 0;
+  for (const conge of conges || []) {
+    const from = Math.max(start, Date.parse(`${conge.dateDebut}T00:00:00Z`));
+    const to = Math.min(end, Date.parse(`${conge.dateFin}T00:00:00Z`));
+    if (to >= from) days += Math.round((to - from) / 86400000) + 1;
+  }
+  return days;
+}
+
+/**
+ * Contexte congés/ancienneté d'un employé pour une période : jours du
+ * mois, allocation (1/12 de la rémunération des 12 derniers mois si
+ * l'historique existe, sinon référence mensuelle), solde de congés.
+ */
+export async function employeeLeaveContext(tx, entrepriseId, employee, parametres, annee, mois) {
+  const conges = await tx.select().from(congesEmployes)
+    .where(and(eq(congesEmployes.entrepriseId, Number(entrepriseId)),
+      eq(congesEmployes.employeId, employee.id)));
+  const periodEnd = lastDayOfMonth(annee, mois);
+  const takenTotal = conges
+    .filter((c) => String(c.dateFin) <= periodEnd)
+    .reduce((sum, c) => sum + (Number(c.jours) || 0), 0);
+  const balance = leaveBalance(employee, takenTotal, periodEnd, parametres);
+  const days = leaveDaysInMonth(conges, annee, mois);
+  let allocation = null;
+  if (days > 0) {
+    const rows = await tx.select({ brut: bulletinsPaie.brut })
+      .from(bulletinsPaie)
+      .innerJoin(periodesPaie, eq(bulletinsPaie.periodeId, periodesPaie.id))
+      .where(and(
+        eq(bulletinsPaie.entrepriseId, Number(entrepriseId)),
+        eq(bulletinsPaie.employeId, employee.id),
+        ne(periodesPaie.statut, 'annulee'),
+        sql`(${periodesPaie.annee} * 12 + ${periodesPaie.mois}) < ${annee * 12 + mois}`,
+        sql`(${periodesPaie.annee} * 12 + ${periodesPaie.mois}) > ${annee * 12 + mois - 12}`,
+      ));
+    const historyBrut = rows.reduce((sum, r) => sum + (Number(r.brut) || 0), 0);
+    if (rows.length > 0 && historyBrut > 0) {
+      // Allocation 1/12 de la rémunération de référence, prorata jours/30.
+      const divisor = sanitizePaieParameters(parametres).leave.allocationDivisor;
+      allocation = Math.round((historyBrut / divisor / 30) * days);
+    }
+  }
+  const years = seniorityYears(employee.dateEmbauche, periodEnd);
+  return {
+    conges,
+    leave: { days, allocation, acquis: balance.acquis, pris: balance.pris, solde: balance.solde },
+    anciennete: { annees: years, taux: seniorityRate(years, parametres) },
+  };
+}
+
+export function computeBulletinDetail(employee, parametres, annee, mois, adjustments, prior, leave = null) {
   const payslip = calculatePayslip({
     employee: {
       ...employee,
       salaireBase: Number(employee.salaireBase) || 0,
+      salaireMinimumCategorie: Number(employee.salaireMinimumCategorie) || 0,
       personnesACharge: Number(employee.personnesACharge) || 0,
     },
     adjustments: adjustments || [],
     parameters: parametres,
     month: mois,
+    year: annee,
     prior: prior || null,
+    leave,
   });
   const { parameters, ...detail } = payslip;
   return {
@@ -118,16 +179,59 @@ export function computeBulletinDetail(employee, parametres, annee, mois, adjustm
         brut: (prior?.brut || 0) + payslip.brut,
         net: (prior?.net || 0) + payslip.netAPayer,
         irpp: (prior?.irppWithheld || 0) + payslip.irpp,
-        congesAcquisJours: payslip.leave.accruedDaysYearToDate,
+        congesAcquisJours: payslip.leave.acquis ?? payslip.leave.accruedDaysYearToDate,
+        congesPrisJours: payslip.leave.pris,
+        congesSoldeJours: payslip.leave.solde,
         allocationCongesEstimee: Math.round(((prior?.brut || 0) + payslip.brut) / 12),
       },
     },
   };
 }
 
+/**
+ * Remboursements de notes de frais via paie : chaque ajustement
+ * remboursement_depense est rattaché à une note VALIDÉE du module
+ * Dépenses, bénéficiaire = cet employé, montant plafonné au restant
+ * approuvé. Échec explicite sinon (pas de remboursement fantôme).
+ */
+export async function resolveExpenseAdjustments(tx, entrepriseId, employee, adjustments) {
+  const resolved = [];
+  for (const adj of adjustments || []) {
+    if (adj?.type !== 'remboursement_depense') { resolved.push(adj); continue; }
+    const depenseId = Number(adj.depenseId);
+    if (!Number.isSafeInteger(depenseId) || depenseId <= 0) {
+      throw Object.assign(new Error('Note de frais à rembourser non précisée.'), { status: 400 });
+    }
+    const [depense] = await tx.select().from(depenses)
+      .where(and(eq(depenses.id, depenseId), eq(depenses.entrepriseId, Number(entrepriseId))))
+      .limit(1);
+    if (!depense) throw Object.assign(new Error('Note de frais introuvable.'), { status: 404 });
+    if (depense.beneficiaireEmployeId !== employee.id) {
+      throw Object.assign(new Error('Cette note de frais appartient à un autre employé.'), { status: 409 });
+    }
+    if (!['approuvée', 'partiellement_remboursée'].includes(String(depense.statut || ''))) {
+      throw Object.assign(new Error('Seule une note de frais validée peut être remboursée via la paie.'), { status: 409 });
+    }
+    const remaining = Number(depense.montantApprouve || 0) - Number(depense.montantRembourse || 0);
+    const amount = Number(adj.amount) > 0 ? Number(adj.amount) : remaining;
+    if (!(amount > 0) || amount > remaining + 0.005) {
+      throw Object.assign(new Error('Le remboursement dépasse le montant approuvé restant de la note.'), { status: 400 });
+    }
+    resolved.push({
+      ...adj, amount,
+      label: adj.label || `Remboursement note de frais n° ${depense.id} — ${depense.description || ''}`.trim(),
+    });
+  }
+  return resolved;
+}
+
 async function upsertBulletin(tx, entrepriseId, periode, employee, parametres, adjustments, prior) {
+  adjustments = await resolveExpenseAdjustments(tx, entrepriseId, employee, adjustments);
+  const { leave } = await employeeLeaveContext(
+    tx, entrepriseId, employee, parametres, periode.annee, periode.mois,
+  );
   const { payslip, detail } = computeBulletinDetail(
-    employee, parametres, periode.annee, periode.mois, adjustments, prior,
+    employee, parametres, periode.annee, periode.mois, adjustments, prior, leave,
   );
   const values = {
     entrepriseId: Number(entrepriseId),
@@ -180,12 +284,22 @@ async function upsertBulletin(tx, entrepriseId, periode, employee, parametres, a
  */
 export async function generatePeriodBulletins(tx, entrepriseId, periode) {
   if (periode.statut !== 'brouillon') {
-    throw Object.assign(new Error('Seule une période en brouillon peut être (re)générée.'), { status: 409 });
+    throw Object.assign(new Error(
+      'Période déjà validée : régénération impossible. Un seul bulletin par employé et par période (unicité garantie en base).',
+    ), { status: 409 });
   }
   const { parametres } = await getPaieSettings(tx, entrepriseId);
-  const employees = await tx.select().from(employes)
-    .where(and(eq(employes.entrepriseId, Number(entrepriseId)), eq(employes.actif, true)))
+  const periodStart = `${periode.annee}-${String(periode.mois).padStart(2, '0')}-01`;
+  const allEmployees = await tx.select().from(employes)
+    .where(eq(employes.entrepriseId, Number(entrepriseId)))
     .orderBy(employes.nom, employes.prenom);
+  // Exclus : inactifs, et partis avant le début de la période. Inclus :
+  // actifs, et partis pendant/après la période (prorata le mois du départ).
+  const employees = allEmployees.filter((e) => {
+    const depart = e.dateDepart ? String(e.dateDepart).slice(0, 10) : null;
+    if (depart && depart < periodStart) return false;
+    return e.actif === true || Boolean(depart);
+  });
   const existing = await tx.select().from(bulletinsPaie)
     .where(and(eq(bulletinsPaie.periodeId, periode.id), eq(bulletinsPaie.entrepriseId, Number(entrepriseId))));
   const adjustmentsByEmployee = new Map(existing.map((b) => [b.employeId, b.ajustements || []]));
@@ -311,6 +425,31 @@ export async function validatePeriod(tx, entrepriseId, periodeId, userId = null)
   }).where(eq(periodesPaie.id, periode.id)).returning();
   await tx.update(bulletinsPaie).set({ statut: 'validee', updatedAt: new Date() })
     .where(eq(bulletinsPaie.periodeId, periode.id));
+  // Notes de frais remboursées via ce bulletin : statut + trace.
+  const fullBulletins = await tx.select().from(bulletinsPaie)
+    .where(eq(bulletinsPaie.periodeId, periode.id));
+  for (const bulletin of fullBulletins) {
+    for (const adj of bulletin.ajustements || []) {
+      if (adj.type !== 'remboursement_depense' || !adj.depenseId) continue;
+      const [depense] = await tx.select().from(depenses)
+        .where(and(eq(depenses.id, adj.depenseId), eq(depenses.entrepriseId, Number(entrepriseId))))
+        .for('update').limit(1);
+      if (!depense) continue;
+      const totalRembourse = Number(depense.montantRembourse || 0) + Number(adj.amount || 0);
+      await tx.insert(remboursementsEmployes).values({
+        entrepriseId: Number(entrepriseId), depenseId: depense.id,
+        montantRembourse: Number(adj.amount).toFixed(2),
+        dateRemboursement: new Date(lastDayOfMonth(periode.annee, periode.mois)),
+        methodePaiement: 'paie', statut: 'complété',
+      });
+      await tx.update(depenses).set({
+        montantRembourse: totalRembourse.toFixed(2),
+        statut: totalRembourse >= Number(depense.montantApprouve || 0) - 0.005
+          ? 'remboursée' : 'partiellement_remboursée',
+        updatedAt: new Date(),
+      }).where(eq(depenses.id, depense.id));
+    }
+  }
   return { periode: updated, ecriture: entry, totaux };
 }
 
@@ -496,6 +635,29 @@ export async function cancelPeriod(tx, entrepriseId, periodeId, {
   }).where(eq(periodesPaie.id, periode.id)).returning();
   await tx.update(bulletinsPaie).set({ statut: 'annulee', updatedAt: new Date() })
     .where(eq(bulletinsPaie.periodeId, periode.id));
+  if (periode.ecritureId) {
+    const fullBulletins = await tx.select().from(bulletinsPaie)
+      .where(eq(bulletinsPaie.periodeId, periode.id));
+    for (const bulletin of fullBulletins) {
+      for (const adj of bulletin.ajustements || []) {
+        if (adj.type !== 'remboursement_depense' || !adj.depenseId) continue;
+        await tx.delete(remboursementsEmployes).where(and(
+          eq(remboursementsEmployes.depenseId, adj.depenseId),
+          eq(remboursementsEmployes.entrepriseId, Number(entrepriseId)),
+          eq(remboursementsEmployes.methodePaiement, 'paie'),
+        ));
+        const [depense] = await tx.select().from(depenses)
+          .where(eq(depenses.id, adj.depenseId)).limit(1);
+        if (!depense) continue;
+        const restant = Math.max(0, Number(depense.montantRembourse || 0) - Number(adj.amount || 0));
+        await tx.update(depenses).set({
+          montantRembourse: restant.toFixed(2),
+          statut: restant > 0 ? 'partiellement_remboursée' : 'approuvée',
+          updatedAt: new Date(),
+        }).where(eq(depenses.id, depense.id));
+      }
+    }
+  }
   return { periode: updated, contrepassation, contrepassationPaiement };
 }
 

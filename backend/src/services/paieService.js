@@ -26,8 +26,14 @@
 // - Heures supplémentaires (majorations par défaut, paramétrables) :
 //   +20 % (41e-48e h), +40 % (au-delà), +65 % dimanche/férié de jour,
 //   +65 % nuit jour ouvrable, +100 % nuit dimanche/férié.
-// - Congés : 2,5 jours/mois, allocation 1/12 de la rémunération des
-//   12 derniers mois (cumul affiché sur le bulletin).
+// - Congés (Code du travail 2021 art. 200-202 ; CCIT 2026 art. 49) :
+//   2,5 jours calendaires par mois de service effectif (30/an), droit
+//   après 1 an (prorata dès 6 mois par accord), allocation = 1/12 de la
+//   rémunération de la période de référence.
+// - Prime d'ancienneté (CCIT 2026 art. 40, en vigueur 20 mai 2026) :
+//   majoration du salaire minimum de base de la catégorie : 2 % après
+//   2 ans de présence, +1 % par année à partir de la 4e, plafond 35 %.
+//   Cotisable CNSS/AMU et imposable IRPP comme un salaire.
 // - Échéances : DRC CNSS+AMU et IRPP au plus tard le 15 du mois suivant,
 //   régularisation IRPP le 15 janvier, DAS le 31 janvier.
 
@@ -62,7 +68,8 @@ export const DEFAULT_PAIE_PARAMETERS = Object.freeze({
     nightWeekday: 65,
     nightSundayHoliday: 100,
   },
-  leave: { daysPerMonth: 2.5 },
+  leave: { daysPerMonth: 2.5, allocationDivisor: 12, referenceDays: 30, payBalanceOnDeparture: true },
+  seniority: { enabled: true, firstYears: 2, firstRate: 2, yearlyRate: 1, cap: 35 },
   absenceDivisor: 30,
   salaryTaxRate: 0,
   trainingRate: 0,
@@ -111,6 +118,7 @@ export function sanitizePaieParameters(raw = {}) {
   const irpp = isObject(input.irpp) ? input.irpp : {};
   const overtime = isObject(input.overtime) ? input.overtime : {};
   const leave = isObject(input.leave) ? input.leave : {};
+  const seniority = isObject(input.seniority) ? input.seniority : {};
   const deadlines = isObject(input.deadlines) ? input.deadlines : {};
 
   const amuTotal = clampRate(amu.total, d.amu.total);
@@ -157,7 +165,19 @@ export function sanitizePaieParameters(raw = {}) {
       nightWeekday: clampRate(overtime.nightWeekday, d.overtime.nightWeekday),
       nightSundayHoliday: clampRate(overtime.nightSundayHoliday, d.overtime.nightSundayHoliday),
     },
-    leave: { daysPerMonth: positiveNumber(leave.daysPerMonth, d.leave.daysPerMonth) },
+    leave: {
+      daysPerMonth: positiveNumber(leave.daysPerMonth, d.leave.daysPerMonth),
+      allocationDivisor: positiveNumber(leave.allocationDivisor, d.leave.allocationDivisor, { allowZero: false }),
+      referenceDays: positiveNumber(leave.referenceDays, d.leave.referenceDays, { allowZero: false }),
+      payBalanceOnDeparture: leave.payBalanceOnDeparture !== false,
+    },
+    seniority: {
+      enabled: seniority.enabled !== false,
+      firstYears: positiveNumber(seniority.firstYears, d.seniority.firstYears),
+      firstRate: clampRate(seniority.firstRate, d.seniority.firstRate),
+      yearlyRate: clampRate(seniority.yearlyRate, d.seniority.yearlyRate),
+      cap: clampRate(seniority.cap, d.seniority.cap),
+    },
     absenceDivisor: positiveNumber(input.absenceDivisor, d.absenceDivisor, { allowZero: false }),
     salaryTaxRate: clampRate(input.salaryTaxRate, d.salaryTaxRate),
     trainingRate: clampRate(input.trainingRate, d.trainingRate),
@@ -219,6 +239,8 @@ export function sanitizeRubrique(raw) {
       ? { quantity: Number(raw.quantity) } : {}),
     ...(Number.isFinite(Number(raw.rate)) && raw.rate !== undefined && raw.rate !== null
       ? { rate: Number(raw.rate) } : {}),
+    ...(Number.isSafeInteger(Number(raw.depenseId)) && Number(raw.depenseId) > 0
+      ? { depenseId: Number(raw.depenseId) } : {}),
   };
 }
 
@@ -271,6 +293,18 @@ export function rubriquesFromAdjustments(adjustments = [], employee = {}, parame
           rubriques.push(sanitizeRubrique({
             code: 'AVANCE', label: label || 'Avance sur salaire (reprise)',
             type: 'retenue_net', amount: -Math.abs(amount), cnss: false, amu: false, irpp: false,
+          }));
+        }
+        break;
+      case 'remboursement_depense':
+        // Note de frais validée remboursée via la paie : pas un salaire,
+        // ni cotisable ni imposable, ajouté au net (Cap, 12 déc. 2026).
+        if (Number.isFinite(amount) && amount > 0) {
+          rubriques.push(sanitizeRubrique({
+            code: 'REMB_DEPENSE',
+            label: label || 'Remboursement de note de frais',
+            type: 'remboursement', amount, cnss: false, amu: false, irpp: false,
+            depenseId: raw.depenseId,
           }));
         }
         break;
@@ -334,6 +368,49 @@ export function annualIrpp(taxableAnnual, brackets) {
   return { taxableRounded: rounded, tax: Math.floor(tax / 10) * 10, detail };
 }
 
+
+/** Années complètes de présence à une date (fin de période par défaut). */
+export function seniorityYears(dateEmbauche, atDate) {
+  if (!dateEmbauche || !atDate) return 0;
+  const start = new Date(`${String(dateEmbauche).slice(0, 10)}T00:00:00Z`);
+  const end = new Date(`${String(atDate).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+  let years = end.getUTCFullYear() - start.getUTCFullYear();
+  const anniversary = Date.UTC(end.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+  if (end.getTime() < anniversary) years -= 1;
+  return Math.max(0, years);
+}
+
+/** Mois complets de service (acquisition des congés). */
+export function serviceMonths(dateEmbauche, atDate) {
+  if (!dateEmbauche || !atDate) return 0;
+  const start = new Date(`${String(dateEmbauche).slice(0, 10)}T00:00:00Z`);
+  const end = new Date(`${String(atDate).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+  let months = (end.getUTCFullYear() - start.getUTCFullYear()) * 12
+    + (end.getUTCMonth() - start.getUTCMonth());
+  if (end.getUTCDate() < start.getUTCDate()) months -= 1;
+  return Math.max(0, months);
+}
+
+/** Taux CCIT art. 40 : 2 % à 2 ans, +1 %/an dès la 4e année, plafond. */
+export function seniorityRate(years, parameters) {
+  const params = sanitizePaieParameters(parameters);
+  const cfg = params.seniority;
+  if (!cfg.enabled || years < cfg.firstYears) return 0;
+  const extra = Math.max(0, years - cfg.firstYears - 1);
+  return Math.min(cfg.cap, cfg.firstRate + extra * cfg.yearlyRate);
+}
+
+/** Solde de congés : acquis (2,5 j/mois de service) − jours pris. */
+export function leaveBalance(employee, takenDays, atDate, parameters) {
+  const params = sanitizePaieParameters(parameters);
+  const months = serviceMonths(employee?.dateEmbauche, atDate);
+  const acquis = Math.round(months * params.leave.daysPerMonth * 10) / 10;
+  const pris = Math.round((Number(takenDays) || 0) * 10) / 10;
+  return { months, acquis, pris, solde: Math.round((acquis - pris) * 10) / 10 };
+}
+
 /**
  * Calcule un bulletin mensuel complet.
  * @param {object} input
@@ -350,18 +427,106 @@ export function annualIrpp(taxableAnnual, brackets) {
  */
 export function calculatePayslip({
   employee = {}, rubriques = null, adjustments = [], parameters = {},
-  month = 1, prior = null,
+  month = 1, year = null, prior = null, leave = null,
 } = {}) {
   const params = sanitizePaieParameters(parameters);
-  const baseRubriques = (Array.isArray(rubriques) ? rubriques.map(sanitizeRubrique).filter(Boolean)
+  let baseRubriques = (Array.isArray(rubriques) ? rubriques.map(sanitizeRubrique).filter(Boolean)
     : defaultRubriquesFromEmployee(employee));
-  const allRubriques = [...baseRubriques, ...rubriquesFromAdjustments(adjustments, employee, params)];
+  // Départ en cours de mois : prorata exact (jours travaillés / jours
+  // du mois) sur salaire de base, indemnités fixes et avantages.
+  const departDate = employee.dateDepart ? String(employee.dateDepart).slice(0, 10) : null;
+  let depart = null;
+  if (departDate && year) {
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const periodStart = `${year}-${String(month).padStart(2, '0')}-01`;
+    const periodEndIso = `${year}-${String(month).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+    if (departDate >= periodStart && departDate < periodEndIso) {
+      const daysWorked = Number(departDate.slice(8, 10));
+      const ratio = daysWorked / daysInMonth;
+      baseRubriques = baseRubriques.map((r) => (
+        ['BASE', 'IND_TRANSPORT', 'IND_LOGEMENT', 'IND_AUTRES',
+          'AV_LOGEMENT', 'AV_VEHICULE', 'AV_AUTRES'].includes(r.code)
+          ? { ...r, amount: roundFranc(r.amount * ratio),
+              label: `${r.label} (prorata départ ${daysWorked}/${daysInMonth} j)` }
+          : r));
+      depart = { dateDepart: departDate, daysWorked, daysInMonth, ratio };
+    } else if (departDate >= periodStart && departDate <= periodEndIso) {
+      depart = { dateDepart: departDate, daysWorked: daysInMonth, daysInMonth, ratio: 1 };
+    }
+  }
+  // Ancienneté automatique (CCIT art. 40) sauf prime récurrente manuelle.
+  const periodEnd = year
+    ? new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) : null;
+  const years = periodEnd ? seniorityYears(employee.dateEmbauche, periodEnd) : 0;
+  const rate = seniorityRate(years, params);
+  const seniorityBase = Number(employee.salaireMinimumCategorie) > 0
+    ? Number(employee.salaireMinimumCategorie) : Number(employee.salaireBase) || 0;
+  const seniorityAmount = rate > 0
+    ? roundFranc(((seniorityBase * rate) / 100) * (depart?.ratio ?? 1)) : 0;
+  const autoRubriques = [];
+  if (seniorityAmount > 0 && !baseRubriques.some((r) => r.code === 'PRIME_ANCIENNETE')) {
+    autoRubriques.push(sanitizeRubrique({
+      code: 'PRIME_ANCIENNETE',
+      label: `Prime d'ancienneté (${years} ans, ${rate} %)`,
+      type: 'gain', amount: seniorityAmount, rate,
+      cnss: true, amu: true, irpp: true,
+    }));
+  }
+  // Congés du mois : l'allocation (1/12 de la rémunération de référence,
+  // prorata des jours) remplace le salaire de base des jours d'absence.
+  const leaveDays = Math.max(0, Number(leave?.days) || 0);
+  let leaveAllocation = 0;
+  if (leaveDays > 0) {
+    const referenceMonthly = Number(leave?.referenceMonthly) > 0
+      ? Number(leave.referenceMonthly)
+      : (Number(employee.salaireBase) || 0)
+        + (Number(employee.indemnitesRegulieresTransport) || 0)
+        + (Number(employee.indemnitesRegulieresLogement) || 0)
+        + (Number(employee.indemnitesRegulieresAutres) || 0) + seniorityAmount;
+    leaveAllocation = Number(leave?.allocation) > 0
+      ? roundFranc(leave.allocation)
+      : roundFranc((referenceMonthly / params.leave.referenceDays) * leaveDays);
+    const replaced = roundFranc(((Number(employee.salaireBase) || 0)
+      / params.leave.referenceDays) * leaveDays);
+    autoRubriques.push(sanitizeRubrique({
+      code: 'CONGE_SALAIRE_REMPLACE', label: `Congé — salaire remplacé (${leaveDays} j)`,
+      type: 'gain', amount: -replaced, quantity: leaveDays, cnss: true, amu: true, irpp: true,
+    }));
+    autoRubriques.push(sanitizeRubrique({
+      code: 'ALLOCATION_CONGE', label: `Allocation de congé (${leaveDays} j)`,
+      type: 'gain', amount: leaveAllocation, quantity: leaveDays,
+      cnss: true, amu: true, irpp: true,
+    }));
+  }
+  let indemniteCongesDepart = 0;
+  if (depart && params.leave.payBalanceOnDeparture && Number(leave?.solde) > 0) {
+    const referenceMonthly = (Number(employee.salaireBase) || 0)
+      + (Number(employee.indemnitesRegulieresTransport) || 0)
+      + (Number(employee.indemnitesRegulieresLogement) || 0)
+      + (Number(employee.indemnitesRegulieresAutres) || 0)
+      + (rate > 0 ? roundFranc((seniorityBase * rate) / 100) : 0);
+    indemniteCongesDepart = roundFranc(
+      (referenceMonthly / params.leave.referenceDays) * Number(leave.solde));
+    if (indemniteCongesDepart > 0) {
+      autoRubriques.push(sanitizeRubrique({
+        code: 'INDEMNITE_CONGES_DEPART',
+        label: `Indemnité compensatrice de congés (${leave.solde} j restants)`,
+        type: 'gain', amount: indemniteCongesDepart, quantity: Number(leave.solde),
+        cnss: true, amu: true, irpp: true,
+      }));
+    }
+  }
+  const allRubriques = [...baseRubriques, ...autoRubriques.filter(Boolean),
+    ...rubriquesFromAdjustments(adjustments, employee, params)];
 
   const sum = (predicate) => allRubriques.filter(predicate)
     .reduce((total, r) => total + r.amount, 0);
   const brutEspeces = sum((r) => r.type === 'gain');
   const avantagesNature = sum((r) => r.type === 'avantage');
   const remboursements = sum((r) => r.type === 'remboursement');
+  const remboursementsDepenses = sum(
+    (r) => r.type === 'remboursement' && r.code === 'REMB_DEPENSE',
+  );
   const retenuesNet = -sum((r) => r.type === 'retenue_net'); // positif
   const avances = -sum((r) => r.type === 'retenue_net' && r.code === 'AVANCE');
   const autresRetenuesNet = retenuesNet - avances;
@@ -454,6 +619,7 @@ export function calculatePayslip({
     brutEspeces,
     avantagesNature,
     remboursements,
+    remboursementsDepenses,
     retenuesNet,
     avances,
     autresRetenuesNet,
@@ -490,10 +656,18 @@ export function calculatePayslip({
     },
     netAPayer,
     coutEmployeur,
+    seniority: { years, rate, base: seniorityBase, amount: seniorityAmount },
     leave: {
       daysPerMonth: params.leave.daysPerMonth,
       accruedDaysYearToDate: params.leave.daysPerMonth * monthsElapsed,
+      daysThisMonth: leaveDays,
+      allocation: leaveAllocation,
+      acquis: leave?.acquis ?? null,
+      pris: leave?.pris ?? null,
+      solde: leave?.solde ?? null,
     },
+    depart: depart ? { ...depart, indemniteConges: indemniteCongesDepart,
+      soldeCongesRestant: leave?.solde ?? null } : null,
     parameters: params,
   };
 }
@@ -506,6 +680,7 @@ export function summarizePayslips(payslips = []) {
     brut: total((p) => p.brut),
     avantagesNature: total((p) => p.avantagesNature),
     remboursements: total((p) => p.remboursements),
+    remboursementsDepenses: total((p) => p.remboursementsDepenses),
     retenuesNet: total((p) => p.retenuesNet),
     avances: total((p) => p.avances),
     autresRetenuesNet: total((p) => p.autresRetenuesNet),
@@ -550,7 +725,14 @@ export function buildPayrollValidationLines(totals, accounts, label) {
     if (amount) lines.push({ compteComptableId: account, debit: 0, credit: amount, libelle: lineLabel });
   };
   debit(accounts.remuneration, totals.brut, `${label} — rémunérations brutes`);
-  debit(accounts.remuneration, totals.remboursements, `${label} — remboursements de frais`);
+  // Remboursements de frais génériques : charge. Notes de frais déjà
+  // comptabilisées à leur validation (D charge / C 421) : on éteint la
+  // dette envers l'employé (D 421), aucune charge en double.
+  debit(accounts.remuneration,
+    (totals.remboursements || 0) - (totals.remboursementsDepenses || 0),
+    `${label} — remboursements de frais`);
+  debit(accounts.payable, totals.remboursementsDepenses,
+    `${label} — extinction dette notes de frais remboursées via paie`);
   debit(accounts.socialCharges, totals.chargesPatronales, `${label} — charges sociales patronales`);
   credit(accounts.payable, totals.netAPayer + (totals.autresRetenuesNet || 0), `${label} — net à payer au personnel`);
   credit(accounts.socialOrganisms, totals.aReverserCnssAmu, `${label} — CNSS + AMU à reverser`);

@@ -6,7 +6,7 @@ export const ACCOUNTING_ACCOUNT_ROLES = [
   { key: 'customer', label: 'Clients', defaultNumber: '4111' },
   { key: 'checks_to_deposit', label: 'Chèques à encaisser', defaultNumber: '5112' },
   { key: 'purchase_returns', label: 'Retours et réductions sur achats', defaultNumber: '609' },
-  { key: 'employee_advances', label: 'Avances au personnel', defaultNumber: '421' },
+  { key: 'employee_advances', label: 'Personnel créditeur — notes de frais (421)', defaultNumber: '421' },
   { key: 'vat_payable', label: 'TVA à payer', defaultNumber: '4434' },
   { key: 'tax_payable', label: 'Autres impôts et taxes à payer', defaultNumber: '44' },
   { key: 'bank', label: 'Banque', defaultNumber: '52' },
@@ -33,10 +33,10 @@ export const ACCOUNTING_ACCOUNT_ROLES = [
   { key: 'result_profit', label: 'Résultat de l’exercice (bénéfice)', defaultNumber: '120', optional: true },
   { key: 'result_loss', label: 'Résultat de l’exercice (perte)', defaultNumber: '129', optional: true },
   // Module Paie (12 déc. 2026) — optionnels, défauts SYSCOHADA, aucun
-  // code bloqué. NOTE : le rôle historique employee_advances pointe sur
-  // 421 (utilisé par les notes de frais) alors que les avances au
-  // personnel relèvent du 422 ; la paie utilise donc un rôle distinct
-  // personnel_advance_recovery (422) sans toucher à l'existant.
+  // code bloqué. Clarifié le 12 déc. 2026 (Cap) : 421 = personnel
+  // créditeur (net à payer, notes de frais approuvées à rembourser) ;
+  // 422 = avances et acomptes versés au personnel (débiteur), repris
+  // sur le bulletin. Rôles distincts, tous deux configurables.
   { key: 'personnel_remuneration', label: 'Paie — Rémunérations du personnel', defaultNumber: '641', optional: true },
   { key: 'personnel_social_charges', label: 'Paie — Charges de sécurité sociale', defaultNumber: '645', optional: true },
   { key: 'personnel_payable', label: 'Paie — Personnel, rémunérations dues', defaultNumber: '421', optional: true },

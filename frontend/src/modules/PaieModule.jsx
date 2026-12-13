@@ -68,7 +68,8 @@ function bulletinHtml(bulletin, periode, employeur) {
     + `${lineRows(patronales)}<tr class="tot"><td>Coût employeur</td><td></td><td></td><td class="n">${fmt(d.coutEmployeur)}</td></tr></table>`
     + `<table><tr class="tot"><td>Net à payer</td><td class="n">${fmt(d.netAPayer)}</td></tr>`
     + `<tr><td>Cumuls année — brut / net / IRPP</td><td class="n">${fmt(d.cumuls?.brut)} / ${fmt(d.cumuls?.net)} / ${fmt(d.cumuls?.irpp)}</td></tr>`
-    + `<tr><td>Congés acquis (cumul année)</td><td class="n">${esc(d.cumuls?.congesAcquisJours ?? '')} jours · allocation estimée (1/12) ${fmt(d.cumuls?.allocationCongesEstimee)}</td></tr></table>`;
+    + `<tr><td>Ancienneté</td><td class="n">${esc(d.seniority?.years ?? 0)} an(s) · prime ${esc(d.seniority?.rate ?? 0)} %</td></tr>`
+    + `<tr><td>Congés — acquis / pris / solde</td><td class="n">${esc(d.cumuls?.congesAcquisJours ?? '')} / ${esc(d.cumuls?.congesPrisJours ?? '')} / ${esc(d.cumuls?.congesSoldeJours ?? '')} jours</td></tr></table>`;
 }
 
 const emptyEmployee = {
@@ -78,7 +79,7 @@ const emptyEmployee = {
   indemnitesRegulieresAutres: '', avantagesNatureLogement: '',
   avantagesNatureVehicule: '', avantagesNatureAutres: '',
   personnesACharge: 0, modePaiement: 'virement', telephone: '', email: '',
-  rubriquesRecurrentes: '[]', actif: true,
+  salaireMinimumCategorie: '', dateDepart: '', actif: true,
 };
 
 export function PaieModule() {
@@ -95,6 +96,7 @@ export function PaieModule() {
   const [payment, setPayment] = useState({ datePaiement: now.toISOString().slice(0, 10), modePaiement: 'virement', compteBancaireId: '' });
   const [adjustmentDraft, setAdjustmentDraft] = useState({});
   const [paramsForm, setParamsForm] = useState(null);
+  const [congeForm, setCongeForm] = useState({ employeId: '', dateDebut: '', dateFin: '', motif: '' });
   const [numeroCnss, setNumeroCnss] = useState('');
 
   const load = useCallback(async () => {
@@ -102,7 +104,7 @@ export function PaieModule() {
     try {
       const bootstrap = await api.get('/paie/bootstrap');
       setData(bootstrap);
-      setParamsForm(JSON.stringify(bootstrap.parametres, null, 2));
+      setParamsForm(bootstrap.parametres);
       setNumeroCnss(bootstrap.numeroCnss || '');
       setError('');
     } catch (err) {
@@ -164,10 +166,7 @@ export function PaieModule() {
 
   const saveEmployee = async (event) => {
     event.preventDefault();
-    let rubriques;
-    try { rubriques = JSON.parse(employeeForm.rubriquesRecurrentes || '[]'); }
-    catch { setError('Rubriques récurrentes : JSON invalide.'); return; }
-    const payload = { ...employeeForm, rubriquesRecurrentes: rubriques };
+    const payload = { ...employeeForm };
     await act(async () => {
       if (editingEmployee) await api.put(`/paie/employes/${editingEmployee}`, payload);
       else await api.post('/paie/employes', payload);
@@ -208,8 +207,16 @@ export function PaieModule() {
 
   return (
     <div style={{ padding: 20 }}>
-      <h2 style={{ marginTop: 0 }}>Paie togolaise <span style={{ fontSize: 13, color: '#64748b' }}>
-        CNSS · AMU · IRPP — forfait Premium</span></h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <h2 style={{ marginTop: 0 }}>Paie togolaise <span style={{ fontSize: 13, color: '#64748b' }}>
+          CNSS · AMU · IRPP — forfait Premium</span></h2>
+        <button type="button" className="btn-primary" onClick={() => {
+          setTab('employes'); setEditingEmployee(null); setEmployeeForm(emptyEmployee);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}>＋ Nouvel employé</button>
+      </div>
+      <p style={{ fontSize: 13, color: '#475569' }}>Les employés sont les mêmes que dans le module
+        Dépenses (notes de frais) : un employé créé ici y est utilisable, et inversement.</p>
       {error && <div role="alert" style={{ background: '#fef2f2', color: '#991b1b', padding: 12, borderRadius: 8, marginBottom: 12 }}>{error}</div>}
       {notice && <div role="status" style={{ background: '#ecfdf5', color: '#065f46', padding: 12, borderRadius: 8, marginBottom: 12 }}>{notice}</div>}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
@@ -268,6 +275,12 @@ export function PaieModule() {
                       && act(() => api.post(`/paie/periodes/${periode.id}/valider`), 'Paie validée, écriture SA passée.')}>Valider + écriture comptable</button>
                 </>}
                 <button type="button" className="btn-secondary" onClick={exportLivreCsv}>Livre de paie CSV</button>
+                <button type="button" className="btn-secondary"
+                  onClick={() => downloadEcrituresCsv(periode.annee, periode.mois)}>
+                  Écritures de paie CSV (auditeur)</button>
+                <button type="button" className="btn-secondary"
+                  onClick={() => downloadEcrituresCsv(periode.annee)}>
+                  Écritures de paie CSV — année {periode.annee}</button>
                 <button type="button" className="btn-secondary" onClick={() => printHtml('Livre de paie',
                   `<h1>Livre de paie — ${MOIS[periode.mois - 1]} ${periode.annee}</h1><table>`
                   + '<tr><th>Employé</th><th class="n">Brut</th><th class="n">CNSS sal.</th><th class="n">AMU sal.</th>'
@@ -360,6 +373,7 @@ export function PaieModule() {
                                 <option value="prime">Prime</option><option value="heures_sup">Heures sup.</option>
                                 <option value="absence">Absence</option><option value="avance">Avance (reprise)</option>
                                 <option value="remboursement">Remboursement frais</option>
+                                <option value="remboursement_depense">Rembourser une note de frais validée</option>
                                 <option value="avantage">Avantage en nature</option>
                                 <option value="retenue_net">Autre retenue</option>
                               </select>
@@ -375,7 +389,20 @@ export function PaieModule() {
                               {draft.type === 'absence' && (
                                 <NumberInput placeholder="Jours" value={draft.days} style={{ width: 80 }}
                                   onChange={(e) => setDraft({ days: e.target.value })} />)}
-                              {draft.type !== 'heures_sup' && draft.type !== 'absence' && (
+                              {draft.type === 'remboursement_depense' && (
+                                <select value={draft.depenseId || ''}
+                                  onChange={(e) => setDraft({ depenseId: e.target.value })}>
+                                  <option value="">Note de frais validée de cet employé…</option>
+                                  {(data.depensesApprouvees || [])
+                                    .filter((dep) => dep.beneficiaireEmployeId === b.employeId)
+                                    .map((dep) => (
+                                      <option key={dep.id} value={dep.id}>
+                                        n° {dep.id} — {dep.description} — restant {fmt(
+                                          Number(dep.montantApprouve || 0) - Number(dep.montantRembourse || 0))} FCFA
+                                      </option>))}
+                                </select>)}
+                              {draft.type !== 'heures_sup' && draft.type !== 'absence'
+                                && draft.type !== 'remboursement_depense' && (
                                 <NumberInput placeholder="Montant FCFA" value={draft.amount} style={{ width: 130 }}
                                   onChange={(e) => setDraft({ amount: e.target.value })} />)}
                               <input placeholder="Libellé" value={draft.label} style={{ width: 150 }}
@@ -388,6 +415,7 @@ export function PaieModule() {
                                     hours: draft.hours ? Number(draft.hours) : undefined,
                                     days: draft.days ? Number(draft.days) : undefined,
                                     category: draft.category,
+                                    depenseId: draft.depenseId ? Number(draft.depenseId) : undefined,
                                   }],
                                 }), 'Bulletin recalculé.')}>Ajouter + recalculer</button>
                               {(b.ajustements || []).length > 0 && (
@@ -409,6 +437,7 @@ export function PaieModule() {
 
       {tab === 'employes' && (
         <div>
+          <h3>{editingEmployee ? 'Modifier l’employé' : 'Créer un nouvel employé'}</h3>
           <form onSubmit={saveEmployee} style={{ marginBottom: 20 }}>
             <div style={grid}>
               {field('Nom *', employeeForm.nom, (v) => setEmployeeForm({ ...employeeForm, nom: v }))}
@@ -420,7 +449,9 @@ export function PaieModule() {
               {field('Département', employeeForm.departement, (v) => setEmployeeForm({ ...employeeForm, departement: v }))}
               {field('Contrat (CDI, CDD…)', employeeForm.typeContrat, (v) => setEmployeeForm({ ...employeeForm, typeContrat: v }))}
               {field('Date d’embauche', employeeForm.dateEmbauche, (v) => setEmployeeForm({ ...employeeForm, dateEmbauche: v }), 'date')}
+              {field('Date de départ (si parti)', employeeForm.dateDepart, (v) => setEmployeeForm({ ...employeeForm, dateDepart: v }), 'date')}
               {field('Salaire de base (FCFA)', employeeForm.salaireBase, (v) => setEmployeeForm({ ...employeeForm, salaireBase: v }), 'number')}
+              {field('Salaire minimum de la catégorie (prime d’ancienneté)', employeeForm.salaireMinimumCategorie, (v) => setEmployeeForm({ ...employeeForm, salaireMinimumCategorie: v }), 'number')}
               {field('Indemnité transport', employeeForm.indemnitesRegulieresTransport, (v) => setEmployeeForm({ ...employeeForm, indemnitesRegulieresTransport: v }), 'number')}
               {field('Indemnité logement (espèces)', employeeForm.indemnitesRegulieresLogement, (v) => setEmployeeForm({ ...employeeForm, indemnitesRegulieresLogement: v }), 'number')}
               {field('Autres indemnités', employeeForm.indemnitesRegulieresAutres, (v) => setEmployeeForm({ ...employeeForm, indemnitesRegulieresAutres: v }), 'number')}
@@ -431,13 +462,6 @@ export function PaieModule() {
               {field('Téléphone', employeeForm.telephone, (v) => setEmployeeForm({ ...employeeForm, telephone: v }))}
               {field('E-mail', employeeForm.email, (v) => setEmployeeForm({ ...employeeForm, email: v }))}
             </div>
-            <label style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-              Rubriques récurrentes (JSON : label, amount, type gain/avantage/remboursement,
-              drapeaux cnss/amu/irpp) — ex. [{`{"label":"Prime d’ancienneté","amount":15000,"cnss":true,"amu":true,"irpp":true}`}]
-              <textarea value={employeeForm.rubriquesRecurrentes} rows={3}
-                onChange={(e) => setEmployeeForm({ ...employeeForm, rubriquesRecurrentes: e.target.value })}
-                style={{ width: '100%', marginTop: 4, fontFamily: 'monospace' }} />
-            </label>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, fontSize: 14 }}>
               <input type="checkbox" checked={employeeForm.actif}
                 onChange={(e) => setEmployeeForm({ ...employeeForm, actif: e.target.checked })} />
@@ -445,28 +469,38 @@ export function PaieModule() {
             </label>
             <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
               <button type="submit" className="btn-primary">
-                {editingEmployee ? 'Mettre à jour' : 'Ajouter l’employé'}</button>
+                {editingEmployee ? 'Mettre à jour l’employé' : '＋ Créer l’employé'}</button>
               {editingEmployee && <button type="button" className="btn-secondary"
                 onClick={() => { setEditingEmployee(null); setEmployeeForm(emptyEmployee); }}>Annuler</button>}
             </div>
           </form>
           <table className="data-table" style={{ width: '100%' }}>
-            <thead><tr><th>Employé</th><th>Matricule</th><th>Poste</th><th>Salaire de base</th><th>Actif</th><th /></tr></thead>
+            <thead><tr><th>Employé</th><th>Matricule</th><th>Poste</th><th>Salaire de base</th>
+              <th>Ancienneté</th><th>Prime ancienneté</th><th>Solde congés</th><th>Statut</th><th>Actions</th></tr></thead>
             <tbody>
               {data.employes.map((e) => (
                 <tr key={e.id}>
                   <td>{e.prenom} {e.nom}</td><td>{e.matricule || '—'}</td><td>{e.poste || '—'}</td>
-                  <td>{fmt(e.salaireBase)}</td><td>{e.actif ? 'Oui' : 'Non'}</td>
+                  <td>{fmt(e.salaireBase)}</td>
+                  <td>{e.ancienneteAnnees ?? 0} an(s)</td>
+                  <td>{e.primeAncienneteTaux ?? 0} %</td>
+                  <td>{e.conges?.solde ?? '—'} j (acquis {e.conges?.acquis ?? '—'}, pris {e.conges?.pris ?? '—'})</td>
+                  <td>{e.dateDepart ? `Parti le ${e.dateDepart}` : (e.actif ? 'Actif' : 'Inactif')}</td>
                   <td style={{ display: 'flex', gap: 6 }}>
                     <button type="button" className="btn-small" onClick={() => {
                       setEditingEmployee(e.id);
                       setEmployeeForm({ ...emptyEmployee, ...e, numeroCnss: e.numeroCnss || '',
-                        dateEmbauche: e.dateEmbauche || '',
-                        rubriquesRecurrentes: JSON.stringify(e.rubriquesRecurrentes || []) });
+                        dateEmbauche: e.dateEmbauche || '', dateDepart: e.dateDepart || '',
+                        salaireMinimumCategorie: e.salaireMinimumCategorie || '' });
                     }}>Modifier</button>
-                    {e.actif && <button type="button" className="btn-small"
-                      onClick={() => act(() => api.put(`/paie/employes/${e.id}`, { ...e, numeroCnss: e.numeroCnss, actif: false }),
-                        'Employé désactivé.')}>Désactiver</button>}
+                    {e.actif
+                      ? <button type="button" className="btn-small"
+                          onClick={() => window.confirm(`Rendre ${e.prenom} ${e.nom} inactif ? Il sortira des prochaines paies et des nouvelles notes de frais, sans perdre son historique.`)
+                            && act(() => api.put(`/paie/employes/${e.id}`, { ...e, numeroCnss: e.numeroCnss, actif: false }),
+                              'Employé rendu inactif.')}>Rendre inactif</button>
+                      : <button type="button" className="btn-small"
+                          onClick={() => act(() => api.put(`/paie/employes/${e.id}`, { ...e, numeroCnss: e.numeroCnss, actif: true, dateDepart: null }),
+                            'Employé réactivé.')}>Réactiver</button>}
                   </td>
                 </tr>
               ))}
@@ -475,30 +509,85 @@ export function PaieModule() {
         </div>
       )}
 
-      {tab === 'parametres' && (
+      {tab === 'employes' && (
+        <section style={{ marginTop: 28 }}>
+          <h3>Congés des employés</h3>
+          <p style={{ fontSize: 13, color: '#475569' }}>Acquisition : 2,5 jours par mois de service
+            (30 jours par an). Enregistrez les congés pris : l’allocation de congé du mois
+            (1/12 de la rémunération de référence) est calculée automatiquement sur le bulletin.</p>
+          <form style={{ ...grid, alignItems: 'end', marginBottom: 16 }}
+            onSubmit={(ev) => { ev.preventDefault(); act(async () => {
+              await api.post('/paie/conges', congeForm);
+              setCongeForm({ employeId: '', dateDebut: '', dateFin: '', motif: '' });
+            }, 'Congé enregistré.'); }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>Employé
+              <select required value={congeForm.employeId}
+                onChange={(e) => setCongeForm({ ...congeForm, employeId: e.target.value })}
+                style={{ padding: '7px 9px', border: '1px solid #cbd5e1', borderRadius: 6 }}>
+                <option value="">Choisir…</option>
+                {data.employes.filter((e) => e.actif).map((e) => (
+                  <option key={e.id} value={e.id}>{e.prenom} {e.nom} (solde {e.conges?.solde ?? '—'} j)</option>))}
+              </select></label>
+            {field('Début du congé', congeForm.dateDebut, (v) => setCongeForm({ ...congeForm, dateDebut: v }), 'date')}
+            {field('Fin du congé', congeForm.dateFin, (v) => setCongeForm({ ...congeForm, dateFin: v }), 'date')}
+            {field('Motif (facultatif)', congeForm.motif, (v) => setCongeForm({ ...congeForm, motif: v }))}
+            <button type="submit" className="btn-primary">Enregistrer le congé</button>
+          </form>
+          <table className="data-table" style={{ width: '100%' }}>
+            <thead><tr><th>Employé</th><th>Du</th><th>Au</th><th>Jours</th><th>Motif</th><th /></tr></thead>
+            <tbody>
+              {(data.conges || []).map((c) => {
+                const emp = data.employes.find((e) => e.id === c.employeId);
+                return (
+                  <tr key={c.id}>
+                    <td>{emp ? `${emp.prenom} ${emp.nom}` : `#${c.employeId}`}</td>
+                    <td>{String(c.dateDebut).slice(0, 10)}</td><td>{String(c.dateFin).slice(0, 10)}</td>
+                    <td>{Number(c.jours)}</td><td>{c.motif || '—'}</td>
+                    <td><button type="button" className="btn-small"
+                      onClick={() => window.confirm('Supprimer ce congé ? Le solde et les bulletins en brouillon seront recalculés.')
+                        && act(() => api.delete(`/paie/conges/${c.id}`), 'Congé supprimé.')}>Supprimer</button></td>
+                  </tr>
+                );
+              })}
+              {(data.conges || []).length === 0 && <tr><td colSpan={6}>Aucun congé enregistré.</td></tr>}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {tab === 'parametres' && paramsForm && (
         <div style={{ maxWidth: 860 }}>
-          <p style={{ fontSize: 14 }}>Tous les taux et barèmes sont modifiables par entreprise.
-            Défauts officiels Togo vérifiés le 12 déc. 2026 : CNSS pension 12,5 %/4 %,
-            prestations familiales 3 %, risques professionnels 2 % (décret 2012-038) ;
-            AMU 10 % (5 %/5 % par défaut, employeur ≥ 50 %) ; IRPP barème LF 2023,
-            abattement 28 % plafonné à 10 M FCFA/an, charges de famille 10 000 FCFA/mois
-            (max 6) ; SMIG 52 500 FCFA. Échéances : DRC et IRPP le 15 du mois suivant,
-            régularisation le 15 janvier, DAS le 31 janvier.</p>
-          {field('N° CNSS de l’employeur', numeroCnss, setNumeroCnss)}
-          <label style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-            Paramètres (JSON : smig, cnss, amu, irpp + barème, majorations heures sup.,
-            congés, taxe sur les salaires, formation, échéances)
-            <textarea value={paramsForm || ''} rows={26} onChange={(e) => setParamsForm(e.target.value)}
-              style={{ width: '100%', marginTop: 4, fontFamily: 'monospace', fontSize: 12 }} />
+          <p style={{ fontSize: 14 }}>Tous les taux sont modifiables par entreprise.
+            Défauts officiels Togo : CNSS pension 12,5 %/4 %, prestations familiales 3 %,
+            risques professionnels 2 % ; AMU 10 % (5 %/5 %) ; IRPP barème LF 2023,
+            abattement 28 % ; SMIG 52 500 FCFA ; prime d’ancienneté CCIT art. 40
+            (2 % après 2 ans, +1 % par an dès la 4e année, plafond 35 %) ;
+            congés 2,5 jours par mois, allocation 1/12. Échéances le 15 du mois suivant.</p>
+          <div style={grid}>
+            {field('N° CNSS de l’employeur', numeroCnss, setNumeroCnss)}
+            {field('SMIG (FCFA)', paramsForm.smig, (v) => setParamsForm({ ...paramsForm, smig: Number(v) }), 'number')}
+            {field('CNSS pension employeur %', paramsForm.cnss.pensionEmployer, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, pensionEmployer: Number(v) } }), 'number')}
+            {field('CNSS pension salarié %', paramsForm.cnss.pensionEmployee, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, pensionEmployee: Number(v) } }), 'number')}
+            {field('CNSS prestations familiales %', paramsForm.cnss.family, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, family: Number(v) } }), 'number')}
+            {field('CNSS risques professionnels %', paramsForm.cnss.risk, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, risk: Number(v) } }), 'number')}
+            {field('AMU employeur %', paramsForm.amu.employer, (v) => setParamsForm({ ...paramsForm, amu: { ...paramsForm.amu, employer: Number(v), total: Number(v) + paramsForm.amu.employee } }), 'number')}
+            {field('AMU salarié %', paramsForm.amu.employee, (v) => setParamsForm({ ...paramsForm, amu: { ...paramsForm.amu, employee: Number(v), total: paramsForm.amu.employer + Number(v) } }), 'number')}
+            {field('IRPP abattement %', paramsForm.irpp.allowanceRate, (v) => setParamsForm({ ...paramsForm, irpp: { ...paramsForm.irpp, allowanceRate: Number(v) } }), 'number')}
+            {field('IRPP charge de famille /mois', paramsForm.irpp.familyChargeMonthly, (v) => setParamsForm({ ...paramsForm, irpp: { ...paramsForm.irpp, familyChargeMonthly: Number(v) } }), 'number')}
+            {field('Ancienneté : taux après 2 ans %', paramsForm.seniority.firstRate, (v) => setParamsForm({ ...paramsForm, seniority: { ...paramsForm.seniority, firstRate: Number(v) } }), 'number')}
+            {field('Ancienneté : +%/an dès la 4e année', paramsForm.seniority.yearlyRate, (v) => setParamsForm({ ...paramsForm, seniority: { ...paramsForm.seniority, yearlyRate: Number(v) } }), 'number')}
+            {field('Ancienneté : plafond %', paramsForm.seniority.cap, (v) => setParamsForm({ ...paramsForm, seniority: { ...paramsForm.seniority, cap: Number(v) } }), 'number')}
+            {field('Congés acquis /mois (jours)', paramsForm.leave.daysPerMonth, (v) => setParamsForm({ ...paramsForm, leave: { ...paramsForm.leave, daysPerMonth: Number(v) } }), 'number')}
+          </div>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12, fontSize: 14 }}>
+            <input type="checkbox" checked={paramsForm.seniority.enabled !== false}
+              onChange={(e) => setParamsForm({ ...paramsForm, seniority: { ...paramsForm.seniority, enabled: e.target.checked } })} />
+            Prime d’ancienneté automatique sur les bulletins
           </label>
           <button type="button" className="btn-primary" style={{ marginTop: 12 }}
-            onClick={() => {
-              let parsed;
-              try { parsed = JSON.parse(paramsForm); }
-              catch { setError('Paramètres : JSON invalide.'); return; }
-              act(() => api.put('/paie/parametres', { parametres: parsed, numeroCnss }),
-                'Paramètres de paie enregistrés (appliqués aux prochaines générations).');
-            }}>Enregistrer les paramètres</button>
+            onClick={() => act(() => api.put('/paie/parametres', { parametres: paramsForm, numeroCnss }),
+              'Paramètres de paie enregistrés (appliqués aux prochaines générations).')}>
+            Enregistrer les paramètres</button>
         </div>
       )}
     </div>

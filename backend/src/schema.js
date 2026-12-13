@@ -939,7 +939,11 @@ export const depenses = pgTable('depenses', {
   id: serial('id').primaryKey(),
   entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
   projetId: integer('projet_id').references(() => projetsAssociatifs.id),
+  // employe_id historique = utilisateur créateur de la note de frais.
   employeId: integer('employe_id').references(() => users.id).notNull(),
+  // Bénéficiaire : UNE seule identité employé (table employes, partagée
+  // Dépenses/Paie — Cap, 12 déc. 2026).
+  beneficiaireEmployeId: integer('beneficiaire_employe_id').references(() => employes.id),
   categorieId: integer('categorie_id').references(() => categoriesDepenses.id).notNull(),
   montant: decimal('montant', { precision: 15, scale: 2 }).notNull(),
   dateDepense: date('date_depense').notNull(),
@@ -1005,6 +1009,12 @@ export const employes = pgTable('employes', {
   typeContrat: varchar('type_contrat', { length: 50 }).default('CDI'),
   dateEmbauche: date('date_embauche'),
   dateFinContrat: date('date_fin_contrat'),
+  // Départ de l'entreprise : exclu des paies postérieures, prorata le
+  // mois du départ, historique des bulletins conservé.
+  dateDepart: date('date_depart'),
+  // Salaire minimum de base de la catégorie (CCIT) : assiette de la
+  // prime d'ancienneté ; à défaut, le salaire de base est utilisé.
+  salaireMinimumCategorie: decimal('salaire_minimum_categorie', { precision: 15, scale: 2 }),
   salaireBase: decimal('salaire_base', { precision: 15, scale: 2 }),
   indemnitesRegulieresTransport: decimal('indemnites_regulieres_transport', { precision: 15, scale: 2 }).default('0'),
   indemnitesRegulieresLogement: decimal('indemnites_regulieres_logement', { precision: 15, scale: 2 }).default('0'),
@@ -1129,6 +1139,21 @@ export const paiementsPaie = pgTable('paiements_paie', {
   statut: varchar('statut', { length: 30 }).notNull().default('paye'),
   userId: integer('user_id').references(() => users.id),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+// Congés pris par employé (12 déc. 2026) : solde = acquis 2,5 j/mois
+// de service − jours pris ; l'allocation du mois est calculée à la
+// génération du bulletin (1/12 de la rémunération de référence).
+export const congesEmployes = pgTable('conges_employes', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  employeId: integer('employe_id').references(() => employes.id).notNull(),
+  dateDebut: date('date_debut').notNull(),
+  dateFin: date('date_fin').notNull(),
+  jours: decimal('jours', { precision: 8, scale: 2 }).notNull(),
+  motif: varchar('motif', { length: 255 }),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
 });
 
 // ==========================================

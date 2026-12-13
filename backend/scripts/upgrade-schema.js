@@ -37,7 +37,7 @@ const migrationScopes = new Map([
   // Module Paie (12 déc. 2026) : nouvelles tables + colonnes employes.
   ['paie', new Set([
     'employes', 'parametres_paie', 'periodes_paie', 'bulletins_paie',
-    'lignes_bulletin', 'paiements_paie',
+    'lignes_bulletin', 'paiements_paie', 'conges_employes', 'depenses',
   ])],
 ]);
 const scopedTables = scope ? migrationScopes.get(scope) : null;
@@ -480,7 +480,7 @@ try {
     }
   }
   if (!scope || scope === 'paie') {
-    for (const table of ['parametres_paie', 'periodes_paie', 'bulletins_paie', 'lignes_bulletin', 'paiements_paie']) {
+    for (const table of ['parametres_paie', 'periodes_paie', 'bulletins_paie', 'lignes_bulletin', 'paiements_paie', 'conges_employes']) {
       if (!present.has(table) && !added.has(table)) continue;
       console.log(`Protection des données de ${table} (${apply ? 'application' : 'simulation'})`);
       if (apply) await client.query(`
