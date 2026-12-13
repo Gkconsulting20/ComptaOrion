@@ -139,7 +139,7 @@ export async function employeeLeaveContext(tx, entrepriseId, employee, parametre
         sql`(${periodesPaie.annee} * 12 + ${periodesPaie.mois}) > ${annee * 12 + mois - 12}`,
       ));
     const historyBrut = rows.reduce((sum, r) => sum + (Number(r.brut) || 0), 0);
-    if (rows.length > 0 && historyBrut > 0) {
+    if (rows.length >= 12 && historyBrut > 0) {
       // Allocation 1/12 de la rémunération de référence, prorata jours/30.
       const divisor = sanitizePaieParameters(parametres).leave.allocationDivisor;
       allocation = Math.round((historyBrut / divisor / 30) * days);

@@ -472,7 +472,7 @@ router.get('/ecritures.csv', async (req, res) => {
       `attachment; filename=ecritures_paie_${annee}${mois ? `_${String(mois).padStart(2, '0')}` : ''}.csv`);
     return res.send('\uFEFF' + rows.join('\r\n'));
   } catch (error) {
-    return handleError(res, error, 'export des écritures de paie');
+    return fail(res, error, 'Export des écritures de paie impossible.');
   }
 });
 
