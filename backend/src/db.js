@@ -72,12 +72,23 @@ export function createRequestDatabase(connectionString) {
     // Workers provide the WebSocket implementation; do not use a Node ws socket.
     neonConfig.webSocketConstructor = globalThis.WebSocket;
     const pool = new NeonPool({ connectionString, max: 3, connectionTimeoutMillis: 15000 });
+    // Sans gestionnaire, une socket inactive fermée par Neon émet un
+    // événement 'error' non géré qui tue l'isolate Cloudflare
+    // (erreur 1101 intermittente sur toutes les routes, constatée le
+    // 12 déc. 2026 : « le module paie ne s'ouvre pas »). Le pool
+    // réutilisé doit survivre à la mort d'un client inactif.
+    pool.on('error', (err) => {
+      console.error('Erreur pool Neon (client inactif):', err?.message || err);
+    });
     return { pool, db: drizzleNeon({ client: pool, schema }) };
   }
   const pool = new pg.Pool({
     connectionString: normalizePostgresConnectionString(connectionString),
     max: 3,
     connectionTimeoutMillis: 15000,
+  });
+  pool.on('error', (err) => {
+    console.error('Erreur pool PostgreSQL (client inactif):', err?.message || err);
   });
   return { pool, db: drizzlePg({ client: pool, schema }) };
 }

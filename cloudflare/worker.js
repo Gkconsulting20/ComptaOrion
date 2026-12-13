@@ -29,6 +29,15 @@ async function getLiveRequestDatabase(connectionString) {
     }
   }
   cached = createRequestDatabase(connectionString);
+  // Si un client inactif du pool meurt (socket Neon fermée), on jette
+  // le pool du cache : la prochaine requête en reconstruit un propre,
+  // au lieu de réutiliser un pool mort. Le gestionnaire 'error' posé
+  // dans createRequestDatabase empêche l'exception 1101.
+  cached.pool.on('error', () => {
+    if (requestDatabases.get(connectionString) === cached) {
+      requestDatabases.delete(connectionString);
+    }
+  });
   requestDatabases.set(connectionString, cached);
   return cached;
 }
