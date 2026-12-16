@@ -218,7 +218,7 @@ function DevisTab() {
       render: (val, row) => row.client?.nom || '-'
     },
     { key: 'dateDevis', label: 'Date', render: (val) => val?.split('T')[0] || '-' },
-    { key: 'totalTTC', label: 'Montant TTC', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+    { key: 'totalTTC', label: 'Montant TTC', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
     { 
       key: 'statut', 
       label: 'Statut',
@@ -366,7 +366,7 @@ function DevisTab() {
                       { value: '', label: 'Ligne libre / service' },
                       ...produits.map((product) => ({
                         value: product.id,
-                        label: `${product.reference || ''} ${product.nom} — ${Number(product.prixVente || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`,
+                        label: `${product.reference || ''} ${product.nom} — ${Number(product.prixVente || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`,
                       }))
                     ]}
                   />
@@ -450,11 +450,11 @@ function DevisTab() {
             <div style={{ marginTop: '20px', padding: '15px', backgroundColor: '#f8f9fa', borderRadius: '8px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                 <strong>Total HT:</strong>
-                <span>{Number(totals.totalHT).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
+                <span>{Number(totals.totalHT).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                 <strong>TVA ({devisData.tauxTVA}%):</strong>
-                <span>{Number(totals.montantTVA).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
+                <span>{Number(totals.montantTVA).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
               </div>
               <div style={{ 
                 display: 'flex', 
@@ -465,7 +465,7 @@ function DevisTab() {
                 borderTop: '2px solid #dee2e6' 
               }}>
                 <strong>Total TTC:</strong>
-                <span>{Number(totals.totalTTC).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
+                <span>{Number(totals.totalTTC).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
               </div>
             </div>
 
@@ -511,9 +511,9 @@ function DevisTab() {
             {
               title: 'Totaux',
               fields: [
-                { label: 'Total HT', value: `${Number(selectedDevis.totalHT || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { label: 'TVA', value: `${Number(selectedDevis.montantTVA || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { label: 'Total TTC', value: `${Number(selectedDevis.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` }
+                { label: 'Total HT', value: `${Number(selectedDevis.totalHT || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { label: 'TVA', value: `${Number(selectedDevis.montantTVA || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { label: 'Total TTC', value: `${Number(selectedDevis.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` }
               ]
             }
           ]}
@@ -522,12 +522,12 @@ function DevisTab() {
             columns: [
               { key: 'description', label: 'Description' },
               { key: 'quantite', label: 'Qté', align: 'center' },
-              { key: 'prixUnitaire', label: 'P.U.', align: 'right', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+              { key: 'prixUnitaire', label: 'P.U.', align: 'right', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
               { key: 'remise', label: 'Remise', align: 'right', render: (val) => `${val || 0}%` },
               { key: 'total', label: 'Total', align: 'right', render: (val, row) => {
                 const montant = row.quantite * row.prixUnitaire;
                 const remise = montant * (row.remise / 100);
-                return `${(montant - remise).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`;
+                return `${(montant - remise).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`;
               }}
             ],
             data: selectedDevis.items
@@ -684,7 +684,7 @@ function BonsLivraisonTab() {
                 .filter(f => f.statut === 'validee' || f.statut === 'en_attente')
                 .map(facture => (
                   <option key={facture.id} value={facture.id}>
-                    {facture.numeroFacture} - {facture.client?.nom} - {Number(facture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                    {facture.numeroFacture} - {facture.client?.nom} - {Number(facture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                   </option>
                 ))}
             </select>
@@ -701,7 +701,7 @@ function BonsLivraisonTab() {
                 ✅ Facture sélectionnée: {selectedFacture.numeroFacture}
               </p>
               <p style={{ margin: '5px 0 0 0', fontSize: '14px' }}>
-                Client: {selectedFacture.client?.nom} | Montant: {Number(selectedFacture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                Client: {selectedFacture.client?.nom} | Montant: {Number(selectedFacture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </p>
             </div>
           )}
@@ -1017,7 +1017,7 @@ function FacturesClientTab() {
           { key: 'numeroFacture', label: 'N° Facture' },
           { key: 'client', label: 'Client', render: (_, row) => row.client?.nom || 'N/A' },
           { key: 'dateFacture', label: 'Date', render: (val) => new Date(val).toLocaleDateString() },
-          { key: 'totalTTC', label: 'Montant TTC', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+          { key: 'totalTTC', label: 'Montant TTC', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
           { key: 'statut', label: 'Statut', render: (_, row) => (
             <InvoiceStatusBadge 
               statut={row.statut} 
@@ -1149,7 +1149,7 @@ function FacturesClientTab() {
                         { value: '', label: 'Ligne libre / service' },
                         ...produits.map((product) => ({
                           value: product.id,
-                          label: `${product.reference || ''} ${product.nom} — ${Number(product.prixVente || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`,
+                          label: `${product.reference || ''} ${product.nom} — ${Number(product.prixVente || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`,
                         }))
                       ]}
                     />
@@ -1223,21 +1223,21 @@ function FacturesClientTab() {
               <div style={{ marginBottom: '15px' }}>
                 <strong>Total HT:</strong> {factureData.items.reduce((sum, item) =>
                   sum + item.quantite * item.prixUnitaire * (1 - item.remise / 100), 0
-                ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </div>
               <div style={{ marginBottom: '15px' }}>
                 <strong>TVA ({factureData.tauxTVA}%):</strong> {(
                   factureData.items.reduce((sum, item) =>
                     sum + item.quantite * item.prixUnitaire * (1 - item.remise / 100), 0
                   ) * factureData.tauxTVA / 100
-                ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </div>
               <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
                 <strong>Total TTC:</strong> {(
                   factureData.items.reduce((sum, item) => 
                     sum + item.quantite * item.prixUnitaire * (1 - item.remise / 100), 0
                   ) * (1 + factureData.tauxTVA / 100)
-                ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </div>
             </div>
 
@@ -1291,11 +1291,11 @@ function FacturesClientTab() {
             {
               title: 'Montants',
               fields: [
-                { label: 'Total HT', value: `${Number(selectedFacture.totalHT || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { label: 'TVA', value: `${Number(selectedFacture.montantTVA || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { label: 'Total TTC', value: `${Number(selectedFacture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`, highlight: true },
-                { label: 'Montant Payé', value: `${Number(selectedFacture.montantPaye || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { label: 'Reste à Payer', value: `${(Number(selectedFacture.totalTTC || 0) - Number(selectedFacture.montantPaye || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { label: 'Total HT', value: `${Number(selectedFacture.totalHT || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { label: 'TVA', value: `${Number(selectedFacture.montantTVA || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { label: 'Total TTC', value: `${Number(selectedFacture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`, highlight: true },
+                { label: 'Montant Payé', value: `${Number(selectedFacture.montantPaye || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { label: 'Reste à Payer', value: `${(Number(selectedFacture.totalTTC || 0) - Number(selectedFacture.montantPaye || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
               ]
             }
           ]}
@@ -1304,8 +1304,8 @@ function FacturesClientTab() {
             columns: [
               { key: 'description', label: 'Description' },
               { key: 'quantite', label: 'Qté', render: (val) => val || 0 },
-              { key: 'prixUnitaire', label: 'Prix Unit.', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-              { key: 'montantHT', label: 'Montant HT', render: (val, row) => `${((row.quantite || 0) * (row.prixUnitaire || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` }
+              { key: 'prixUnitaire', label: 'Prix Unit.', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+              { key: 'montantHT', label: 'Montant HT', render: (val, row) => `${((row.quantite || 0) * (row.prixUnitaire || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` }
             ],
             data: selectedFacture.items
           }] : []}
@@ -1609,7 +1609,7 @@ function RapportsTab() {
               onMouseLeave={(e) => e.currentTarget.style.transform = 'none'}>
                 <div style={{ fontSize: '12px', marginBottom: '5px', opacity: 0.9 }}>CHIFFRE D'AFFAIRES</div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(rapportPeriode.chiffreAffaires || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(rapportPeriode.chiffreAffaires || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '10px', marginTop: '8px', opacity: 0.7 }}>Cliquer pour détails</div>
               </div>
@@ -1647,7 +1647,7 @@ function RapportsTab() {
               onMouseLeave={(e) => e.currentTarget.style.transform = 'none'}>
                 <div style={{ fontSize: '12px', marginBottom: '5px', opacity: 0.9 }}>PAIEMENTS REÇUS</div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(rapportPeriode.paiementsRecus || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(rapportPeriode.paiementsRecus || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '10px', marginTop: '8px', opacity: 0.7 }}>Cliquer pour détails</div>
               </div>
@@ -1666,7 +1666,7 @@ function RapportsTab() {
               onMouseLeave={(e) => e.currentTarget.style.transform = 'none'}>
                 <div style={{ fontSize: '12px', marginBottom: '5px', opacity: 0.9 }}>SOLDES IMPAYÉS</div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(rapportPeriode.soldesImpayes || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(rapportPeriode.soldesImpayes || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '10px', marginTop: '8px', opacity: 0.7 }}>Cliquer pour détails</div>
               </div>
@@ -1680,7 +1680,7 @@ function RapportsTab() {
                     <tr style={{ backgroundColor: '#f8f9fa' }}>
                       <th style={{ padding: '12px', textAlign: 'left', borderBottom: '2px solid #dee2e6' }}>Client</th>
                       <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #dee2e6' }}>Factures</th>
-                      <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #dee2e6' }}>CA (XOF)</th>
+                      <th style={{ padding: '12px', textAlign: 'right', borderBottom: '2px solid #dee2e6' }}>CA (FCFA)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1732,7 +1732,7 @@ function RapportsTab() {
                   EN RETARD
                 </div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(creancesData.totaux?.enRetard || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(creancesData.totaux?.enRetard || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '11px', marginTop: '5px', opacity: 0.8 }}>
                   {creancesData.facturesParPeriode?.enRetard?.length || 0} facture(s)
@@ -1751,7 +1751,7 @@ function RapportsTab() {
                   0-30 JOURS
                 </div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(creancesData.totaux?.de0a30jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(creancesData.totaux?.de0a30jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '11px', marginTop: '5px', opacity: 0.8 }}>
                   {creancesData.facturesParPeriode?.de0a30jours?.length || 0} facture(s)
@@ -1770,7 +1770,7 @@ function RapportsTab() {
                   31-60 JOURS
                 </div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(creancesData.totaux?.de31a60jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(creancesData.totaux?.de31a60jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '11px', marginTop: '5px', opacity: 0.8 }}>
                   {creancesData.facturesParPeriode?.de31a60jours?.length || 0} facture(s)
@@ -1789,7 +1789,7 @@ function RapportsTab() {
                   61-90 JOURS
                 </div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(creancesData.totaux?.de61a90jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(creancesData.totaux?.de61a90jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '11px', marginTop: '5px', opacity: 0.8 }}>
                   {creancesData.facturesParPeriode?.de61a90jours?.length || 0} facture(s)
@@ -1808,7 +1808,7 @@ function RapportsTab() {
                   90+ JOURS
                 </div>
                 <div style={{ fontSize: '24px', fontWeight: 'bold' }}>
-                  {Number(creancesData.totaux?.plus90jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {Number(creancesData.totaux?.plus90jours || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
                 <div style={{ fontSize: '11px', marginTop: '5px', opacity: 0.8 }}>
                   {creancesData.facturesParPeriode?.plus90jours?.length || 0} facture(s)
@@ -1825,7 +1825,7 @@ function RapportsTab() {
               fontWeight: 'bold',
               fontSize: '18px'
             }}>
-              TOTAL CRÉANCES: {Number(creancesData.totaux?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+              TOTAL CRÉANCES: {Number(creancesData.totaux?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
             </div>
           </>
         )}
@@ -1839,7 +1839,7 @@ function RapportsTab() {
           <div className="metric-icon">💰</div>
           <div className="metric-info">
             <div className="metric-label">Chiffre d'Affaires Total</div>
-            <div className="metric-value">{Number(chiffreAffaireTotal || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
+            <div className="metric-value">{Number(chiffreAffaireTotal || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
           </div>
         </div>
 
@@ -1848,7 +1848,7 @@ function RapportsTab() {
           <div className="metric-info">
             <div className="metric-label">Échéances 7 jours</div>
             <div className="metric-value">{echeances.prochains7jours.count} factures</div>
-            <small>{Number(echeances.prochains7jours.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</small>
+            <small>{Number(echeances.prochains7jours.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</small>
           </div>
         </div>
 
@@ -1857,7 +1857,7 @@ function RapportsTab() {
           <div className="metric-info">
             <div className="metric-label">Échéances 30 jours</div>
             <div className="metric-value">{echeances.prochains30jours.count} factures</div>
-            <small>{Number(echeances.prochains30jours.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</small>
+            <small>{Number(echeances.prochains30jours.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</small>
           </div>
         </div>
 
@@ -1878,7 +1878,7 @@ function RapportsTab() {
               columns={[
                 { key: 'nom', label: 'Client' },
                 { key: 'nombreFactures', label: 'Factures', render: (val) => val || 0 },
-                { key: 'chiffreAffaires', label: 'CA', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` }
+                { key: 'chiffreAffaires', label: 'CA', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` }
               ]}
               data={topClients}
             />
@@ -1894,7 +1894,7 @@ function RapportsTab() {
               columns={[
                 { key: 'nom', label: 'Client' },
                 { key: 'nombreFactures', label: 'Factures', render: (val) => val || 0 },
-                { key: 'montantRetard', label: 'Montant', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` }
+                { key: 'montantRetard', label: 'Montant', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` }
               ]}
               data={clientsRetard}
             />
@@ -1911,7 +1911,7 @@ function RapportsTab() {
                 columns={[
                   { key: 'nom', label: 'Client' },
                   { key: 'nombrePaiements', label: 'Nb Paiements', render: (val) => val || 0 },
-                  { key: 'totalPaye', label: 'Total Payé', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` }
+                  { key: 'totalPaye', label: 'Total Payé', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` }
                 ]}
                 data={distributionPaiements}
               />
@@ -1986,7 +1986,7 @@ function RapportsTab() {
                             <td style={{ padding: '10px' }}>{item.date ? new Date(item.date).toLocaleDateString('fr-FR') : '-'}</td>
                             <td style={{ padding: '10px' }}>{item.numero}</td>
                             <td style={{ padding: '10px' }}>{item.client || '-'}</td>
-                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#3498db' }}>{Number(item.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#3498db' }}>{Number(item.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
                             <td style={{ padding: '10px', textAlign: 'center' }}>
                               <span style={{
                                 padding: '4px 8px', borderRadius: '4px', fontSize: '12px',
@@ -2001,7 +2001,7 @@ function RapportsTab() {
                             <td style={{ padding: '10px' }}>{item.client || '-'}</td>
                             <td style={{ padding: '10px' }}>{item.modePaiement || '-'}</td>
                             <td style={{ padding: '10px' }}>{item.reference || '-'}</td>
-                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#27ae60' }}>{Number(item.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#27ae60' }}>{Number(item.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
                           </>
                         ) : (
                           <>
@@ -2009,7 +2009,7 @@ function RapportsTab() {
                             <td style={{ padding: '10px' }}>{item.numero}</td>
                             <td style={{ padding: '10px' }}>{item.client || '-'}</td>
                             <td style={{ padding: '10px', color: '#e74c3c' }}>{item.echeance ? new Date(item.echeance).toLocaleDateString('fr-FR') : '-'}</td>
-                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#e74c3c' }}>{Number(item.solde || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                            <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#e74c3c' }}>{Number(item.solde || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
                           </>
                         )}
                       </tr>
@@ -2019,7 +2019,7 @@ function RapportsTab() {
                     <tr style={{ backgroundColor: '#f8f9fa', fontWeight: 'bold' }}>
                       <td colSpan={drillModal.type === 'paiements' ? 4 : 3} style={{ padding: '12px' }}>TOTAL</td>
                       <td style={{ padding: '12px', textAlign: 'right', color: drillModal.type === 'impayes' ? '#e74c3c' : '#333' }}>
-                        {Number(drillModal.data?.reduce((sum, item) => sum + parseFloat(item.montant || item.solde || 0), 0) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                        {Number(drillModal.data?.reduce((sum, item) => sum + parseFloat(item.montant || item.solde || 0), 0) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                       </td>
                       {(drillModal.type === 'chiffre-affaires' || drillModal.type === 'factures') && <td></td>}
                     </tr>
@@ -2163,7 +2163,7 @@ function PaiementsTab() {
       render: (val) => val?.numeroFacture || '-'
     },
     { key: 'datePaiement', label: 'Date', render: (val) => val?.split('T')[0] || '-' },
-    { key: 'montant', label: 'Montant', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+    { key: 'montant', label: 'Montant', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
     { 
       key: 'modePaiement', 
       label: 'Mode',
@@ -2215,7 +2215,7 @@ function PaiementsTab() {
                 borderRadius: '4px'
               }}>
                 <span>
-                  <strong>{f.numeroFacture}</strong> - {f.client?.nom} - {f.totalTTC} XOF
+                  <strong>{f.numeroFacture}</strong> - {f.client?.nom} - {f.totalTTC} FCFA
                 </span>
                 <Button size="small" variant="success" onClick={() => handleOpenPaymentModal(f)}>
                   💰 Enregistrer Paiement
@@ -2236,7 +2236,7 @@ function PaiementsTab() {
                 <span>
                   <strong>{payment.reference || `Chèque ${payment.id}`}</strong>
                   {' — '}{invoice?.client?.nom || 'Client'}
-                  {' — '}{Number(payment.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {' — '}{Number(payment.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </span>
                 <Button size="small" variant="success" onClick={() => {
                   setDepositData({ compteBancaireId: '', dateEncaissement: new Date().toISOString().slice(0, 10) });
@@ -2313,7 +2313,7 @@ function PaiementsTab() {
                       .sort((a, b) => new Date(a.dateFacture) - new Date(b.dateFacture))
                       .map(f => ({ 
                         value: f.id, 
-                        label: `${f.numeroFacture} - ${new Date(f.dateFacture).toLocaleDateString('fr-FR')} - ${f.totalTTC} XOF`
+                        label: `${f.numeroFacture} - ${new Date(f.dateFacture).toLocaleDateString('fr-FR')} - ${f.totalTTC} FCFA`
                       }))}
                     required
                   />
@@ -2427,7 +2427,7 @@ function PaiementsTab() {
                     />
                     <span>
                       Appliquer l’escompte de {Number(invoice.escomptePourcentage).toLocaleString('fr-FR')} % avant le {new Date(`${String(invoice.dateLimiteEscompte).slice(0, 10)}T00:00:00`).toLocaleDateString('fr-FR')}.
-                      <br />Escompte de règlement : {discount.discountHT.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF sur le HT. TVA inchangée : {discount.invoiceTVA.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF; la facture reste inchangée. Montant à régler : <strong>{discount.netTTC.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong>.
+                      <br />Escompte de règlement : {discount.discountHT.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA sur le HT. TVA inchangée : {discount.invoiceTVA.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA; la facture reste inchangée. Montant à régler : <strong>{discount.netTTC.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong>.
                     </span>
                   </label>
                 );
@@ -3113,7 +3113,7 @@ function ParametresTab() {
                 onChange={(e) => setClientData({ ...clientData, delaiEscompte: Number(e.target.value) || 0 })}
               />
               <FormField
-                label="Limite de Crédit (XOF)"
+                label="Limite de Crédit (FCFA)"
                 type="number"
                 value={clientData.limiteCredit}
                 onChange={(e) => setClientData({ ...clientData, limiteCredit: parseFloat(e.target.value) || 0 })}
@@ -3264,7 +3264,7 @@ function ParametresTab() {
                   return account ? `${account.numero} - ${account.nom}` : '4111 - Clients - Ventes de biens';
                 })() },
                 { label: 'Échéance', value: Number(selectedClient.delaiPaiement ?? 30) === 0 ? 'À réception' : `${selectedClient.delaiPaiement ?? 30} jours` },
-                { label: 'Limite Crédit', value: `${Number(selectedClient.limiteCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { label: 'Limite Crédit', value: `${Number(selectedClient.limiteCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                 { label: 'Catégorie', value: selectedClient.categorieClient || 'Standard' }
               ]
             }
@@ -3400,7 +3400,7 @@ function EtatsCompteTab() {
     const mouvementsRows = (etatCompte.mouvements || []).map(m => {
       const amount = value => Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const type = m.libelle || (m.type === 'facture_client' ? 'Facture client' : m.type === 'encaissement_client' ? 'Encaissement' : m.type);
-      return `<tr><td>${new Date(`${m.date}T00:00:00`).toLocaleDateString('fr-FR')}</td><td>${type}</td><td>${m.reference || '-'}</td><td class="text-right">${amount(m.debit)} XOF</td><td class="text-right">${amount(m.credit)} XOF</td><td class="text-right amount">${amount(m.solde)} XOF</td></tr>`;
+      return `<tr><td>${new Date(`${m.date}T00:00:00`).toLocaleDateString('fr-FR')}</td><td>${type}</td><td>${m.reference || '-'}</td><td class="text-right">${amount(m.debit)} FCFA</td><td class="text-right">${amount(m.credit)} FCFA</td><td class="text-right amount">${amount(m.solde)} FCFA</td></tr>`;
     }).join('');
     const mouvementsTable = mouvementsRows
       ? `<table><thead><tr><th>Date</th><th>Opération</th><th>Référence</th><th class="text-right">Débit</th><th class="text-right">Crédit</th><th class="text-right">Solde</th></tr></thead><tbody>${mouvementsRows}</tbody></table>`
@@ -3461,19 +3461,19 @@ function EtatsCompteTab() {
         <div class="summary">
           <div class="summary-box facture">
             <div class="label">Solde d’ouverture</div>
-            <div class="value">${Number(etatCompte.soldeOuverture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
+            <div class="value">${Number(etatCompte.soldeOuverture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
           </div>
           <div class="summary-box facture">
             <div class="label">Factures de la période</div>
-            <div class="value">${Number(etatCompte.totalFacture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
+            <div class="value">${Number(etatCompte.totalFacture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
           </div>
           <div class="summary-box paye">
             <div class="label">Encaissements de la période</div>
-            <div class="value">${Number(etatCompte.totalPaye || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
+            <div class="value">${Number(etatCompte.totalPaye || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
           </div>
           <div class="summary-box solde">
             <div class="label">Solde de clôture</div>
-            <div class="value">${Number(etatCompte.soldeCloture ?? etatCompte.solde ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
+            <div class="value">${Number(etatCompte.soldeCloture ?? etatCompte.solde ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
           </div>
         </div>
 
@@ -3580,25 +3580,25 @@ function EtatsCompteTab() {
             <div style={{ padding: '15px', backgroundColor: '#e8f4f8', borderRadius: '8px' }}>
               <p style={{ margin: '0 0 5px 0', color: '#666', fontSize: '14px' }}>Solde d’ouverture</p>
               <p style={{ margin: 0, fontSize: '24px', fontWeight: 'bold', color: '#3498db' }}>
-                {Number(etatCompte.soldeOuverture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                {Number(etatCompte.soldeOuverture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </p>
             </div>
             <div style={{ padding: '15px', backgroundColor: '#eef4fb', borderRadius: '8px' }}>
               <p style={{ margin: '0 0 5px 0', color: '#666', fontSize: '14px' }}>Factures de la période</p>
               <p style={{ margin: 0, fontSize: '24px', fontWeight: 'bold', color: '#3498db' }}>
-                {Number(etatCompte.totalFacture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                {Number(etatCompte.totalFacture || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </p>
             </div>
             <div style={{ padding: '15px', backgroundColor: '#e8f8f0', borderRadius: '8px' }}>
               <p style={{ margin: '0 0 5px 0', color: '#666', fontSize: '14px' }}>Encaissements de la période</p>
               <p style={{ margin: 0, fontSize: '24px', fontWeight: 'bold', color: '#27ae60' }}>
-                {Number(etatCompte.totalPaye || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                {Number(etatCompte.totalPaye || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </p>
             </div>
             <div style={{ padding: '15px', backgroundColor: '#fff3e0', borderRadius: '8px' }}>
               <p style={{ margin: '0 0 5px 0', color: '#666', fontSize: '14px' }}>Solde de clôture</p>
               <p style={{ margin: 0, fontSize: '24px', fontWeight: 'bold', color: etatCompte.solde > 0 ? '#e74c3c' : '#27ae60' }}>
-                {Number(etatCompte.soldeCloture ?? etatCompte.solde ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                {Number(etatCompte.soldeCloture ?? etatCompte.solde ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
               </p>
             </div>
           </div>
@@ -3624,9 +3624,9 @@ function EtatsCompteTab() {
                       <td style={{ padding: '12px' }}>{new Date(`${m.date}T00:00:00`).toLocaleDateString('fr-FR')}</td>
                       <td style={{ padding: '12px' }}>{m.libelle || (m.type === 'facture_client' ? 'Facture client' : m.type === 'encaissement_client' ? 'Encaissement' : m.type)}</td>
                       <td style={{ padding: '12px' }}>{m.reference || '-'}</td>
-                      <td style={{ padding: '12px', textAlign: 'right' }}>{Number(m.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
-                      <td style={{ padding: '12px', textAlign: 'right' }}>{Number(m.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
-                      <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>{Number(m.solde || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                      <td style={{ padding: '12px', textAlign: 'right' }}>{Number(m.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                      <td style={{ padding: '12px', textAlign: 'right' }}>{Number(m.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                      <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>{Number(m.solde || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
                       <td style={{ padding: '8px', textAlign: 'center' }}>
                         {m.type === 'note_debit_client' && Number(m.soldeRestant) > 0.005 && (
                           <Button size="small" variant="success" onClick={() => setDebitNotePayment({
@@ -3660,7 +3660,7 @@ function EtatsCompteTab() {
           title={`Règlement — ${debitNotePayment.movement?.reference || 'note de débit'}`}
           size="medium"
         >
-          <p>Solde de la note : {Number(debitNotePayment.movement?.soldeRestant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF.</p>
+          <p>Solde de la note : {Number(debitNotePayment.movement?.soldeRestant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA.</p>
           <FormField
             label="Montant"
             type="number"
@@ -3876,7 +3876,7 @@ function TablePrixTab() {
           <strong>Prix de vente = CMV × (1 + majoration / 100)</strong>
           <br />
           <span style={{ fontSize: '13px', color: '#777' }}>
-            Exemple : CMV de 100 XOF et majoration de 30 % → prix de vente de 130 XOF.
+            Exemple : CMV de 100 FCFA et majoration de 30 % → prix de vente de 130 FCFA.
             Le CMV est recalculé à chaque achat, frais logistiques répartis compris.
           </span>
         </p>
@@ -3887,13 +3887,13 @@ function TablePrixTab() {
           columns={[
             { key: 'produitNom', label: 'Produit' },
             { key: 'produitReference', label: 'Référence' },
-            { key: 'coutStandard', label: 'Coût standard', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+            { key: 'coutStandard', label: 'Coût standard', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
             { key: 'coutCMV', label: 'Coût calculé (CMV)', render: (val) => Number(val || 0) > 0
-              ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
+              ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`
               : 'En attente de réception' },
             { key: 'margeBruteCible', label: 'Majoration CMV', render: (val) => `${val}%` },
-            { key: 'prixVenteCalcule', label: 'Prix Calculé', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-            { key: 'prixVenteManuel', label: 'Prix Manuel', render: (val) => val ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '-' },
+            { key: 'prixVenteCalcule', label: 'Prix Calculé', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+            { key: 'prixVenteManuel', label: 'Prix Manuel', render: (val) => val ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : '-' },
             { key: 'categorieClient', label: 'Catégorie' },
             { key: 'actif', label: 'Actif', render: (val) => val ? '✅' : '❌' }
           ]}
@@ -3941,11 +3941,11 @@ function TablePrixTab() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
             <div style={{ marginBottom: '15px' }}>
               <label style={{ display: 'block', fontWeight: 500, fontSize: 14, color: '#495057', marginBottom: 5 }}>
-                CMV actuel (XOF)
+                CMV actuel (FCFA)
               </label>
               <div style={{ border: '1px solid #ced4da', borderRadius: 4, padding: '10px 12px', minHeight: 20 }}>
                 {Number(formData.coutAchat || 0) > 0
-                  ? `${Number(formData.coutAchat).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
+                  ? `${Number(formData.coutAchat).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`
                   : 'En attente de réception fournisseur'}
               </div>
               <small style={{ color: '#777' }}>Calculé depuis le coût moyen pondéré du stock.</small>
@@ -3975,13 +3975,13 @@ function TablePrixTab() {
                 <div>
                   <span style={{ color: '#666', fontSize: '12px' }}>Prix de vente calculé:</span>
                   <p style={{ margin: 0, fontSize: '20px', fontWeight: 'bold', color: '#155724' }}>
-                    {Number(calculPreview.prixVenteCalcule || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                    {Number(calculPreview.prixVenteCalcule || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                   </p>
                 </div>
                 <div>
                   <span style={{ color: '#666', fontSize: '12px' }}>Marge ajoutée:</span>
                   <p style={{ margin: 0, fontSize: '20px', fontWeight: 'bold', color: '#28a745' }}>
-                    {Number(calculPreview.beneficeBrut || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                    {Number(calculPreview.beneficeBrut || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                   </p>
                 </div>
               </div>

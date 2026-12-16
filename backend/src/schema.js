@@ -2052,7 +2052,7 @@ export const tauxChange = pgTable('taux_change', {
 // Liste des devises supportées
 export const devises = pgTable('devises', {
   id: serial('id').primaryKey(),
-  code: varchar('code', { length: 10 }).notNull().unique(), // EUR, USD, XOF, etc.
+  code: varchar('code', { length: 10 }).notNull().unique(), // EUR, USD, FCFA, etc.
   nom: varchar('nom', { length: 100 }).notNull(), // Euro, Dollar US, Franc CFA, etc.
   symbole: varchar('symbole', { length: 10 }).notNull(), // €, $, FCFA, etc.
   decimales: integer('decimales').default(2),

@@ -11,8 +11,9 @@ import { generateNumeroEcriture } from '../services/comptabiliteService.js';
 import { ACCOUNTING_ACCOUNT_ROLES, REQUIRED_ACCOUNTING_ACCOUNT_ROLES } from '../services/accountingAccountMappings.js';
 import { markClosedFiscalPeriodConflict } from '../services/fiscalPeriodErrors.js';
 import {
+  arrondirMontant,
   calculerBilan,
-  contributionCapitauxPropres,
+  classerSoldesBilan,
   findLatestActiveOpening,
   toDateOnly,
 } from '../services/bilanService.js';
@@ -370,177 +371,23 @@ router.get('/rapports/bilan', async (req, res) => {
     });
     const resultatNet = totalProduits - totalCharges;
     
-    // Structurer le bilan selon SYSCOHADA
-    const actif = { 
-      immobilise: [], 
-      amortissements: [],
-      circulant: [], 
-      tresorerie: [], 
-      total: 0,
-      totalBrut: 0,
-      totalAmortissements: 0
-    };
-    const passif = { 
-      capitaux: [], 
-      dettes: [], 
-      resultatExercice: 0, 
-      total: 0 
-    };
-    
+    // Structurer le bilan selon SYSCOHADA — classification signée
+    // partagée avec GET /bilan (services/bilanService.js) : chaque
+    // ligne porte sa contribution signée au total de sa section
+    // (perte reportée et dépréciations en négatif, 422 créditeur en
+    // dettes, 571 caisse créditrice en trésorerie passif), pour que
+    // les lignes affichées s'additionnent aux totaux actif/passif.
+    const soldesSignes = {};
     allComptes.forEach(compte => {
       const solde = soldesMap[compte.id] || { debit: 0, credit: 0 };
-      const soldeBrut = solde.debit - solde.credit;
-      
-      // Ignorer les comptes de charges (6) et produits (7)
-      if (compte.numero.startsWith('6') || compte.numero.startsWith('7')) return;
-      if (compte.numero.startsWith('8')) return;
-      
-      // Ignorer les comptes sans solde
-      if (Math.abs(soldeBrut) < 0.01) return;
-      
-      const numero = compte.numero;
-      
-      // CLASSE 1 - Capitaux propres et dettes financières (solde créditeur = passif)
-      // La contribution au passif est signée (−solde) : un compte 129
-      // débiteur (perte reportée) diminue les capitaux propres au lieu de
-      // les augmenter. Le montant affiché reste la valeur absolue.
-      if (numero.startsWith('1')) {
-        const montant = Math.abs(soldeBrut);
-        passif.capitaux.push({
-          id: compte.id,
-          numero: numero,
-          nom: compte.nom,
-          solde: montant
-        });
-        passif.total += contributionCapitauxPropres(soldeBrut);
-      }
-      // CLASSE 2 - Immobilisations
-      else if (numero.startsWith('2')) {
-        // Comptes 28x et 29x = Amortissements et provisions (solde créditeur, à déduire de l'actif)
-        if (numero.startsWith('28') || numero.startsWith('29')) {
-          const montant = Math.abs(soldeBrut);
-          actif.amortissements.push({
-            id: compte.id,
-            numero: numero,
-            nom: compte.nom,
-            solde: montant
-          });
-          actif.totalAmortissements += montant;
-          actif.total -= montant;
-        } else {
-          // Immobilisations brutes (solde débiteur)
-          const montant = soldeBrut > 0 ? soldeBrut : 0;
-          if (montant > 0) {
-            actif.immobilise.push({
-              id: compte.id,
-              numero: numero,
-              nom: compte.nom,
-              solde: montant
-            });
-            actif.totalBrut += montant;
-            actif.total += montant;
-          }
-        }
-      }
-      // CLASSE 3 - Stocks (solde débiteur = actif)
-      else if (numero.startsWith('3')) {
-        if (numero.startsWith('39')) {
-          // Provisions pour dépréciation de stocks
-          const montant = Math.abs(soldeBrut);
-          actif.total -= montant;
-        } else {
-          const montant = soldeBrut > 0 ? soldeBrut : 0;
-          if (montant > 0) {
-            actif.circulant.push({
-              id: compte.id,
-              numero: numero,
-              nom: compte.nom,
-              solde: montant
-            });
-            actif.total += montant;
-          }
-        }
-      }
-      // CLASSE 4 - Comptes de tiers (classement selon le signe du solde)
-      else if (numero.startsWith('4')) {
-        if (numero.startsWith('49')) {
-          // Provisions pour dépréciation des comptes de tiers
-          const montant = Math.abs(soldeBrut);
-          actif.total -= montant;
-        } else if (soldeBrut > 0) {
-          // Solde débiteur = créances (actif)
-          actif.circulant.push({
-            id: compte.id,
-            numero: numero,
-            nom: compte.nom,
-            solde: soldeBrut
-          });
-          actif.total += soldeBrut;
-        } else if (soldeBrut < 0) {
-          // Solde créditeur = dettes (passif)
-          const montant = Math.abs(soldeBrut);
-          passif.dettes.push({
-            id: compte.id,
-            numero: numero,
-            nom: compte.nom,
-            solde: montant
-          });
-          passif.total += montant;
-        }
-      }
-      // CLASSE 5 - Trésorerie
-      else if (numero.startsWith('5')) {
-        if (soldeBrut > 0) {
-          actif.tresorerie.push({
-            id: compte.id,
-            numero: numero,
-            nom: compte.nom,
-            solde: soldeBrut
-          });
-          actif.total += soldeBrut;
-        } else if (soldeBrut < 0) {
-          // Découvert bancaire = passif
-          const montant = Math.abs(soldeBrut);
-          passif.dettes.push({
-            id: compte.id,
-            numero: numero,
-            nom: compte.nom,
-            solde: montant
-          });
-          passif.total += montant;
-        }
-      }
+      soldesSignes[compte.id] = solde.debit - solde.credit;
     });
-    
-    // Ajouter le résultat de l'exercice aux capitaux propres
-    passif.resultatExercice = resultatNet;
-    if (Math.abs(resultatNet) > 0.01) {
-      const isPerte = resultatNet < 0;
-      passif.capitaux.push({
-        id: 'resultat',
-        numero: isPerte ? '129' : '120',
-        nom: isPerte ? 'Résultat de l\'exercice (Perte)' : 'Résultat de l\'exercice (Bénéfice)',
-        solde: Math.abs(resultatNet),
-        isResultat: true,
-        isPerte: isPerte
-      });
-      // Une perte réduit les capitaux propres, un bénéfice les augmente
-      // Mathématiquement: Total Passif = Capitaux + Résultat + Dettes
-      if (isPerte) {
-        passif.total -= Math.abs(resultatNet);
-      } else {
-        passif.total += Math.abs(resultatNet);
-      }
-    }
-    
-    // Trier les comptes par numéro
-    actif.immobilise.sort((a, b) => a.numero.localeCompare(b.numero));
-    actif.amortissements.sort((a, b) => a.numero.localeCompare(b.numero));
-    actif.circulant.sort((a, b) => a.numero.localeCompare(b.numero));
-    actif.tresorerie.sort((a, b) => a.numero.localeCompare(b.numero));
-    passif.capitaux.sort((a, b) => a.numero.localeCompare(b.numero));
-    passif.dettes.sort((a, b) => a.numero.localeCompare(b.numero));
-    
+    const { actif, passif } = classerSoldesBilan({
+      comptes: allComptes,
+      soldes: soldesSignes,
+      resultatNet,
+    });
+
     const entreprise = await db.query.entreprises.findFirst({
       where: eq(entreprises.id, eId)
     });
@@ -552,11 +399,11 @@ router.get('/rapports/bilan', async (req, res) => {
       resultatComptes: allComptes
         .filter(compte => compte.numero.startsWith('6') || compte.numero.startsWith('7'))
         .map(({ id, numero, nom }) => ({ id, numero, nom })),
-      resultatNet,
-      totalCharges,
-      totalProduits,
+      resultatNet: arrondirMontant(resultatNet),
+      totalCharges: arrondirMontant(totalCharges),
+      totalProduits: arrondirMontant(totalProduits),
       dateFin,
-      equilibre: Math.abs(actif.total - passif.total) < 1
+      equilibre: Math.abs(actif.total - passif.total) < 0.01
     });
   } catch (error) {
     console.error('Erreur bilan:', error);

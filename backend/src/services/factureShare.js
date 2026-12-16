@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { and, eq } from 'drizzle-orm';
 import { clients, entreprises, factureItems, factures, liensFactures } from '../schema.js';
+import { libelleDevise } from '../utils/devise.js';
 
 /** Validité d'un lien de partage de facture, en jours. */
 export const SHARE_LINK_DAYS = 30;
@@ -37,7 +38,7 @@ export function escapeHtml(value) {
 
 function formatMontant(value, devise = 'XOF') {
   const montant = Number(value || 0);
-  return `${montant.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${devise}`;
+  return `${montant.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${libelleDevise(devise)}`;
 }
 
 function formatDate(value) {

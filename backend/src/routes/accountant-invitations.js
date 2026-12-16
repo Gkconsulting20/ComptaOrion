@@ -461,6 +461,10 @@ publicAccountantInvitationRoutes.post('/accountant-invitations/accept', async (r
           actif: true,
           nom,
           prenom,
+          // L'acceptation se fait depuis le lien envoyé à cette
+          // adresse : elle est vérifiée (16 déc. 2026), sinon la
+          // connexion exigeait un code jamais envoyé.
+          emailVerifiedAt: new Date(),
           updatedAt: new Date(),
         }).where(and(
           eq(users.id, existing.id),
@@ -485,6 +489,7 @@ publicAccountantInvitationRoutes.post('/accountant-invitations/accept', async (r
           actif: true,
           nom,
           prenom,
+          emailVerifiedAt: new Date(),
         }).returning({
           id: users.id,
           email: users.email,

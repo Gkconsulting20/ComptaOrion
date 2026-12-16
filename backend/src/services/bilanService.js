@@ -18,6 +18,13 @@
 //      débiteur (perte reportée) DIMINUE donc le passif, au lieu de
 //      l'augmenter comme le faisait Math.abs(solde).
 //
+// Présentation signée (16 déc. 2026) : voir classerSoldesBilan —
+// chaque ligne affichée porte sa contribution signée au total de sa
+// section (perte reportée et dépréciations en négatif, soldes
+// créditeurs de tiers en dettes, trésorerie créditrice en
+// trésorerie passif), pour que les lignes s'additionnent aux totaux
+// actif/passif affichés.
+//
 // Le résultat net (classes 6/7 sur [dateDebut, dateFin]) n'est pas modifié :
 // l'écriture de clôture solde les comptes 6/7, donc leurs lignes
 // d'avant-clôture s'annulent avec celles de la clôture dans la somme.
@@ -102,31 +109,172 @@ export function soldesParCompte(lignes) {
 }
 
 /**
- * Contribution d'un compte de classe 1 (capitaux propres) au passif total.
- * Le passif total est (crédit − débit) : un solde créditeur (ex. 101)
- * l'augmente, un solde débiteur (ex. 129, perte reportée) le diminue.
- * Le montant AFFICHÉ de la ligne reste Math.abs(solde) ; seule la
- * contribution au total est signée.
+ * Contribution d'un compte de classe 1 (ressources durables) au passif
+ * total. Le passif total est (crédit − débit) : un solde créditeur
+ * (ex. 101) l'augmente, un solde débiteur (ex. 129, perte reportée)
+ * le diminue. Depuis le 16 déc. 2026, le montant AFFICHÉ de la ligne
+ * est cette contribution signée : une perte reportée s'affiche en
+ * négatif dans les capitaux propres, au lieu d'un positif qui ne
+ * s'additionnait pas au total.
  */
 export function contributionCapitauxPropres(solde) {
   return -solde;
 }
 
+/** Arrondi monétaire à 2 décimales (évite 4 016 395,4099999997). */
+export function arrondirMontant(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
 /**
- * Calcul complet du bilan (même logique que GET /bilan) à partir de lignes
- * brutes, sans accès base : utile pour les tests.
+ * Classification SYSCOHADA des soldes du bilan, partagée par
+ * GET /rapports/bilan (affichage) et calculerBilan (GET /bilan).
+ *
+ * Présentation (16 déc. 2026) — chaque ligne porte :
+ *   - soldeSigne : le solde comptable débit − crédit (négatif =
+ *     solde créditeur, ex. 422 personnel ou 571 caisse créditrice) ;
+ *   - solde : la contribution SIGNÉE de la ligne au total de sa
+ *     section, telle qu'elle doit s'afficher. La somme des `solde`
+ *     d'une section est son sous-total, et la somme des sections est
+ *     le total actif / passif : les lignes affichées s'additionnent
+ *     toujours aux totaux.
+ * Règles de classement :
+ *   - classe 1 (ressources durables) : solde = −soldeSigne ; un
+ *     compte débiteur (129 perte reportée, 109 capital non appelé)
+ *     s'affiche en négatif et diminue le passif ;
+ *   - classe 2 : immobilisations au solde signé ; 28x/29x
+ *     (amortissements, dépréciations) en déduction, affichés en
+ *     négatif dans leur section ;
+ *   - classe 3 : stocks au solde signé ; 39x (dépréciation des
+ *     stocks) affiché en négatif dans l'actif circulant au lieu
+ *     d'être déduit en silence du total ;
+ *   - classe 4 : débiteur = créance à l'actif circulant, créditeur
+ *     (ex. 422 personnel) = dette au passif, présentée en positif
+ *     dans la colonne passif avec son soldeSigne négatif ; 49x
+ *     (dépréciation des tiers) en négatif dans l'actif circulant ;
+ *   - classe 5 : débiteur = trésorerie actif, créditeur (découvert
+ *     bancaire, caisse créditrice 571) = TRÉSORERIE PASSIF, section
+ *     distincte des dettes, présentée en positif au passif ;
+ *   - classes 6/7 : portées par le résultat de l'exercice ;
+ *   - tout autre code (plan personnalisé, classe 8/9 ou code non
+ *     numérique — aucun code n'est bloqué) : classé selon le signe,
+ *     débiteur à l'actif circulant, créditeur en dettes, pour
+ *     qu'aucun solde ne disparaisse du bilan ni ne déséquilibre
+ *     les totaux.
+ * comptes : [{ id, numero, nom }] ; soldes : objet id → solde signé
+ * débit − crédit ; resultatNet : résultat de la période (signé).
+ */
+export function classerSoldesBilan({ comptes, soldes, resultatNet = 0 }) {
+  const actif = {
+    immobilise: [],
+    amortissements: [],
+    circulant: [],
+    tresorerie: [],
+    total: 0,
+    totalBrut: 0,
+    totalAmortissements: 0,
+  };
+  const passif = {
+    capitaux: [],
+    dettes: [],
+    tresoreriePassif: [],
+    resultatExercice: arrondirMontant(resultatNet),
+    total: 0,
+  };
+
+  const ajouter = (section, compte, soldeSigne, contribution) => {
+    section.push({
+      id: compte.id,
+      numero: compte.numero,
+      nom: compte.nom,
+      solde: arrondirMontant(contribution),
+      soldeSigne: arrondirMontant(soldeSigne),
+      sens: soldeSigne < 0 ? 'créditeur' : 'débiteur',
+    });
+  };
+
+  for (const compte of comptes) {
+    const numero = String(compte.numero ?? '');
+    const classe = numero.charAt(0);
+    if (classe === '6' || classe === '7') continue;
+    const soldeSigne = Number(soldes[compte.id] || 0);
+    if (Math.abs(soldeSigne) < 0.005) continue;
+
+    if (classe === '1') {
+      ajouter(passif.capitaux, compte, soldeSigne, contributionCapitauxPropres(soldeSigne));
+    } else if (classe === '2' && (numero.startsWith('28') || numero.startsWith('29'))) {
+      ajouter(actif.amortissements, compte, soldeSigne, soldeSigne);
+    } else if (classe === '2') {
+      ajouter(actif.immobilise, compte, soldeSigne, soldeSigne);
+    } else if (classe === '3' || (classe === '4' && numero.startsWith('49'))) {
+      // Stocks, dépréciations de stocks (39x) et de tiers (49x) :
+      // contribution signée dans l'actif circulant.
+      ajouter(actif.circulant, compte, soldeSigne, soldeSigne);
+    } else if (classe === '5' && soldeSigne < 0) {
+      ajouter(passif.tresoreriePassif, compte, soldeSigne, -soldeSigne);
+    } else if (classe === '5') {
+      ajouter(actif.tresorerie, compte, soldeSigne, soldeSigne);
+    } else if (soldeSigne > 0) {
+      // Classe 4 débitrice (créances) et codes personnalisés débiteurs.
+      ajouter(actif.circulant, compte, soldeSigne, soldeSigne);
+    } else {
+      // Classe 4 créditrice (ex. 422) et codes personnalisés créditeurs.
+      ajouter(passif.dettes, compte, soldeSigne, -soldeSigne);
+    }
+  }
+
+  // Résultat de l'exercice dans les capitaux propres, signé :
+  // bénéfice en positif (120), perte en négatif (129).
+  if (Math.abs(resultatNet) > 0.005) {
+    const isPerte = resultatNet < 0;
+    passif.capitaux.push({
+      id: 'resultat',
+      numero: isPerte ? '129' : '120',
+      nom: isPerte ? "Résultat de l'exercice (Perte)" : "Résultat de l'exercice (Bénéfice)",
+      solde: arrondirMontant(resultatNet),
+      soldeSigne: arrondirMontant(-resultatNet),
+      sens: isPerte ? 'débiteur' : 'créditeur',
+      isResultat: true,
+      isPerte,
+    });
+  }
+
+  const trier = (section) => section.sort((a, b) => String(a.numero).localeCompare(String(b.numero)));
+  [actif.immobilise, actif.amortissements, actif.circulant, actif.tresorerie,
+    passif.capitaux, passif.dettes, passif.tresoreriePassif].forEach(trier);
+
+  const somme = (section) => arrondirMontant(section.reduce((total, item) => total + item.solde, 0));
+  actif.totalBrut = somme(actif.immobilise);
+  actif.totalAmortissements = arrondirMontant(-somme(actif.amortissements));
+  actif.total = arrondirMontant(
+    somme(actif.immobilise) + somme(actif.amortissements)
+    + somme(actif.circulant) + somme(actif.tresorerie),
+  );
+  passif.total = arrondirMontant(
+    somme(passif.capitaux) + somme(passif.dettes) + somme(passif.tresoreriePassif),
+  );
+
+  return { actif, passif };
+}
+
+/**
+ * Calcul complet du bilan (GET /bilan) à partir de lignes brutes,
+ * sans accès base : utile pour les tests.
  * comptes : [{ id, numero, nom }] ; lignes : { ecritureId, dateEcriture,
  * compteId, debit, credit } ; opening : { ecritureOuvertureId, dateEcriture }
  * ou null ; dateDebut / dateFin : bornes de la période du résultat net.
+ * Même classification signée que GET /rapports/bilan
+ * (classerSoldesBilan), présentée avec les noms historiques
+ * (immobilisations, stocksCreances, capitauxPropres, montant).
  */
 export function calculerBilan({ comptes, lignes, opening, dateDebut, dateFin }) {
   const lignesPrises = filterLignesBilan(lignes, opening);
   const soldesMap = soldesParCompte(lignesPrises);
 
-  // Résultat de la période (classe 6 / 7) — INCHANGÉ : il porte sur toutes
-  // les lignes de [dateDebut, dateFin], ouverture comprise ou non. Après
-  // une clôture, les lignes 6/7 d'avant-clôture sont annulées par celles de
-  // l'écriture de clôture, donc le 129 reporté n'est pas double-compté.
+  // Résultat de la période (classe 6 / 7) : il porte sur toutes les
+  // lignes de [dateDebut, dateFin], ouverture comprise ou non. Après
+  // une clôture, les lignes 6/7 d'avant-clôture sont annulées par
+  // celles de la clôture, donc le 129 reporté n'est pas double-compté.
   let totalCharges = 0;
   let totalProduits = 0;
   const comptesById = new Map(comptes.map((c) => [c.id, c]));
@@ -140,99 +288,34 @@ export function calculerBilan({ comptes, lignes, opening, dateDebut, dateFin }) 
     if (compte.numero.startsWith('6')) totalCharges += debit - credit;
     else if (compte.numero.startsWith('7')) totalProduits += credit - debit;
   }
-  const resultatNet = totalProduits - totalCharges;
+  const resultatNet = arrondirMontant(totalProduits - totalCharges);
 
-  // Classification SYSCOHADA — identique à GET /bilan, sauf la classe 1
-  // dont la contribution au passif est désormais signée (voir
-  // contributionCapitauxPropres).
-  const bilan = {
-    actif: {
-      immobilisations: [],
-      amortissements: [],
-      stocksCreances: [],
-      tresorerie: [],
-      total: 0,
-    },
-    passif: {
-      capitauxPropres: [],
-      dettes: [],
-      total: 0,
-    },
-  };
-
-  for (const compte of comptes) {
-    const solde = soldesMap[compte.id] || 0;
-    if (solde === 0) continue;
-
-    const item = { compte: compte.numero, nom: compte.nom, montant: Math.abs(solde) };
-    const classe = compte.numero.charAt(0);
-
-    if (classe === '2') {
-      // Comptes 28x / 29x = amortissements et provisions pour dépréciation
-      // des immobilisations (solde créditeur) : ce sont des corrections
-      // d'actif, à DÉDUIRE du total — comme le fait déjà /rapports/bilan.
-      // L'ancien code les additionnait à l'actif (écart = 2 × le montant).
-      if (compte.numero.startsWith('28') || compte.numero.startsWith('29')) {
-        bilan.actif.amortissements.push(item);
-        bilan.actif.total -= Math.abs(solde);
-      } else {
-        bilan.actif.immobilisations.push(item);
-        bilan.actif.total += Math.abs(solde);
-      }
-    } else if (classe === '3') {
-      // Compte 39x = dépréciation des stocks (solde créditeur) : à déduire
-      // de l'actif, pas à additionner.
-      if (compte.numero.startsWith('39')) {
-        bilan.actif.total -= Math.abs(solde);
-      } else {
-        bilan.actif.stocksCreances.push(item);
-        bilan.actif.total += Math.abs(solde);
-      }
-    } else if (classe === '4' && compte.numero.startsWith('49')) {
-      // Compte 49x = dépréciation des comptes de tiers (solde créditeur) :
-      // correction d'actif à déduire — l'ancien code le classait en
-      // dettes au passif, ce qui gonflait le passif au lieu de réduire
-      // l'actif (écart = 2 × le montant sur la différence actif−passif).
-      bilan.actif.total -= Math.abs(solde);
-    } else if (classe === '4' && solde > 0) {
-      bilan.actif.stocksCreances.push(item);
-      bilan.actif.total += solde;
-    } else if (classe === '4' && solde < 0) {
-      bilan.passif.dettes.push(item);
-      bilan.passif.total += Math.abs(solde);
-    } else if (classe === '5' && solde > 0) {
-      // Solde débiteur : disponibilités à l'actif.
-      bilan.actif.tresorerie.push(item);
-      bilan.actif.total += solde;
-    } else if (classe === '5' && solde < 0) {
-      // Solde créditeur (banque à découvert) : dette au passif, comme
-      // le fait déjà /rapports/bilan. L'ancien code reprenait le
-      // découvert en positif à l'actif (écart = 2 × le découvert :
-      // exercice 2026, actif 6 730 900 au lieu de 3 858 700).
-      bilan.passif.dettes.push(item);
-      bilan.passif.total += Math.abs(solde);
-    } else if (classe === '1') {
-      bilan.passif.capitauxPropres.push(item);
-      bilan.passif.total += contributionCapitauxPropres(solde);
-    }
-  }
-
-  // Intégrer le résultat de l'exercice aux capitaux propres (120 / 129).
-  if (Math.abs(resultatNet) > 0.01) {
-    const isPerte = resultatNet < 0;
-    bilan.passif.capitauxPropres.push({
-      compte: isPerte ? '129' : '120',
-      nom: isPerte ? "Résultat de l'exercice (Perte)" : "Résultat de l'exercice (Bénéfice)",
-      montant: Math.abs(resultatNet),
-    });
-    bilan.passif.total += isPerte ? -Math.abs(resultatNet) : Math.abs(resultatNet);
-  }
+  const { actif, passif } = classerSoldesBilan({ comptes, soldes: soldesMap, resultatNet });
+  const presenter = (section) => section.map((item) => ({
+    compte: item.numero,
+    nom: item.nom,
+    montant: item.solde,
+    soldeSigne: item.soldeSigne,
+    sens: item.sens,
+  }));
 
   return {
-    ...bilan,
+    actif: {
+      immobilisations: presenter(actif.immobilise),
+      amortissements: presenter(actif.amortissements),
+      stocksCreances: presenter(actif.circulant),
+      tresorerie: presenter(actif.tresorerie),
+      total: actif.total,
+    },
+    passif: {
+      capitauxPropres: presenter(passif.capitaux),
+      dettes: presenter(passif.dettes),
+      tresoreriePassif: presenter(passif.tresoreriePassif),
+      total: passif.total,
+    },
     resultatNet,
-    totalCharges,
-    totalProduits,
-    equilibre: Math.abs(bilan.actif.total - bilan.passif.total) < 1,
+    totalCharges: arrondirMontant(totalCharges),
+    totalProduits: arrondirMontant(totalProduits),
+    equilibre: Math.abs(actif.total - passif.total) < 0.01,
   };
 }

@@ -197,7 +197,7 @@ export function DepensesModule() {
     { key: 'id', label: 'ID' },
     { key: 'description', label: 'Description' },
     { key: 'employeNom', label: 'Employé', render: (val) => val || '—' },
-    { key: 'montant', label: 'Montant', render: (val) => `${val} XOF` },
+    { key: 'montant', label: 'Montant', render: (val) => `${val} FCFA` },
     { key: 'dateDepense', label: 'Date', render: (val) => val?.split('T')[0] || '-' },
     { 
       key: 'statut', 
@@ -299,7 +299,7 @@ export function DepensesModule() {
               }))]}
           />
           <FormField
-            label="Montant (XOF)"
+            label="Montant (FCFA)"
             name="montant"
             type="number"
             value={formData.montant}
@@ -353,7 +353,7 @@ export function DepensesModule() {
             onChange={(e) => setCategoryFormData({ ...categoryFormData, description: e.target.value })}
           />
           <FormField
-            label="Limite d'Approbation (XOF)"
+            label="Limite d'Approbation (FCFA)"
             type="number"
             value={categoryFormData.limiteApproval}
             onChange={(e) => setCategoryFormData({ ...categoryFormData, limiteApproval: parseFloat(e.target.value) })}
@@ -421,7 +421,7 @@ export function DepensesModule() {
         {selectedDepense && (
           <div>
             <p><strong>Description:</strong> {selectedDepense.description}</p>
-            <p><strong>Montant:</strong> {selectedDepense.montant} XOF</p>
+            <p><strong>Montant:</strong> {selectedDepense.montant} FCFA</p>
             <p><strong>Statut:</strong> {selectedDepense.statut}</p>
             
             <div style={{ marginTop: '20px', padding: '15px', backgroundColor: '#f8f9fa', borderRadius: '8px' }}>
@@ -510,9 +510,9 @@ export function DepensesModule() {
         {selectedDepense && (
           <form onSubmit={handleRembourser}>
             <p><strong>Description:</strong> {selectedDepense.description}</p>
-            <p><strong>Montant approuvé:</strong> {selectedDepense.montantApprouve || selectedDepense.montant} XOF</p>
+            <p><strong>Montant approuvé:</strong> {selectedDepense.montantApprouve || selectedDepense.montant} FCFA</p>
             <FormField
-              label="Montant remboursé (XOF)"
+              label="Montant remboursé (FCFA)"
               name="montantRembourse"
               type="number"
               value={remboursementFormData.montantRembourse}
@@ -563,7 +563,7 @@ export function DepensesModule() {
               fields: [
                 { label: 'ID', value: selectedDepense.id },
                 { label: 'Description', value: selectedDepense.description || '-' },
-                { label: 'Montant', value: `${Number(selectedDepense.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { label: 'Montant', value: `${Number(selectedDepense.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                 { label: 'Date', value: selectedDepense.dateDepense?.split('T')[0] || '-' },
                 { label: 'Statut', value: selectedDepense.statut?.replace('_', ' ') }
               ]

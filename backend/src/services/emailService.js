@@ -290,8 +290,9 @@ class EmailService {
     const couleurPrincipale = entreprise.factureCouleurPrincipale || '#3498db';
     const deviseBrute = String(entreprise.devise || 'XOF').toUpperCase();
     const devise = deviseBrute === 'FCFA' ? 'XOF' : deviseBrute;
+    // Libellé affiché unique : FCFA (code interne XOF, 16 déc. 2026).
     const symboleBrut = String(entreprise.symboleDevise || devise).toUpperCase();
-    const symboleDevise = symboleBrut === 'FCFA' ? (devise === 'XAF' ? 'XAF' : 'XOF') : symboleBrut;
+    const symboleDevise = devise === 'XOF' || symboleBrut === 'XOF' ? 'FCFA' : symboleBrut;
     const montantTotal = facture.totalTTC || facture.montantTotal || 0;
     
     const montantFormate = `${new Intl.NumberFormat('fr-FR', {

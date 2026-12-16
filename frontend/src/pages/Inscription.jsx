@@ -609,7 +609,7 @@ export function Inscription() {
                       </div>
                       <div style={{ textAlign: 'right' }}>
                         <strong style={{ fontSize: '20px', color: '#667eea' }}>
-                          {parseFloat(plan.prix).toLocaleString('fr-FR', { maximumFractionDigits: plan.devise === 'XOF' || !plan.devise ? 0 : 2 })} {plan.devise || 'XOF'}
+                          {parseFloat(plan.prix).toLocaleString('fr-FR', { maximumFractionDigits: plan.devise === 'XOF' || !plan.devise ? 0 : 2 })} {!plan.devise || plan.devise === 'XOF' ? 'FCFA' : plan.devise}
                         </strong>
                         <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#999' }}>
                           30 jours

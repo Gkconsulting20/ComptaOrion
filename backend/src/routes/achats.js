@@ -979,7 +979,7 @@ router.post('/factures/:id/paiement', async (req, res) => {
           throw Object.assign(new Error('Cet escompte n’est pas applicable : il faut régler toute la facture avant sa date limite, sans paiement antérieur.'), { status: 400 });
         }
         if (Math.abs(montantPaiement - discount.montantNetTTC) > 0.01) {
-          throw Object.assign(new Error(`Pour appliquer l’escompte, le paiement doit être de ${discount.montantNetTTC.toFixed(2)} XOF.`), { status: 400 });
+          throw Object.assign(new Error(`Pour appliquer l’escompte, le paiement doit être de ${discount.montantNetTTC.toFixed(2)} FCFA.`), { status: 400 });
         }
       }
       const discountTTC = discount?.montantTTC || 0;
@@ -1690,7 +1690,7 @@ router.post('/factures-avec-rapprochement', async (req, res) => {
           avertissements: [
             ...coutRevient.avertissements,
             ...(repartitionLogistique.unallocated > 0
-              ? [`${repartitionLogistique.unallocated.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF de frais restent non répartis : renseignez le poids par unité de stock${produitsSansPoids.length ? ` pour ${[...new Set(produitsSansPoids)].join(', ')}` : ''}.`]
+              ? [`${repartitionLogistique.unallocated.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA de frais restent non répartis : renseignez le poids par unité de stock${produitsSansPoids.length ? ` pour ${[...new Set(produitsSansPoids)].join(', ')}` : ''}.`]
               : []),
             ...(comptabiliteAvertissement ? [comptabiliteAvertissement] : []),
           ],

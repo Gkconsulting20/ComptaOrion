@@ -195,6 +195,14 @@ router.post('/', async (req, res) => {
         modulePermissions,
         isExternalAccountant: false,
         actif: true,
+        // Compte créé par l'administrateur de l'entreprise (16 déc.
+        // 2026) : l'adresse est marquée vérifiée par l'admin, qui
+        // transmet le mot de passe initial par un canal privé. Sans
+        // cela, la connexion exigeait un code de vérification qui
+        // n'avait jamais été envoyé et l'utilisateur restait bloqué.
+        // La vérification par code reste exigée pour l'inscription
+        // publique (création de l'entreprise).
+        emailVerifiedAt: new Date(),
       }).returning(safeUserFields);
 
       await syncSubscriptionUserCount(tx, req.entrepriseId, activeUsers + 1);
@@ -222,7 +230,7 @@ router.post('/', async (req, res) => {
       user: toSafeUser(result.created),
       activeUsers: result.activeUsers,
       userLimit: result.userLimit,
-      message: 'Utilisateur créé. Transmettez son mot de passe initial par un canal privé.',
+      message: 'Utilisateur créé : il peut se connecter immédiatement avec son courriel et le mot de passe initial, à lui transmettre par un canal privé.',
     });
   } catch (error) {
     if (error.code === 'USER_LIMIT_REACHED') {
@@ -253,7 +261,10 @@ router.put('/:userId', async (req, res) => {
 
   try {
     const updated = await db.transaction(async (tx) => {
-      const [current] = await tx.select(safeUserFields).from(users).where(and(
+      const [current] = await tx.select({
+        ...safeUserFields,
+        emailVerifiedAt: users.emailVerifiedAt,
+      }).from(users).where(and(
         eq(users.id, userId),
         eq(users.entrepriseId, req.entrepriseId),
       )).limit(1);
@@ -324,6 +335,18 @@ router.put('/:userId', async (req, res) => {
           return { invalidEmail: true };
         }
         patch.email = email;
+        if (email !== String(current.email || '').toLowerCase()) {
+          // Nouvelle adresse saisie par l'admin : elle doit être
+          // vérifiée par son titulaire (code renvoyable depuis la
+          // page de connexion) avant la prochaine connexion.
+          patch.emailVerifiedAt = null;
+        }
+      }
+      if (!current.emailVerifiedAt && patch.emailVerifiedAt === undefined) {
+        // Compte créé par l'admin avant le 16 déc. 2026 et resté
+        // bloqué faute de code envoyé : l'enregistrement par l'admin
+        // (adresse inchangée) vaut vérification et débloque l'accès.
+        patch.emailVerifiedAt = new Date();
       }
       if (req.body?.username !== undefined) {
         const username = String(req.body.username || '').trim();

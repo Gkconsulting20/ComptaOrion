@@ -168,9 +168,9 @@ export function ParametresModule({ user }) {
           <p style={{ color: '#666', marginBottom: '20px' }}>Liste des devises disponibles dans ComptaOrion</p>
           <Table
             columns={[
-              { key: 'code', label: 'Code' },
+              { key: 'code', label: 'Code', render: (val) => libelleDevise(val) },
               { key: 'nom', label: 'Nom' },
-              { key: 'symbole', label: 'Symbole' },
+              { key: 'symbole', label: 'Symbole', render: (val, row) => libelleDevise(val || row.code) },
               { key: 'region', label: 'Région' }
             ]}
             data={data.devises}
@@ -192,7 +192,7 @@ export function ParametresModule({ user }) {
               { key: 'nom', label: 'Pays' },
               { key: 'code', label: 'Code' },
               { key: 'region', label: 'Région' },
-              { key: 'devise', label: 'Devise' },
+              { key: 'devise', label: 'Devise', render: (val) => libelleDevise(val) },
               { key: 'systeme', label: 'Système Comptable' }
             ]}
             data={data.pays}
@@ -250,11 +250,17 @@ function InfoCard({ label, value }) {
   );
 }
 
+// Libellé affiché : FCFA pour le franc CFA BCEAO (code interne XOF).
+function libelleDevise(code) {
+  const normalized = String(code || 'XOF').trim().toUpperCase();
+  return normalized === 'XOF' ? 'FCFA' : normalized;
+}
+
 function formatCompanyCurrency(devise, symboleDevise) {
   const code = String(devise || 'XOF').trim().toUpperCase();
-  const symbole = String(symboleDevise || '').trim().toUpperCase();
-  if (code === 'FCFA' || symbole === 'FCFA') return code === 'XAF' ? 'XAF' : 'XOF';
-  return symbole && symbole !== code ? `${code} (${symboleDevise})` : code;
+  if (code === 'XOF' || code === 'FCFA') return 'FCFA';
+  const symbole = String(symboleDevise || '').trim();
+  return symbole && symbole.toUpperCase() !== code ? `${code} (${symbole})` : code;
 }
 
 function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel }) {
@@ -270,7 +276,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
     telephone: initialData?.telephone || '',
     email: initialData?.email || '',
     devise: initialCurrency === 'FCFA' ? 'XOF' : initialCurrency,
-    symboleDevise: initialSymbol === 'FCFA' ? (initialCurrency === 'XAF' ? 'XAF' : 'XOF') : (initialData?.symboleDevise || initialCurrency),
+    symboleDevise: initialCurrency === 'XOF' || initialCurrency === 'FCFA' ? 'FCFA' : (initialData?.symboleDevise || initialCurrency),
     tauxTva: initialData?.tauxTva || 18,
     systemeComptable: initialData?.systemeComptable || 'SYSCOHADA',
     debutAnneeFiscale: initialData?.debutAnneeFiscale || '2025-01-01',
@@ -445,15 +451,15 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
               setFormData({ 
                 ...formData, 
                 devise: e.target.value,
-                symboleDevise: e.target.value === 'XOF' || e.target.value === 'XAF'
-                  ? e.target.value
+                symboleDevise: e.target.value === 'XOF'
+                  ? 'FCFA'
                   : devise?.symbole || ''
               });
             }}
             style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}
           >
             {devises.map(d => (
-              <option key={d.code} value={d.code}>{d.code} - {d.nom} ({d.symbole})</option>
+              <option key={d.code} value={d.code}>{libelleDevise(d.code)} - {d.nom} ({libelleDevise(d.symbole || d.code)})</option>
             ))}
           </select>
         </div>
@@ -936,7 +942,7 @@ function TauxChangeTab({ entreprise }) {
         <div>
           <h3 style={{ margin: 0 }}>📈 Taux de Change</h3>
           <p style={{ margin: '5px 0 0', color: '#666', fontSize: '14px' }}>
-            Devise de base: <strong>{deviseMaison}</strong>
+            Devise de base: <strong>{libelleDevise(deviseMaison)}</strong>
           </p>
         </div>
         <Button onClick={() => setShowForm(!showForm)}>
@@ -959,20 +965,20 @@ function TauxChangeTab({ entreprise }) {
               style={{ padding: '8px 12px', border: '1px solid #ddd', borderRadius: '4px' }}
             >
               {devises.filter(d => d.code !== deviseMaison).map(d => (
-                <option key={d.code} value={d.code}>{d.code} - {d.nom}</option>
+                <option key={d.code} value={d.code}>{libelleDevise(d.code)} - {d.nom}</option>
               ))}
             </select>
             <span style={{ fontSize: '16px' }}>→</span>
-            <span style={{ fontWeight: 'bold' }}>{deviseMaison}</span>
+            <span style={{ fontWeight: 'bold' }}>{libelleDevise(deviseMaison)}</span>
             <Button onClick={handleConversion}>Convertir</Button>
           </div>
           {converteur.resultat && (
             <div style={{ marginTop: '15px', padding: '15px', background: '#d4edda', borderRadius: '4px' }}>
               <p style={{ margin: 0, fontSize: '18px', fontWeight: 'bold', color: '#155724' }}>
-                {formatMoney(converteur.resultat.montantOriginal, 2)} {converteur.resultat.deviseSource} = {formatMoney(converteur.resultat.montantConverti)} {converteur.resultat.deviseCible}
+                {formatMoney(converteur.resultat.montantOriginal, 2)} {libelleDevise(converteur.resultat.deviseSource)} = {formatMoney(converteur.resultat.montantConverti)} {libelleDevise(converteur.resultat.deviseCible)}
               </p>
               <p style={{ margin: '5px 0 0', fontSize: '12px', color: '#155724' }}>
-                Taux: 1 {converteur.resultat.deviseSource} = {formatMoney(converteur.resultat.tauxUtilise, 4)} {converteur.resultat.deviseCible} (au {converteur.resultat.dateEffet})
+                Taux: 1 {libelleDevise(converteur.resultat.deviseSource)} = {formatMoney(converteur.resultat.tauxUtilise, 4)} {libelleDevise(converteur.resultat.deviseCible)} (au {converteur.resultat.dateEffet})
               </p>
             </div>
           )}
@@ -981,7 +987,7 @@ function TauxChangeTab({ entreprise }) {
         <div style={{ padding: '20px', background: '#fff3cd', borderRadius: '8px', border: '1px solid #ffc107' }}>
           <h4 style={{ margin: '0 0 10px 0', color: '#856404' }}>💡 Taux Fixes (Zone FCFA)</h4>
           <p style={{ margin: 0, fontSize: '14px', color: '#856404' }}>
-            <strong>1 EUR = 655,957 XOF</strong> (Taux fixe BCE/BCEAO)
+            <strong>1 EUR = 655,957 FCFA</strong> (Taux fixe BCE/BCEAO)
           </p>
           <p style={{ margin: '10px 0 0', fontSize: '12px', color: '#856404' }}>
             Les pays de la zone FCFA ont un taux de change fixe avec l'Euro, garanti par le Trésor français.
@@ -1002,7 +1008,7 @@ function TauxChangeTab({ entreprise }) {
                 required
               >
                 {devises.filter(d => d.code !== deviseMaison).map(d => (
-                  <option key={d.code} value={d.code}>{d.code} - {d.nom}</option>
+                  <option key={d.code} value={d.code}>{libelleDevise(d.code)} - {d.nom}</option>
                 ))}
               </select>
             </div>
@@ -1010,13 +1016,13 @@ function TauxChangeTab({ entreprise }) {
               <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px' }}>Devise cible</label>
               <input
                 type="text"
-                value={deviseMaison}
+                value={libelleDevise(deviseMaison)}
                 disabled
                 style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px', background: '#e9ecef' }}
               />
             </div>
             <div>
-              <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px' }}>Taux (1 {formData.deviseSource} = X {deviseMaison})</label>
+              <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px' }}>Taux (1 {libelleDevise(formData.deviseSource)} = X {libelleDevise(deviseMaison)})</label>
               <NumberInput
                 step="0.0001"
                 value={formData.taux}

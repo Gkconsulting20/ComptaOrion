@@ -29,8 +29,8 @@ const OFFERS = [
       'Coût de revient et prix de vente définis manuellement'
     ],
     usersIncluded: 3,
-    monthlyPrice: '9 900,00 XOF',
-    annualPrice: '99 000,00 XOF',
+    monthlyPrice: '9 900,00 FCFA',
+    annualPrice: '99 000,00 FCFA',
     accent: 'base'
   },
   {
@@ -48,8 +48,8 @@ const OFFERS = [
       'Détail des montants des états financiers et accès aux opérations'
     ],
     usersIncluded: 10,
-    monthlyPrice: '29 900,00 XOF',
-    annualPrice: '299 000,00 XOF',
+    monthlyPrice: '29 900,00 FCFA',
+    annualPrice: '299 000,00 FCFA',
     accent: 'premium',
     featured: true
   }
@@ -103,7 +103,7 @@ export default function CommercialOffers() {
         <strong>Repères pour l’équipe commerciale</strong>
         <span>
           Assistant IA est exclu de l’offre actuelle.
-          Un utilisateur supplémentaire est proposé à 2 500,00 XOF par mois.
+          Un utilisateur supplémentaire est proposé à 2 500,00 FCFA par mois.
           Le calcul automatique du coût, la lecture OCR des factures fournisseurs et la
           comptabilité associative et la paie togolaise sont contrôlés côté serveur pour Premium et l’essai. TVA : taux de l’entreprise
           choisi à l’inscription, aperçu sur les ventes, déclarations (brouillons) fonctionnelles. L’accès gratuit d’un

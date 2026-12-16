@@ -401,7 +401,7 @@ router.post('/:id/paiement', async (req, res) => {
         throw Object.assign(new Error('Cet escompte n’est pas applicable : il faut régler toute la facture avant sa date limite, sans paiement antérieur.'), { status: 400 });
       }
       if (Math.abs(montantPaiement - discount.montantNetTTC) > 0.01) {
-        throw Object.assign(new Error(`Pour appliquer l’escompte, le paiement doit être de ${discount.montantNetTTC.toFixed(2)} XOF.`), { status: 400 });
+        throw Object.assign(new Error(`Pour appliquer l’escompte, le paiement doit être de ${discount.montantNetTTC.toFixed(2)} FCFA.`), { status: 400 });
       }
     }
 

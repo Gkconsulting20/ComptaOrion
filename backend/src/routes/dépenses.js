@@ -292,7 +292,7 @@ router.post('/create', async (req, res) => {
       table: 'depenses',
       recordId: depense[0].id,
       nouvelleValeur: depense[0],
-      description: `Dépense créée: ${String(description).trim()} (${numericAmount} XOF)`,
+      description: `Dépense créée: ${String(description).trim()} (${numericAmount} FCFA)`,
       executor: tx,
       required: true
     });
@@ -399,7 +399,7 @@ router.put('/:id', async (req, res) => {
         recordId: depense.id,
         ancienneValeur: previous,
         nouvelleValeur: depense,
-        description: `Dépense ${depense.id} modifiée: ${depense.description} (${numericAmount} XOF)`,
+        description: `Dépense ${depense.id} modifiée: ${depense.description} (${numericAmount} FCFA)`,
         executor: tx,
         required: true,
       });
@@ -442,7 +442,7 @@ router.delete('/:id', async (req, res) => {
         table: 'depenses',
         recordId: previous.id,
         ancienneValeur: previous,
-        description: `Dépense ${previous.id} supprimée: ${previous.description} (${previous.montant} XOF)`,
+        description: `Dépense ${previous.id} supprimée: ${previous.description} (${previous.montant} FCFA)`,
         executor: tx,
         required: true,
       });

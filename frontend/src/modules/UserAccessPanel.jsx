@@ -395,7 +395,7 @@ export function UserAccessPanel({ currentUserId }) {
           )}
         </details>
         <p className="user-access__hint">
-          Le mot de passe doit contenir au moins 12 caractères. Communiquez-le à l’utilisateur par un canal privé.
+          Le mot de passe doit contenir au moins 12 caractères. Communiquez-le à l’utilisateur par un canal privé : il pourra se connecter immédiatement avec son courriel, sans code de vérification.
         </p>
         <button className="user-access__primary" type="submit" disabled={creating || atLimit}>
           {creating ? 'Création…' : atLimit ? 'Limite du forfait atteinte' : 'Créer le compte'}

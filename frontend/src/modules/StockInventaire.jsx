@@ -104,18 +104,18 @@ function NonFactureTab({ fournisseurs, produits }) {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px', marginBottom: '25px' }}>
         <div style={{ padding: '20px', background: '#fff3e0', borderRadius: '8px' }}>
           <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>STOCK EN ATTENTE</p>
-          <h2 style={{ margin: '10px 0 0 0', color: '#e65100' }}>{Number(stockPending.totaux?.valeur || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h2>
+          <h2 style={{ margin: '10px 0 0 0', color: '#e65100' }}>{Number(stockPending.totaux?.valeur || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h2>
           <p style={{ margin: '5px 0 0 0', fontSize: '12px', color: '#999' }}>{stockPending.totaux?.lignes || 0} lignes</p>
         </div>
         <div style={{ padding: '20px', background: '#e3f2fd', borderRadius: '8px' }}>
           <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>LOGISTIQUE EN ATTENTE</p>
-          <h2 style={{ margin: '10px 0 0 0', color: '#1565c0' }}>{Number(logistiquePending.totaux?.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h2>
+          <h2 style={{ margin: '10px 0 0 0', color: '#1565c0' }}>{Number(logistiquePending.totaux?.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h2>
           <p style={{ margin: '5px 0 0 0', fontSize: '12px', color: '#999' }}>{logistiquePending.totaux?.lignes || 0} lignes</p>
         </div>
         <div style={{ padding: '20px', background: '#fce4ec', borderRadius: '8px' }}>
           <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>TOTAL NON FACTURÉ</p>
           <h2 style={{ margin: '10px 0 0 0', color: '#c2185b' }}>
-            {((stockPending.totaux?.valeur || 0) + (logistiquePending.totaux?.montant || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+            {((stockPending.totaux?.valeur || 0) + (logistiquePending.totaux?.montant || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
           </h2>
         </div>
       </div>
@@ -150,8 +150,8 @@ function NonFactureTab({ fournisseurs, produits }) {
                 { key: 'reception_numero', label: 'N° Réception' },
                 { key: 'produit_nom', label: 'Produit', render: (val, row) => `${row.produit_reference || ''} ${val || ''}` },
                 { key: 'quantite_pending', label: 'Qté', render: (val) => parseFloat(val).toFixed(0) },
-                { key: 'prix_estime', label: 'Prix Estimé', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                { key: 'valeur_estimee', label: 'Valeur', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong> }
+                { key: 'prix_estime', label: 'Prix Estimé', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { key: 'valeur_estimee', label: 'Valeur', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong> }
               ]}
               data={stockPending.items || []}
             />
@@ -170,7 +170,7 @@ function NonFactureTab({ fournisseurs, produits }) {
               <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap' }}>
                 {(logistiquePending.parType || []).map(t => (
                   <div key={t.type} style={{ padding: '10px 15px', background: '#f5f5f5', borderRadius: '8px' }}>
-                    <strong>{typeLabels[t.type] || t.type}:</strong> {Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF ({t.lignes})
+                    <strong>{typeLabels[t.type] || t.type}:</strong> {Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA ({t.lignes})
                   </div>
                 ))}
               </div>
@@ -182,7 +182,7 @@ function NonFactureTab({ fournisseurs, produits }) {
                   { key: 'reception_numero', label: 'N° Réception' },
                   { key: 'type', label: 'Type', render: (val) => typeLabels[val] || val },
                   { key: 'description', label: 'Description' },
-                  { key: 'montant_estime', label: 'Montant', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong> }
+                  { key: 'montant_estime', label: 'Montant', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong> }
                 ]}
                 data={logistiquePending.items || []}
               />
@@ -199,7 +199,7 @@ function NonFactureTab({ fournisseurs, produits }) {
               { key: 'nom', label: 'Fournisseur' },
               { key: 'lignes', label: 'Lignes' },
               { key: 'quantite', label: 'Quantité', render: (val) => parseFloat(val).toFixed(0) },
-              { key: 'valeur', label: 'Valeur Stock', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong> }
+              { key: 'valeur', label: 'Valeur Stock', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong> }
             ]}
             data={stockPending.parFournisseur || []}
           />
@@ -209,7 +209,7 @@ function NonFactureTab({ fournisseurs, produits }) {
             columns={[
               { key: 'nom', label: 'Fournisseur' },
               { key: 'lignes', label: 'Lignes' },
-              { key: 'montant', label: 'Montant Total', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong> }
+              { key: 'montant', label: 'Montant Total', render: (val) => <strong>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong> }
             ]}
             data={logistiquePending.parFournisseur || []}
           />
@@ -386,7 +386,7 @@ function JournalMouvementsTab({ produits, entrepots }) {
                 { key: 'type', label: 'Type', render: (val) => typeLabels[val] || val },
                 { key: 'entrepot_nom', label: 'Entrepôt', render: (val) => val || '—' },
                 { key: 'quantite', label: 'Quantité', render: (val) => Number(val || 0).toLocaleString('fr-FR') },
-                { key: 'prix_unitaire', label: 'Prix unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
+                { key: 'prix_unitaire', label: 'Prix unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`) },
                 { key: 'reference', label: 'Référence', render: (val) => val || '—' },
                 { key: 'user_nom', label: 'Par', render: (val, row) => formatAuteur(row.user_nom, row.user_prenom, row.user_id) },
               ]}
@@ -525,10 +525,10 @@ function ProduitDetailsModal({ produit, categories, automaticCosting, onClose, o
               <div style={{ marginBottom: '10px' }}><strong>Stock Actuel:</strong> {`${produit.quantite || 0} ${produit.uniteMesure || 'pièce'}`}</div>
               <div style={{ marginBottom: '10px' }}><strong>Stock Minimum:</strong> {`${produit.stockMinimum || 0} ${produit.uniteMesure || 'pièce'}`}</div>
               {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Méthode de Valorisation:</strong> {produit.valorisationMethod || 'CMP'}</div>}
-              <div style={{ marginBottom: '10px' }}><strong>Coût standard (devis):</strong> {`${Number(produit.prixAchat || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`}</div>
-              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Coût calculé (CMV)' : 'Coût de revient manuel'}:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${Number(produit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir'}</div>
-              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel'}:</strong> {Number(produit.prixVente || 0) > 0 ? `${Number(produit.prixVente).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'Non calculé' : 'À saisir'}</div>
-              {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Marge ajoutée:</strong> {Number(produit.coutMoyen || 0) > 0 && Number(produit.prixVente || 0) > 0 ? `${(Number(produit.prixVente) - Number(produit.coutMoyen)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '— (majoration à définir)'}</div>}
+              <div style={{ marginBottom: '10px' }}><strong>Coût standard (devis):</strong> {`${Number(produit.prixAchat || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`}</div>
+              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Coût calculé (CMV)' : 'Coût de revient manuel'}:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${Number(produit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir'}</div>
+              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel'}:</strong> {Number(produit.prixVente || 0) > 0 ? `${Number(produit.prixVente).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : automaticCosting ? 'Non calculé' : 'À saisir'}</div>
+              {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Marge ajoutée:</strong> {Number(produit.coutMoyen || 0) > 0 && Number(produit.prixVente || 0) > 0 ? `${(Number(produit.prixVente) - Number(produit.coutMoyen)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : '— (majoration à définir)'}</div>}
             </div>
           </div>
         ) : (
@@ -1059,12 +1059,12 @@ export function StockInventaire() {
                       {val || 0} {row.uniteMesure || 'pièce'} {low && '⚠️'}
                     </span>;
                   }},
-                  { key: 'prixAchat', label: 'Coût standard', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                  { key: 'prixAchat', label: 'Coût standard', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                   { key: 'coutMoyen', label: automaticCosting ? 'Coût calculé' : 'Coût de revient manuel', render: (val) => Number(val || 0) > 0
-                    ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
+                    ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`
                     : automaticCosting ? 'En attente de réception' : 'À saisir' },
                   { key: 'prixVente', label: automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel', render: (val, row) => Number(val || 0) > 0
-                    ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
+                    ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`
                     : automaticCosting
                       ? (Number(row.coutMoyen || 0) > 0 ? 'Non calculé (majoration à définir)' : 'Non calculé')
                       : 'À saisir' }
@@ -1142,7 +1142,7 @@ export function StockInventaire() {
                 { key: 'numeroCommande', label: 'N° Commande' },
                 { key: 'fournisseur', label: 'Fournisseur', render: (val, row) => row.fournisseur?.raisonSociale || row.fournisseur?.nom || val?.raisonSociale || val?.nom || '-' },
                 { key: 'dateCommande', label: 'Date', render: (val) => val ? new Date(val).toLocaleDateString('fr-FR') : '-' },
-                { key: 'totalHT', label: 'Total HT', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { key: 'totalHT', label: 'Total HT', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                 { key: 'statut', label: 'Statut', render: (val) => {
                   const statut = val || 'brouillon';
                   const colors = { brouillon: '#95a5a6', confirmee: '#3498db', preparee: '#f0ad4e', livree: '#27ae60', annulee: '#e74c3c' };
@@ -1212,7 +1212,7 @@ export function StockInventaire() {
                 { key: 'date_reception', label: 'Date', render: (val) => new Date(val).toLocaleDateString('fr-FR') },
                 { key: 'fournisseur_nom', label: 'Fournisseur' },
                 { key: 'entrepot_nom', label: 'Entrepôt', render: (val) => val || '-' },
-                { key: 'total_ht', label: 'Total HT', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { key: 'total_ht', label: 'Total HT', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                 { key: 'nb_lignes', label: 'Lignes' },
                 { key: 'statut', label: 'Statut', render: (val) => (
                   <span style={{ 
@@ -1309,8 +1309,8 @@ export function StockInventaire() {
                         {Number(val || 0) > 0 ? '+' : ''}{Number(val || 0).toLocaleString('fr-FR')}
                       </span>
                     ) },
-                    { key: 'coutUnitaire', label: 'Coût unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
-                    { key: 'valeurEcart', label: 'Valeur de l’écart', render: (val) => (val === null || val === undefined ? '—' : `${Number(val) > 0 ? '+' : ''}${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
+                    { key: 'coutUnitaire', label: 'Coût unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`) },
+                    { key: 'valeurEcart', label: 'Valeur de l’écart', render: (val) => (val === null || val === undefined ? '—' : `${Number(val) > 0 ? '+' : ''}${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`) },
                   ]}
                   data={inv.lignes}
                 />
@@ -1418,7 +1418,7 @@ export function StockInventaire() {
             </div>
             <div style={{ padding: '20px', background: '#e8f5e9', borderRadius: '8px' }}>
               <p style={{ margin: 0, color: '#666', fontSize: '12px' }}>VALORISATION TOTALE</p>
-              <h2 style={{ margin: '10px 0 0 0', color: '#388e3c' }}>{Number(valorisation || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h2>
+              <h2 style={{ margin: '10px 0 0 0', color: '#388e3c' }}>{Number(valorisation || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h2>
             </div>
           </div>
 
@@ -1441,18 +1441,18 @@ export function StockInventaire() {
                 { key: 'valorisationMethod', label: 'Méthode' },
                 { key: 'coutMoyen', label: 'Coût unitaire moyen', render: (val, row) => {
                   const cmp = parseFloat(val || 0);
-                  return `${Number(cmp || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`;
+                  return `${Number(cmp || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`;
                 }},
                 { key: 'valorisation', label: 'Valorisation Totale', render: (_, row) => {
                   const val = row.valeurStock;
-                  return <strong style={{ color: '#388e3c' }}>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong>;
+                  return <strong style={{ color: '#388e3c' }}>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong>;
                 }}
               ]}
               data={valuationProducts}
             />
             <div style={{ marginTop: '15px', padding: '15px', background: '#e8f5e9', borderRadius: '8px', textAlign: 'right' }}>
               <p style={{ margin: 0, fontSize: '14px', color: '#666' }}>VALORISATION TOTALE DU STOCK</p>
-              <h2 style={{ margin: '5px 0 0 0', color: '#388e3c' }}>{Number(valorisation || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h2>
+              <h2 style={{ margin: '5px 0 0 0', color: '#388e3c' }}>{Number(valorisation || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h2>
             </div>
           </div>
 
@@ -1474,7 +1474,7 @@ export function StockInventaire() {
                   const val = valuationProducts
                     .filter(p => p.categorieId === row.id)
                     .reduce((sum, p) => sum + p.valeurStock, 0);
-                  return <strong style={{ color: '#388e3c' }}>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong>;
+                  return <strong style={{ color: '#388e3c' }}>{Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong>;
                 }}
               ]}
               data={data.categories}
@@ -1562,7 +1562,7 @@ export function StockInventaire() {
                 <div style={{ padding: '12px', marginBottom: '12px', borderRadius: '6px', background: Number(form.coutMoyen || 0) > 0 ? '#eef7ee' : '#fff7e6' }}>
                   <strong>Coût calculé par le système :</strong>{' '}
                   {Number(form.coutMoyen || 0) > 0
-                    ? `${Number(form.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
+                    ? `${Number(form.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`
                     : 'disponible après validation d’une réception fournisseur'}
                   <div style={{ marginTop: 6, fontSize: 12, color: '#666' }}>
                     Le prix de vente se calcule ensuite depuis ce coût réel et la majoration choisie dans la bibliothèque de prix.
@@ -1797,7 +1797,7 @@ export function StockInventaire() {
                 
                 <div style={{ marginTop: '15px', padding: '10px', background: '#e3f2fd', borderRadius: '4px', textAlign: 'right' }}>
                   <strong>Total HT estimé: </strong>
-                  {(form.lignes || []).reduce((sum, l) => sum + (parseFloat(l.quantiteRecue || 0) * parseFloat(l.prixUnitaireEstime || 0)), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+                  {(form.lignes || []).reduce((sum, l) => sum + (parseFloat(l.quantiteRecue || 0) * parseFloat(l.prixUnitaireEstime || 0)), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
                 </div>
               </div>
             </>
@@ -1918,12 +1918,12 @@ export function StockInventaire() {
                   ))}
                 </div>
                 <div style={{ marginTop: '15px', padding: '10px', background: '#e3f2fd', borderRadius: '4px', textAlign: 'right' }}>
-                  <div>Articles HT : <strong>{(form.items || []).reduce((sum, l) => sum + (parseFloat(l.quantite || 0) * parseFloat(l.prixUnitaire || 0)), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></div>
-                  <div>Logistique prévisionnelle : <strong>{Object.values(form.coutsLogistiques || {}).reduce((sum, value) => sum + (Number(value) || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></div>
+                  <div>Articles HT : <strong>{(form.items || []).reduce((sum, l) => sum + (parseFloat(l.quantite || 0) * parseFloat(l.prixUnitaire || 0)), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></div>
+                  <div>Logistique prévisionnelle : <strong>{Object.values(form.coutsLogistiques || {}).reduce((sum, value) => sum + (Number(value) || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></div>
                   <div>Total prévisionnel : <strong>{(
                     (form.items || []).reduce((sum, l) => sum + (parseFloat(l.quantite || 0) * parseFloat(l.prixUnitaire || 0)), 0) +
                     Object.values(form.coutsLogistiques || {}).reduce((sum, value) => sum + (Number(value) || 0), 0)
-                  ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></div>
+                  ).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></div>
                 </div>
               </div>
             </>
@@ -1934,7 +1934,7 @@ export function StockInventaire() {
               <div style={{ marginBottom: 16, padding: 12, background: '#eef6fa', borderRadius: 8 }}>
                 <strong>{modal.item?.fournisseur?.raisonSociale || modal.item?.fournisseur?.nom || 'Fournisseur'}</strong>
                 <div>Bon {modal.item?.numeroCommande} · réception partielle ou complète</div>
-                <div>Coûts logistiques prévisionnels : {Number(modal.item?.totalLogistique || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
+                <div>Coûts logistiques prévisionnels : {Number(modal.item?.totalLogistique || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
               </div>
               <FormField
                 label="Entrepôt de réception"

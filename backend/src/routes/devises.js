@@ -11,7 +11,7 @@ router.use(authMiddleware);
 router.use(entrepriseIsolation);
 
 const DEVISES_PREDEFINIES = [
-  { code: 'XOF', nom: 'Franc CFA BCEAO', symbole: 'XOF', decimales: 0 },
+  { code: 'XOF', nom: 'Franc CFA BCEAO', symbole: 'FCFA', decimales: 0 },
   { code: 'XAF', nom: 'Franc CFA BEAC', symbole: 'XAF', decimales: 0 },
   { code: 'EUR', nom: 'Euro', symbole: '€', decimales: 2 },
   { code: 'USD', nom: 'Dollar américain', symbole: '$', decimales: 2 },
@@ -52,7 +52,8 @@ router.get('/devises', async (req, res) => {
       devisesDb = await db.select().from(devises).orderBy(devises.code);
     }
     
-    res.json(devisesDb);
+    // Symbole affiché : FCFA pour le franc CFA BCEAO (code XOF inchangé).
+    res.json(devisesDb.map((d) => (d.code === 'XOF' ? { ...d, symbole: 'FCFA' } : d)));
   } catch (error) {
     console.error('Erreur GET devises:', error);
     res.status(500).json({ message: 'Erreur serveur', error: error.message });

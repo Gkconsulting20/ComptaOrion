@@ -151,9 +151,11 @@ test('(b) bilan 2026 après clôture de 2025 : actif 75 000, passif 75 000, équ
   assert.equal(resultat.equilibre, true);
   // Le 129 affiché est la perte REPORTÉE (ouverture), pas le résultat 2026
   // (resultatNet = 0, donc aucune ligne de résultat n'est ajoutée).
+  // Présentation signée (16 déc. 2026) : la perte s'affiche en négatif
+  // dans les capitaux propres et s'additionne au total passif.
   assert.deepEqual(
     [...capitauxParNumero(resultat).entries()],
-    [['101', 100000], ['129', 25000]]
+    [['101', 100000], ['129', -25000]]
   );
   const ligne129 = resultat.passif.capitauxPropres.find((item) => item.compte === '129');
   assert.equal(ligne129.nom, 'Résultat de l’exercice (perte)');
@@ -197,7 +199,7 @@ test('(c) bilan après réouverture de 2025 : retour au comportement sans clôtu
   // preuve que la perte est de nouveau portée par le résultat net.
   const ligne129 = resultat.passif.capitauxPropres.find((item) => item.compte === '129');
   assert.equal(ligne129.nom, "Résultat de l'exercice (Perte)");
-  assert.equal(ligne129.montant, 25000);
+  assert.equal(ligne129.montant, -25000); // perte affichée en négatif (présentation signée)
   assert.equal(capitauxParNumero(resultat).get('101'), 100000);
 });
 
@@ -294,7 +296,7 @@ const lignesDecouvert = [
   ligne(1, '2026-06-30', 15, 0, 2175000),
 ];
 
-test('(d) banque à découvert : bilan équilibré, 521 en dettes au passif', () => {
+test('(d) banque à découvert : bilan équilibré, 521 en trésorerie passif', () => {
   const resultat = calculerBilan({
     comptes: comptesDecouvert,
     lignes: lignesDecouvert,
@@ -307,9 +309,14 @@ test('(d) banque à découvert : bilan équilibré, 521 en dettes au passif', ()
   assert.equal(resultat.passif.total, 3858700);
   assert.equal(resultat.resultatNet, -2205000);
   assert.equal(resultat.equilibre, true);
-  const dettes521 = resultat.passif.dettes.find((item) => item.compte === '521');
-  assert.ok(dettes521, 'le compte 521 doit être classé en dettes');
+  // Présentation signée (16 déc. 2026) : le découvert est en trésorerie
+  // passif (section distincte des dettes), en positif dans la colonne
+  // passif, avec son solde comptable négatif conservé.
+  const dettes521 = resultat.passif.tresoreriePassif.find((item) => item.compte === '521');
+  assert.ok(dettes521, 'le compte 521 doit être classé en trésorerie passif');
   assert.equal(dettes521.montant, 2872200);
+  assert.equal(dettes521.soldeSigne, -2872200);
+  assert.equal(resultat.passif.dettes.find((item) => item.compte === '521'), undefined);
   assert.equal(
     resultat.actif.tresorerie.find((item) => item.compte === '521'),
     undefined,
@@ -335,7 +342,7 @@ test('(d) banque positive : 521 reste à l’actif, bilan équilibré', () => {
   assert.ok(banque);
   assert.equal(banque.montant, 500000);
   assert.equal(
-    resultat.passif.dettes.find((item) => item.compte === '521'),
+    resultat.passif.tresoreriePassif.find((item) => item.compte === '521'),
     undefined,
   );
   // Solde modifié sans contrepartie : le bilan n'est plus équilibré, mais
@@ -421,24 +428,23 @@ test('provisions 28/29/39/49 : déduites de l’actif, bilan équilibré (ancien
   assert.equal(resultat.passif.total, 491000);
   assert.equal(resultat.equilibre, true);
 
-  // 28/29 listés en amortissements (déduits), pas en immobilisations.
+  // 28/29 listés en amortissements, affichés en négatif (déduction
+  // visible, présentation signée du 16 déc. 2026).
   assert.deepEqual(
     resultat.actif.amortissements.map((item) => [item.compte, item.montant]),
-    [['28', 50000], ['29', 10000]],
+    [['28', -50000], ['29', -10000]],
   );
   assert.deepEqual(
     resultat.actif.immobilisations.map((item) => [item.compte, item.montant]),
     [['21', 200000]],
   );
 
-  // 39 et 49 ne sont ni à l'actif brut ni en dettes : ce sont des
-  // corrections d'actif, visibles uniquement via les totaux.
-  assert.equal(resultat.actif.stocksCreances.find((item) => item.compte === '39'), undefined);
-  assert.equal(resultat.actif.stocksCreances.find((item) => item.compte === '49'), undefined);
+  // 39 et 49 sont des corrections d'actif : affichées en négatif dans
+  // l'actif circulant (plus de déduction silencieuse), jamais en dettes.
   assert.equal(resultat.passif.dettes.find((item) => item.compte === '49'), undefined);
   assert.deepEqual(
     resultat.actif.stocksCreances.map((item) => [item.compte, item.montant]),
-    [['31', 80000], ['411', 60000]],
+    [['31', 80000], ['39', -5000], ['411', 60000], ['49', -4000]],
   );
   assert.deepEqual(
     resultat.actif.tresorerie.map((item) => [item.compte, item.montant]),
