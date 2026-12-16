@@ -19,7 +19,7 @@ import { consumeStockValuation, createStockValuationLayer, updateProductAverageC
 import { addDaysToIsoDate, calculateCashDiscount } from '../services/paymentTerms.js';
 import { calculateCreditNoteVat, calculateReturnedLine } from '../services/creditNoteCalculations.js';
 import { generateCreditNoteNumber } from '../services/creditNoteNumbering.js';
-import { resolveEntrepotId } from '../services/stockMovement.js';
+import { ajusterStockEntrepot, resolveEntrepotId } from '../services/stockMovement.js';
 
 const router = express.Router();
 
@@ -798,6 +798,7 @@ router.put('/:id', async (req, res) => {
               eq(factureItems.entrepriseId, req.entrepriseId)
             ));
 
+            const entrepotVenteId = await resolveEntrepotId(tx, req.entrepriseId, item.produitId);
             await tx.insert(mouvementsStock).values({
               entrepriseId: req.entrepriseId,
               produitId: item.produitId,
@@ -808,9 +809,17 @@ router.put('/:id', async (req, res) => {
               // coût réel de la sortie de stock.
               prixUnitaire: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
               reference: `Facture ${updatedFacture.numeroFacture}`,
-              entrepotId: await resolveEntrepotId(tx, req.entrepriseId, item.produitId),
+              entrepotId: entrepotVenteId,
               notes: `Vente client - Facture ${updatedFacture.numeroFacture}`,
               userId: req.user?.id || null
+            });
+            // Le stock par entrepôt suit la vente, sinon l'état des
+            // stocks garde la quantité d'avant vente.
+            await ajusterStockEntrepot(tx, {
+              entrepriseId: req.entrepriseId,
+              produitId: item.produitId,
+              entrepotId: entrepotVenteId,
+              delta: -quantity,
             });
             await tx.update(produits).set({
               quantite: sql`${produits.quantite} - ${quantity}`,
@@ -1377,6 +1386,7 @@ router.post('/:id/avoir', async (req, res) => {
           eq(produits.entrepriseId, req.entrepriseId)
         )).for('update').limit(1);
         if (!product) throw Object.assign(new Error('Produit retourné introuvable dans cette entreprise.'), { status: 409 });
+        const entrepotRetourId = await resolveEntrepotId(tx, req.entrepriseId, product.id);
         const [movement] = await tx.insert(mouvementsStock).values({
           entrepriseId: req.entrepriseId,
           produitId: product.id,
@@ -1384,10 +1394,16 @@ router.post('/:id/avoir', async (req, res) => {
           quantite: line.quantite.toFixed(3),
           prixUnitaire: (Number(line.coutStock || 0) / line.quantite).toFixed(4),
           reference: note.numero,
-          entrepotId: await resolveEntrepotId(tx, req.entrepriseId, product.id),
+          entrepotId: entrepotRetourId,
           notes: `Retour client lié à la facture ${facture.numeroFacture}`,
           userId: req.user.id,
         }).returning();
+        await ajusterStockEntrepot(tx, {
+          entrepriseId: req.entrepriseId,
+          produitId: product.id,
+          entrepotId: entrepotRetourId,
+          delta: line.quantite,
+        });
         await createStockValuationLayer(tx, {
           entrepriseId: req.entrepriseId,
           produitId: product.id,

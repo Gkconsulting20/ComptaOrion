@@ -80,8 +80,12 @@ test('la validation d’une facture fournisseur crée un bon de réception et r�
 
 test('les sorties ventes et les retours portent l’entrepôt résolu', async () => {
   const factures = await read('../src/routes/factures.js');
-  assert.match(factures, /entrepotId: await resolveEntrepotId\(tx, req\.entrepriseId, item\.produitId\)/);
-  assert.match(factures, /entrepotId: await resolveEntrepotId\(tx, req\.entrepriseId, product\.id\)/);
+  // Entrepôt résolu une fois, porté par le mouvement ET ajusté dans
+  // stock_par_entrepot (vente : delta négatif, retour : delta positif).
+  assert.match(factures, /const entrepotVenteId = await resolveEntrepotId\(tx, req\.entrepriseId, item\.produitId\)/);
+  assert.match(factures, /entrepotId: entrepotVenteId/);
+  assert.match(factures, /const entrepotRetourId = await resolveEntrepotId\(tx, req\.entrepriseId, product\.id\)/);
+  assert.match(factures, /entrepotId: entrepotRetourId/);
   const achats = await read('../src/routes/achats.js');
   assert.match(achats, /entrepotId: await resolveEntrepotId\(tx, req\.entrepriseId, line\.product\.id\)/);
 });

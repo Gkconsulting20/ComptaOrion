@@ -50,6 +50,46 @@ export async function resolveEntrepotId(executor, entrepriseId, produitId) {
   return first ? first.id : null;
 }
 
+// Ajuste le stock par entrepôt du même delta que produits.quantite.
+// Tout chemin qui bouge le stock total (vente, retour avoir, ajustement)
+// doit aussi bouger l'entrepôt, sinon l'état des stocks (quantités par
+// entrepôt) diverge du stock réel après la première vente (constat du
+// rejeu coûts du 16 déc. 2026 : 20 affichés pour 15 en stock).
+// Sans entrepôt résolu, rien à ajuster (entreprises sans entrepôt).
+export async function ajusterStockEntrepot(executor, { entrepriseId, produitId, entrepotId, delta }) {
+  const change = Number(delta || 0);
+  if (!entrepotId || !Number.isFinite(change) || change === 0) return false;
+  const [current] = await executor
+    .select()
+    .from(stockParEntrepot)
+    .where(and(
+      eq(stockParEntrepot.entrepriseId, entrepriseId),
+      eq(stockParEntrepot.produitId, produitId),
+      eq(stockParEntrepot.entrepotId, entrepotId),
+    ))
+    .for('update')
+    .limit(1);
+  if (current) {
+    await executor.update(stockParEntrepot).set({
+      quantitePresente: Math.max(0, Number(current.quantitePresente || 0) + change).toFixed(3),
+      quantiteDisponible: Math.max(0, Number(current.quantiteDisponible || 0) + change).toFixed(3),
+      updatedAt: new Date(),
+    }).where(and(
+      eq(stockParEntrepot.id, current.id),
+      eq(stockParEntrepot.entrepriseId, entrepriseId),
+    ));
+  } else if (change > 0) {
+    await executor.insert(stockParEntrepot).values({
+      entrepriseId,
+      produitId,
+      entrepotId,
+      quantitePresente: change.toFixed(3),
+      quantiteDisponible: change.toFixed(3),
+    });
+  }
+  return true;
+}
+
 // Crée un inventaire tournant réel pour un ajustement manuel et renvoie
 // la ligne avec son numéro (INV-AAAA-000NNN, même format que les bons de
 // réception BR-AAAA-000NNN : numéro dérivé de l'id, donc unique).

@@ -528,7 +528,7 @@ function ProduitDetailsModal({ produit, categories, automaticCosting, onClose, o
               <div style={{ marginBottom: '10px' }}><strong>Coût standard (devis):</strong> {`${Number(produit.prixAchat || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`}</div>
               <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Coût calculé (CMV)' : 'Coût de revient manuel'}:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${Number(produit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir'}</div>
               <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel'}:</strong> {Number(produit.prixVente || 0) > 0 ? `${Number(produit.prixVente).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'Non calculé' : 'À saisir'}</div>
-              {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Marge ajoutée:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${(Number(produit.prixVente || 0) - Number(produit.coutMoyen || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '—'}</div>}
+              {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Marge ajoutée:</strong> {Number(produit.coutMoyen || 0) > 0 && Number(produit.prixVente || 0) > 0 ? `${(Number(produit.prixVente) - Number(produit.coutMoyen)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '— (majoration à définir)'}</div>}
             </div>
           </div>
         ) : (
@@ -1063,9 +1063,11 @@ export function StockInventaire() {
                   { key: 'coutMoyen', label: automaticCosting ? 'Coût calculé' : 'Coût de revient manuel', render: (val) => Number(val || 0) > 0
                     ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
                     : automaticCosting ? 'En attente de réception' : 'À saisir' },
-                  { key: 'prixVente', label: automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel', render: (val, row) => Number(row.coutMoyen || 0) > 0
-                    ? `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
-                    : automaticCosting ? 'Non calculé' : 'À saisir' }
+                  { key: 'prixVente', label: automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel', render: (val, row) => Number(val || 0) > 0
+                    ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
+                    : automaticCosting
+                      ? (Number(row.coutMoyen || 0) > 0 ? 'Non calculé (majoration à définir)' : 'Non calculé')
+                      : 'À saisir' }
                 ]}
                 data={data.produits}
                 onRowClick={(item) => { setSelectedProduit(item); setShowProduitDetails(true); }}
@@ -1307,6 +1309,8 @@ export function StockInventaire() {
                         {Number(val || 0) > 0 ? '+' : ''}{Number(val || 0).toLocaleString('fr-FR')}
                       </span>
                     ) },
+                    { key: 'coutUnitaire', label: 'Coût unitaire', render: (val) => (val === null || val === undefined ? '—' : `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
+                    { key: 'valeurEcart', label: 'Valeur de l’écart', render: (val) => (val === null || val === undefined ? '—' : `${Number(val) > 0 ? '+' : ''}${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`) },
                   ]}
                   data={inv.lignes}
                 />

@@ -13,7 +13,7 @@ import {
   updateProductAverageCost,
 } from '../services/stockValuation.js';
 import { createEcritureOuvertureStock } from '../services/comptabiliteService.js';
-import { referenceAjustement, resolveEntrepotId } from '../services/stockMovement.js';
+import { ajusterStockEntrepot, referenceAjustement, resolveEntrepotId } from '../services/stockMovement.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { creerEcritureODajustementInventaire, normaliserCauseEcart } from '../services/stockAdjustmentAccounting.js';
 
@@ -676,11 +676,22 @@ router.post('/:id/ajuster-stock', async (req, res) => {
         produitId: product.id,
         type,
         quantite: Math.abs(Number(quantite)).toString(),
+        // Prix unitaire du mouvement : coût moyen du produit (le journal
+        // affiche le coût de l'ajustement, jamais un blanc).
+        prixUnitaire: Number(product.coutMoyen || 0) > 0
+          ? Number(product.coutMoyen).toFixed(4)
+          : null,
         entrepotId: entrepotResolu,
         reference: referenceMouvement,
         notes: motif || null,
         userId: req.user.id,
       }).returning();
+      await ajusterStockEntrepot(tx, {
+        entrepriseId: req.entrepriseId,
+        produitId: product.id,
+        entrepotId: entrepotResolu,
+        delta: stockDelta,
+      });
 
       if (stockDelta > 0) {
         const unitCost = Number(product.coutMoyen || 0);
@@ -694,11 +705,21 @@ router.post('/:id/ajuster-stock', async (req, res) => {
           ensureOpening: false,
         });
       } else if (stockDelta < 0) {
-        await consumeStockValuation(tx, {
+        const costing = await consumeStockValuation(tx, {
           entrepriseId: req.entrepriseId,
           produitId: product.id,
           quantity: Math.abs(stockDelta),
         });
+        // Sortie/ajustement négatif : le prix unitaire réel consommé
+        // (FIFO : couche ancienne) remplace le coût moyen affiché.
+        if (costing?.coutConsomme > 0) {
+          await tx.update(mouvementsStock).set({
+            prixUnitaire: (costing.coutConsomme / Math.abs(stockDelta)).toFixed(4),
+          }).where(and(
+            eq(mouvementsStock.id, movement.id),
+            eq(mouvementsStock.entrepriseId, req.entrepriseId),
+          ));
+        }
       }
 
       await logAudit({

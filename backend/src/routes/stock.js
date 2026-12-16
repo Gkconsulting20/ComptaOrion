@@ -862,8 +862,8 @@ router.post('/receptions/:id/valider', async (req, res) => {
         });
 
         const mvtResult = await tx.execute(sql`
-          INSERT INTO mouvements_stock (entreprise_id, produit_id, type, quantite, prix_unitaire, reference, notes, user_id)
-          VALUES (${req.entrepriseId}, ${ligne.produit_id}, 'entree', ${ligne.quantite_recue}, ${ligne.prix_unitaire_estime}, ${bon.numero}, ${'Réception: ' + bon.numero}, ${req.userId})
+          INSERT INTO mouvements_stock (entreprise_id, produit_id, type, quantite, prix_unitaire, reference, entrepot_id, notes, user_id)
+          VALUES (${req.entrepriseId}, ${ligne.produit_id}, 'entree', ${ligne.quantite_recue}, ${ligne.prix_unitaire_estime}, ${bon.numero}, ${bon.entrepot_id || null}, ${'Réception: ' + bon.numero}, ${req.userId})
           RETURNING id
         `);
         const movementId = mvtResult.rows[0].id;
@@ -1111,19 +1111,46 @@ router.get('/receptions/en-attente-facturation', async (req, res) => {
 // Rapport état des stocks
 router.get('/rapports/etat-stocks', async (req, res) => {
   try {
+    // Quantité totale = stock du produit (source de vérité des ventes) ;
+    // valeur = couches de valorisation restantes quand elles existent
+    // (exacte en FIFO, sans multiplier un coût moyen arrondi : 15 x
+    // 1 266,67 = 19 000,05 au lieu de 19 000), repli quantité x coût
+    // moyen. Le disponible par entrepôt est plafonné au stock réel pour
+    // ne jamais afficher plus que ce qui existe.
     const result = await db.execute(sql`
-      SELECT 
+      SELECT
         p.id, p.reference, p.nom, p.unite_mesure, p.prix_achat, p.cout_moyen, p.prix_vente,
-        COALESCE(NULLIF(SUM(spe.quantite_presente), 0), p.quantite, 0) as quantite_totale,
-        COALESCE(NULLIF(SUM(spe.quantite_disponible), 0), p.quantite, 0) as quantite_disponible,
-        COALESCE(SUM(spe.quantite_reservee), 0) as quantite_reservee,
-        COALESCE(NULLIF(SUM(spe.quantite_presente), 0), p.quantite, 0) * COALESCE(p.cout_moyen, 0) as valeur_stock,
+        COALESCE(p.quantite, 0) as quantite_totale,
+        LEAST(
+          COALESCE(NULLIF(spe_totals.disponible, 0), p.quantite, 0),
+          COALESCE(p.quantite, 0)
+        ) as quantite_disponible,
+        COALESCE(spe_totals.reservee, 0) as quantite_reservee,
+        COALESCE(
+          vs_totals.valeur,
+          COALESCE(p.quantite, 0) * COALESCE(p.cout_moyen, 0)
+        ) as valeur_stock,
         c.nom as categorie_nom
       FROM produits p
-      LEFT JOIN stock_par_entrepot spe ON p.id = spe.produit_id AND spe.entreprise_id = p.entreprise_id
+      LEFT JOIN (
+        SELECT entreprise_id, produit_id,
+          SUM(quantite_disponible) as disponible,
+          SUM(quantite_reservee) as reservee
+        FROM stock_par_entrepot
+        GROUP BY entreprise_id, produit_id
+      ) spe_totals
+        ON spe_totals.entreprise_id = p.entreprise_id
+       AND spe_totals.produit_id = p.id
+      LEFT JOIN (
+        SELECT entreprise_id, produit_id, SUM(cout_total) as valeur
+        FROM valorisations_stock
+        WHERE quantite > 0
+        GROUP BY entreprise_id, produit_id
+      ) vs_totals
+        ON vs_totals.entreprise_id = p.entreprise_id
+       AND vs_totals.produit_id = p.id
       LEFT JOIN categories_stock c ON p.categorie_id = c.id AND c.entreprise_id = p.entreprise_id
       WHERE p.entreprise_id = ${req.entrepriseId} AND p.actif = true
-      GROUP BY p.id, p.reference, p.nom, p.unite_mesure, p.prix_achat, p.cout_moyen, p.prix_vente, p.quantite, c.nom
       ORDER BY p.nom
     `);
     
@@ -1210,6 +1237,9 @@ router.get('/inventaires', async (req, res) => {
       .where(eq(inventairesTournants.entrepriseId, req.entrepriseId))
       .orderBy(desc(inventairesTournants.dateDebut), desc(inventairesTournants.id));
     if (!inventaires.length) return res.json([]);
+    // Coût unitaire de l'écart : celui du mouvement d'ajustement lié
+    // (référence = numéro d'inventaire), repli sur le coût moyen actuel
+    // du produit. Valeur de l'écart = écart signé x coût unitaire.
     const lignes = await db.select({
       inventaireId: lignInventairesTournants.inventaireId,
       produitNom: produits.nom,
@@ -1217,14 +1247,25 @@ router.get('/inventaires', async (req, res) => {
       quantiteSysteme: lignInventairesTournants.quantiteSysteme,
       quantiteComptee: lignInventairesTournants.quantiteComptee,
       ecart: lignInventairesTournants.ecart,
+      coutUnitaire: sql`COALESCE(${mouvementsStock.prixUnitaire}, ${produits.coutMoyen})`,
     }).from(lignInventairesTournants)
       .leftJoin(produits, eq(lignInventairesTournants.produitId, produits.id))
+      .leftJoin(inventairesTournants, eq(lignInventairesTournants.inventaireId, inventairesTournants.id))
+      .leftJoin(mouvementsStock, and(
+        eq(mouvementsStock.entrepriseId, req.entrepriseId),
+        eq(mouvementsStock.produitId, lignInventairesTournants.produitId),
+        eq(mouvementsStock.type, 'ajustement'),
+        eq(mouvementsStock.reference, inventairesTournants.numero),
+      ))
       .where(inArray(lignInventairesTournants.inventaireId, inventaires.map((inv) => inv.id)))
       .orderBy(lignInventairesTournants.id);
     const lignesParInventaire = new Map();
     for (const ligne of lignes) {
       const liste = lignesParInventaire.get(ligne.inventaireId) || [];
-      liste.push(ligne);
+      liste.push({
+        ...ligne,
+        valeurEcart: Math.round(Number(ligne.ecart || 0) * Number(ligne.coutUnitaire || 0) * 100) / 100,
+      });
       lignesParInventaire.set(ligne.inventaireId, liste);
     }
     res.json(inventaires.map((inv) => ({ ...inv, lignes: lignesParInventaire.get(inv.id) || [] })));
