@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import DownloadReportButton from '../components/DownloadReportButton';
 import api from '../api';
+import { entrepriseHeaderHtml, fetchEntreprisePourImpression } from '../utils/printHeader';
 import { readApiList, readAutomaticCosting } from '../utils/apiList.js';
 import { Table } from '../components/Table';
 import { Button } from '../components/Button';
@@ -270,10 +271,11 @@ function JournalMouvementsTab({ produits, entrepots }) {
     .filter((m) => m.type === type)
     .reduce((s, m) => s + Number(m.quantite || 0), 0);
 
-  const printJournal = () => {
+  const printJournal = async () => {
     const content = document.getElementById('journal-mouvements-content');
     if (!content) return;
     const printWindow = window.open('', '_blank');
+    const entreprise = await fetchEntreprisePourImpression();
     printWindow.document.write(`
       <html>
         <head>
@@ -287,6 +289,7 @@ function JournalMouvementsTab({ produits, entrepots }) {
           </style>
         </head>
         <body>
+          ${entrepriseHeaderHtml(entreprise)}
           <h2>Journal des mouvements</h2>
           <p>Mouvements de stock au ${new Date().toLocaleDateString('fr-FR')}</p>
           ${content.innerHTML}
@@ -1354,9 +1357,10 @@ export function StockInventaire() {
             description="Vue synthétique des quantités et de la valorisation du stock"
             actions={<div style={{ display: 'flex', gap: '10px' }} className="no-print">
               <button 
-                onClick={() => {
+                onClick={async () => {
                   const content = document.getElementById('stock-rapport-content');
                   const printWindow = window.open('', '_blank');
+                  const entreprise = await fetchEntreprisePourImpression();
                   printWindow.document.write(`
                     <html>
                       <head>
@@ -1373,6 +1377,7 @@ export function StockInventaire() {
                         </style>
                       </head>
                       <body>
+                        ${entrepriseHeaderHtml(entreprise)}
                         <h2>Rapport d'Inventaire</h2>
                         <p>Situation actuelle du stock au ${new Date().toLocaleDateString('fr-FR')}</p>
                         ${content.innerHTML}

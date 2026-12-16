@@ -4,6 +4,7 @@ import { entreprises, comptesAutomatiques } from '../schema.js';
 import { eq } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { parseTauxTva } from '../utils/tauxTva.js';
+import { PAYS_SUPPORTES, normaliserPays } from '../utils/pays.js';
 import { REQUIRED_ACCOUNTING_ACCOUNT_ROLES } from '../services/accountingAccountMappings.js';
 
 const router = express.Router();
@@ -21,6 +22,9 @@ const DEVISES = [
   { code: 'NGN', nom: 'Naira nigérian', symbole: '₦', pays: ['Nigeria'] },
   { code: 'GHS', nom: 'Cedi ghanéen', symbole: 'GH₵', pays: ['Ghana'] },
   { code: 'KES', nom: 'Shilling kenyan', symbole: 'KSh', pays: ['Kenya'] },
+  { code: 'KMF', nom: 'Franc comorien', symbole: 'KMF', pays: ['Comores'] },
+  { code: 'GNF', nom: 'Franc guinéen', symbole: 'GNF', pays: ['Guinée'] },
+  { code: 'CDF', nom: 'Franc congolais', symbole: 'CDF', pays: ['RD Congo'] },
   
   // Europe
   { code: 'EUR', nom: 'Euro', symbole: '€', pays: ['France', 'Allemagne', 'Belgique', 'Espagne', 'Italie', 'etc.'] },
@@ -272,7 +276,7 @@ router.put('/entreprise', async (req, res) => {
     if (numeroSiret !== undefined) updateData.numeroSiret = numeroSiret;
     if (adresse !== undefined) updateData.adresse = adresse;
     if (ville !== undefined) updateData.ville = ville;
-    if (pays !== undefined) updateData.pays = pays;
+    if (pays !== undefined) updateData.pays = normaliserPays(pays);
     if (telephone !== undefined) updateData.telephone = telephone;
     if (email !== undefined) updateData.email = email;
     if (devise !== undefined) updateData.devise = devise;
@@ -285,7 +289,16 @@ router.put('/entreprise', async (req, res) => {
     if (registreCommerce !== undefined) updateData.registreCommerce = registreCommerce;
     if (codeNaf !== undefined) updateData.codeNaf = codeNaf;
     if (formeJuridique !== undefined) updateData.formeJuridique = formeJuridique;
-    if (logoUrl !== undefined) updateData.logoUrl = logoUrl;
+    if (logoUrl !== undefined) {
+      const url = typeof logoUrl === 'string' ? logoUrl.trim() : logoUrl;
+      if (url && !/^(\/uploads\/|\/[\w.-]+\.(png|jpe?g|gif)$|https:\/\/)/i.test(url)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Logo invalide : téléversez une image PNG, JPEG ou GIF depuis les paramètres.'
+        });
+      }
+      updateData.logoUrl = url || null;
+    }
     if (factureFooterText !== undefined) updateData.factureFooterText = factureFooterText;
     if (factureMentionsLegales !== undefined) updateData.factureMentionsLegales = factureMentionsLegales;
     if (factureCouleurPrincipale !== undefined) updateData.factureCouleurPrincipale = factureCouleurPrincipale;
@@ -362,53 +375,13 @@ router.get('/taux-tva', (req, res) => {
 });
 
 // GET /api/parametres/pays - Liste des pays supportés
+// Liste canonique (utils/pays.js, 16 déc. 2026) : les 17 pays
+// OHADA/SYSCOHADA — dont Comores, Guinée et RD Congo qui manquaient —
+// plus les autres pays déjà proposés. Togo = pays par défaut.
 router.get('/pays', (req, res) => {
-  const pays = [
-    // Afrique de l'Ouest (UEMOA)
-    { nom: 'Bénin', code: 'BJ', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Burkina Faso', code: 'BF', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Côte d\'Ivoire', code: 'CI', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Guinée-Bissau', code: 'GW', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Mali', code: 'ML', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Niger', code: 'NE', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Sénégal', code: 'SN', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    { nom: 'Togo', code: 'TG', region: 'Afrique de l\'Ouest', devise: 'XOF', systeme: 'SYSCOHADA' },
-    
-    // Afrique Centrale (CEMAC)
-    { nom: 'Cameroun', code: 'CM', region: 'Afrique Centrale', devise: 'XAF', systeme: 'SYSCOHADA' },
-    { nom: 'Centrafrique', code: 'CF', region: 'Afrique Centrale', devise: 'XAF', systeme: 'SYSCOHADA' },
-    { nom: 'Congo', code: 'CG', region: 'Afrique Centrale', devise: 'XAF', systeme: 'SYSCOHADA' },
-    { nom: 'Gabon', code: 'GA', region: 'Afrique Centrale', devise: 'XAF', systeme: 'SYSCOHADA' },
-    { nom: 'Guinée équatoriale', code: 'GQ', region: 'Afrique Centrale', devise: 'XAF', systeme: 'SYSCOHADA' },
-    { nom: 'Tchad', code: 'TD', region: 'Afrique Centrale', devise: 'XAF', systeme: 'SYSCOHADA' },
-    
-    // Afrique du Nord
-    { nom: 'Maroc', code: 'MA', region: 'Afrique du Nord', devise: 'MAD', systeme: 'PCG' },
-    { nom: 'Tunisie', code: 'TN', region: 'Afrique du Nord', devise: 'TND', systeme: 'PCG' },
-    { nom: 'Algérie', code: 'DZ', region: 'Afrique du Nord', devise: 'DZD', systeme: 'PCG' },
-    { nom: 'Égypte', code: 'EG', region: 'Afrique du Nord', devise: 'EGP', systeme: 'IFRS' },
-    
-    // Afrique subsaharienne
-    { nom: 'Afrique du Sud', code: 'ZA', region: 'Afrique australe', devise: 'ZAR', systeme: 'IFRS' },
-    { nom: 'Nigeria', code: 'NG', region: 'Afrique de l\'Ouest', devise: 'NGN', systeme: 'IFRS' },
-    { nom: 'Ghana', code: 'GH', region: 'Afrique de l\'Ouest', devise: 'GHS', systeme: 'IFRS' },
-    { nom: 'Kenya', code: 'KE', region: 'Afrique de l\'Est', devise: 'KES', systeme: 'IFRS' },
-    
-    // Europe
-    { nom: 'France', code: 'FR', region: 'Europe', devise: 'EUR', systeme: 'PCG' },
-    { nom: 'Belgique', code: 'BE', region: 'Europe', devise: 'EUR', systeme: 'PCG' },
-    { nom: 'Suisse', code: 'CH', region: 'Europe', devise: 'CHF', systeme: 'IFRS' },
-    { nom: 'Royaume-Uni', code: 'GB', region: 'Europe', devise: 'GBP', systeme: 'IFRS' },
-    
-    // Amérique
-    { nom: 'États-Unis', code: 'US', region: 'Amérique du Nord', devise: 'USD', systeme: 'IFRS' },
-    { nom: 'Canada', code: 'CA', region: 'Amérique du Nord', devise: 'CAD', systeme: 'IFRS' },
-    { nom: 'Brésil', code: 'BR', region: 'Amérique du Sud', devise: 'BRL', systeme: 'IFRS' },
-  ];
-
-  return res.json({ 
-    success: true, 
-    data: pays 
+  return res.json({
+    success: true,
+    data: PAYS_SUPPORTES
   });
 });
 

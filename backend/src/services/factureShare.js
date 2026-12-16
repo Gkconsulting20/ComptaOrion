@@ -145,7 +145,9 @@ export function renderFactureHtml({ facture, items = [], client = {}, entreprise
 </head>
 <body>
 <div class="page">
-  <h1>${escapeHtml(entreprise.nom || '')}</h1>
+  ${entreprise.factureAfficherLogo !== false && entreprise.logoUrl
+    ? `<img src="${escapeHtml(entreprise.logoUrl)}" alt="Logo" style="max-height:70px;max-width:220px;object-fit:contain;margin-bottom:10px">` : ''}
+  <h1>${escapeHtml(entreprise.raisonSociale || entreprise.nom || '')}</h1>
   <p>${escapeHtml(entreprise.adresse || '')}${entreprise.telephone ? ` · Tél : ${escapeHtml(entreprise.telephone)}` : ''}${entreprise.email ? ` · ${escapeHtml(entreprise.email)}` : ''}</p>
   <h2>Facture ${escapeHtml(facture.numeroFacture || '')}</h2>
   <p>Client : <strong>${escapeHtml(client.nom || '—')}</strong>${client.adresse ? `<br>${escapeHtml(client.adresse)}` : ''}${client.telephone ? `<br>Tél : ${escapeHtml(client.telephone)}` : ''}${client.email ? `<br>${escapeHtml(client.email)}` : ''}</p>

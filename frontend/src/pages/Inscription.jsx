@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import guideUrl from '../../../docs/Guide-demarrage-ComptaOrion.html?url';
 import { NumberInput } from '../components/NumberInput';
 import { resolveTauxTvaInscription } from '../utils/tauxTva';
+import { PAYS_OHADA, AUTRES_PAYS, PAYS_DEFAUT } from '../utils/pays';
 import { VerificationEmail } from './VerificationEmail';
 
 export function Inscription() {
@@ -13,7 +14,7 @@ export function Inscription() {
     nomAdministrateur: '',
     email: '',
     telephone: '',
-    pays: 'Togo',
+    pays: PAYS_DEFAUT,
     planId: '',
     motDePasse: '',
     confirmationMotDePasse: '',
@@ -25,6 +26,13 @@ export function Inscription() {
   const [submitting, setSubmitting] = useState(false);
   // Taux de TVA de l'entreprise : 18 % (Togo, défaut), 0 % (exonéré) ou
   // taux personnalisé 0–100. Il sera appliqué aux factures, devis et achats.
+  // Pays libre quand « Autre pays… » est choisi (jamais bloqué).
+  const [paysLibre, setPaysLibre] = useState('');
+  // Logo optionnel (16 déc. 2026) : data URL PNG/JPEG ≤ 2 Mo, jamais
+  // bloquant — un fichier refusé est simplement ignoré, le logo reste
+  // modifiable ensuite dans Paramètres.
+  const [logoDataUrl, setLogoDataUrl] = useState('');
+  const [logoAvertissement, setLogoAvertissement] = useState('');
   const [choixTva, setChoixTva] = useState('18');
   const [tauxTvaPersonnalise, setTauxTvaPersonnalise] = useState('');
 
@@ -47,11 +55,6 @@ export function Inscription() {
     }
   }, []);
 
-  const PAYS_AFRIQUE = [
-    'Bénin', 'Burkina Faso', 'Cameroun', 'Congo-Brazzaville', 'Congo-Kinshasa',
-    'Côte d\'Ivoire', 'Gabon', 'Guinée', 'Mali', 'Niger', 'Sénégal', 
-    'Tchad', 'Togo'
-  ];
 
   useEffect(() => {
     fetch('/api/public/plans')
@@ -85,6 +88,29 @@ export function Inscription() {
     }));
   };
 
+  const handleLogoChange = (e) => {
+    const file = e.target.files?.[0];
+    setLogoAvertissement('');
+    if (!file) { setLogoDataUrl(''); return; }
+    if (!['image/png', 'image/jpeg'].includes(file.type)) {
+      setLogoDataUrl('');
+      setLogoAvertissement('Logo ignoré : choisissez une image PNG ou JPEG. Vous pourrez l’ajouter plus tard dans les paramètres.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setLogoDataUrl('');
+      setLogoAvertissement('Logo ignoré : image supérieure à 2 Mo. Vous pourrez l’ajouter plus tard dans les paramètres.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setLogoDataUrl(String(reader.result || ''));
+    reader.onerror = () => {
+      setLogoDataUrl('');
+      setLogoAvertissement('Logo illisible, il a été ignoré. Vous pourrez l’ajouter plus tard dans les paramètres.');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -112,7 +138,12 @@ export function Inscription() {
       const response = await fetch('/api/public/inscription', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, tauxTva })
+        body: JSON.stringify({
+          ...formData,
+          pays: formData.pays === '__autre__' ? (paysLibre.trim() || PAYS_DEFAUT) : formData.pays,
+          tauxTva,
+          ...(logoDataUrl ? { logoDataUrl } : {}),
+        })
       });
 
       const data = await response.json();
@@ -410,11 +441,62 @@ export function Inscription() {
                     boxSizing: 'border-box'
                   }}
                 >
-                  {PAYS_AFRIQUE.map(pays => (
-                    <option key={pays} value={pays}>{pays}</option>
-                  ))}
+                  <optgroup label="Pays OHADA / SYSCOHADA">
+                    {PAYS_OHADA.map(pays => (
+                      <option key={pays} value={pays}>{pays}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Autres pays">
+                    {AUTRES_PAYS.map(pays => (
+                      <option key={pays} value={pays}>{pays}</option>
+                    ))}
+                    <option value="__autre__">Autre pays…</option>
+                  </optgroup>
                 </select>
               </div>
+            </div>
+
+            {formData.pays === '__autre__' && (
+              <div style={{ marginBottom: '20px' }}>
+                <label htmlFor="trial-pays-libre" style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#333' }}>
+                  Votre pays
+                </label>
+                <input
+                  id="trial-pays-libre"
+                  type="text"
+                  value={paysLibre}
+                  onChange={(e) => setPaysLibre(e.target.value)}
+                  maxLength={100}
+                  placeholder="Nom de votre pays"
+                  style={{
+                    width: '100%', padding: '10px 12px', border: '1px solid #ddd',
+                    borderRadius: '6px', fontSize: '15px', boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            )}
+
+            <div style={{ marginBottom: '20px' }}>
+              <label htmlFor="trial-logo" style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#333' }}>
+                Logo de votre entreprise (optionnel)
+              </label>
+              <p style={{ margin: '0 0 8px', fontSize: '13px', color: '#666' }}>
+                Image PNG ou JPEG, 2 Mo maximum. Il apparaîtra sur vos factures, vos rapports comptables et vos bulletins de paie. Vous pourrez le changer ou le supprimer ensuite dans les paramètres.
+              </p>
+              <input
+                id="trial-logo"
+                type="file"
+                accept="image/png,image/jpeg"
+                onChange={handleLogoChange}
+                style={{ padding: '8px', border: '1px solid #ddd', borderRadius: '6px', width: '100%', boxSizing: 'border-box' }}
+              />
+              {logoDataUrl && (
+                <img src={logoDataUrl} alt="Aperçu de votre logo"
+                  style={{ display: 'block', marginTop: '10px', maxHeight: '70px', maxWidth: '220px', objectFit: 'contain', border: '1px solid #ddd', borderRadius: '4px' }} />
+              )}
+              {logoAvertissement && (
+                <p role="status" style={{ margin: '8px 0 0', fontSize: '13px', color: '#735515' }}>{logoAvertissement}</p>
+              )}
             </div>
 
             <div style={{

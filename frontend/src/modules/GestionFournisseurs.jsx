@@ -9,6 +9,7 @@ import { DetailsModal } from '../components/DetailsModal';
 import PeriodFilter, { getPeriodeDates } from '../components/PeriodFilter';
 import ReportPageHeader from '../components/ReportPageHeader';
 import api from '../api';
+import { entrepriseHeaderHtml, fetchEntreprisePourImpression } from '../utils/printHeader';
 import { getInvoiceStatusDisplay, InvoiceStatusBadge } from '../utils/invoiceStatus';
 import { addDaysToIsoDate, formatPeriodeFR } from '../utils/dateUtils';
 import { getCashDiscountPreview } from '../utils/cashDiscount';
@@ -2403,9 +2404,10 @@ export function GestionFournisseurs() {
             <div style={{ display: 'flex', gap: '10px' }} className="no-print">
               <button 
                 disabled={supplierReport.loading || Boolean(supplierReport.error)}
-                onClick={() => {
+                onClick={async () => {
                   const content = document.getElementById('fournisseur-rapport-content');
                   const printWindow = window.open('', '_blank');
+                  const entreprise = await fetchEntreprisePourImpression();
                   printWindow.document.write(`
                     <html>
                       <head>
@@ -2420,6 +2422,7 @@ export function GestionFournisseurs() {
                         </style>
                       </head>
                       <body>
+                        ${entrepriseHeaderHtml(entreprise)}
                         <h2>Rapport Fournisseurs</h2>
                         <p>Période: ${periode.dateDebut} au ${periode.dateFin}</p>
                         ${content.innerHTML}
@@ -3313,7 +3316,7 @@ function EtatsCompteFournisseurTab() {
       fournisseur?.numeroFournisseur || fournisseur?.codeAuxiliaire || (fournisseur?.id ? `FOU${String(fournisseur.id).padStart(5, '0')}` : '-');
     const selectedFournisseur = fournisseurs.find(f => getFournisseurNumber(f) === String(selectedFournisseurId));
 
-  const imprimerEtatCompte = () => {
+  const imprimerEtatCompte = async () => {
     if (!etatCompte || !selectedFournisseur) return;
 
     const mouvementsRows = (etatCompte.mouvements || []).map(m => {
@@ -3326,7 +3329,9 @@ function EtatsCompteFournisseurTab() {
       : '<div class="no-data">Aucune opération sur cette période</div>';
 
     const printWindow = window.open('', '_blank');
+    const entreprise = await fetchEntreprisePourImpression();
     const printContent = '<!DOCTYPE html><html><head><title>État de Compte Fournisseur - ' + selectedFournisseur.raisonSociale + '</title><style>* { margin: 0; padding: 0; box-sizing: border-box; } body { font-family: "Segoe UI", Arial, sans-serif; padding: 30px; color: #333; } .header { text-align: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 3px solid #1976d2; } .header h1 { color: #1976d2; font-size: 24px; margin-bottom: 15px; } .fournisseur-info { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 20px; } .fournisseur-info h3 { margin-bottom: 10px; color: #1976d2; } .fournisseur-info p { margin: 5px 0; font-size: 13px; } .periode { color: #666; font-style: italic; margin-top: 10px; } .summary { display: flex; justify-content: space-between; margin-bottom: 30px; } .summary-box { flex: 1; padding: 15px; margin: 0 10px; border-radius: 8px; text-align: center; } .summary-box:first-child { margin-left: 0; } .summary-box:last-child { margin-right: 0; } .summary-box.facture { background: #e3f2fd; } .summary-box.paye { background: #e8f5e9; } .summary-box.solde { background: #fff3e0; } .summary-box .label { color: #666; font-size: 12px; margin-bottom: 5px; } .summary-box .value { font-size: 20px; font-weight: bold; } .summary-box.facture .value { color: #1976d2; } .summary-box.paye .value { color: #388e3c; } .summary-box.solde .value { color: #e65100; } .section { margin-bottom: 25px; } .section h3 { margin-bottom: 15px; color: #333; font-size: 16px; } table { width: 100%; border-collapse: collapse; } th { background: #f8f9fa; padding: 10px; text-align: left; border-bottom: 2px solid #dee2e6; font-size: 12px; } td { padding: 10px; border-bottom: 1px solid #dee2e6; font-size: 12px; } .text-right { text-align: right; } .text-center { text-align: center; } .amount { font-weight: bold; } .status { padding: 3px 8px; border-radius: 4px; font-size: 11px; } .status-payee { background: #d4edda; color: #155724; } .status-validee { background: #fff3cd; color: #856404; } .status-brouillon { background: #e2e3e5; color: #383d41; } .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #ddd; text-align: center; color: #666; font-size: 11px; } .no-data { color: #999; font-style: italic; padding: 20px; text-align: center; } @media print { body { padding: 15px; } }</style></head><body>' +
+      entrepriseHeaderHtml(entreprise) +
       '<div class="header"><h1>ÉTAT DE COMPTE FOURNISSEUR</h1></div>' +
       '<div class="fournisseur-info"><h3>' + selectedFournisseur.raisonSociale + '</h3>' +
       '<p><strong>N° Fournisseur:</strong> ' + getFournisseurNumber(selectedFournisseur) + '</p>' +

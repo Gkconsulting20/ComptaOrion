@@ -20,6 +20,28 @@ import fiscalYearClosingRouter from './fiscal-year-closing.js';
 
 const router = express.Router();
 
+// En-tête entreprise des rapports comptables (bilan, résultat, journaux,
+// flux, journal général, charte des comptes) : logo + identité.
+// Correctif 16 déc. 2026 : le champ réel est entreprises.logo_url
+// (logoUrl) ; l'ancien `entreprise.logo` était toujours undefined, le
+// logo ne s'affichait donc jamais sur ces rapports. `logo` est conservé
+// comme alias pour les anciens clients de l'API.
+function entrepriseRapportHeader(entreprise) {
+  return {
+    id: entreprise?.id,
+    nom: entreprise?.raisonSociale || entreprise?.nom,
+    logoUrl: entreprise?.logoUrl || null,
+    logo: entreprise?.logoUrl || null,
+    adresse: entreprise?.adresse,
+    ville: entreprise?.ville,
+    pays: entreprise?.pays,
+    telephone: entreprise?.telephone,
+    email: entreprise?.email,
+    rccm: entreprise?.registreCommerce,
+    ifu: entreprise?.numeroTva,
+  };
+}
+
 function isISODate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -524,15 +546,7 @@ router.get('/rapports/bilan', async (req, res) => {
     });
     
     res.json({
-      entreprise: {
-        nom: entreprise?.nom,
-        logo: entreprise?.logo,
-        adresse: entreprise?.adresse,
-        telephone: entreprise?.telephone,
-        email: entreprise?.email,
-        rccm: entreprise?.rccm,
-        ifu: entreprise?.ifu
-      },
+      entreprise: entrepriseRapportHeader(entreprise),
       actif,
       passif,
       resultatComptes: allComptes
@@ -633,10 +647,7 @@ router.get('/rapports/resultat', async (req, res) => {
     });
     
     res.json({
-      entreprise: {
-        nom: entreprise?.nom,
-        logo: entreprise?.logo
-      },
+      entreprise: entrepriseRapportHeader(entreprise),
       charges,
       produits,
       resultatExploitation,
@@ -868,15 +879,7 @@ router.get('/rapport-journaux', async (req, res) => {
     });
     
     res.json({
-      entreprise: {
-        nom: entreprise?.nom,
-        logo: entreprise?.logo,
-        adresse: entreprise?.adresse,
-        telephone: entreprise?.telephone,
-        email: entreprise?.email,
-        rccm: entreprise?.rccm,
-        ifu: entreprise?.ifu
-      },
+      entreprise: entrepriseRapportHeader(entreprise),
       periode: { dateDebut, dateFin },
       journaux: journauxRapport,
       totaux: {
@@ -994,15 +997,7 @@ router.get('/rapports/flux-tresorerie', async (req, res) => {
     });
     
     res.json({
-      entreprise: {
-        nom: entreprise?.nom,
-        logo: entreprise?.logo,
-        adresse: entreprise?.adresse,
-        telephone: entreprise?.telephone,
-        email: entreprise?.email,
-        rccm: entreprise?.rccm,
-        ifu: entreprise?.ifu
-      },
+      entreprise: entrepriseRapportHeader(entreprise),
       periode: { dateDebut, dateFin },
       fluxExploitation: {
         encaissements: parseFloat(encaissementsExpl?.encaissements || 0),
@@ -1114,15 +1109,7 @@ router.get('/rapports/journal-general', async (req, res) => {
     });
     
     res.json({
-      entreprise: {
-        nom: entreprise?.nom,
-        logo: entreprise?.logo,
-        adresse: entreprise?.adresse,
-        telephone: entreprise?.telephone,
-        email: entreprise?.email,
-        rccm: entreprise?.rccm,
-        ifu: entreprise?.ifu
-      },
+      entreprise: entrepriseRapportHeader(entreprise),
       periode: { dateDebut, dateFin },
       ecritures: Array.from(ecrituresMap.values()),
       totaux: {
@@ -1320,11 +1307,7 @@ router.get('/rapports/charte-comptes', async (req, res) => {
     }
 
     res.json({
-      entreprise: {
-        id: entreprise?.id,
-        nom: entreprise?.nom,
-        logo: entreprise?.logo
-      },
+      entreprise: entrepriseRapportHeader(entreprise),
       dateGeneration: new Date().toISOString(),
       systemeComptable: entreprise?.systemeComptable || 'SYSCOHADA',
       totalComptes: allComptesUnified.length,

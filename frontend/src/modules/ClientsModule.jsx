@@ -9,6 +9,7 @@ import { DetailsModal } from '../components/DetailsModal';
 import PeriodFilter, { getPeriodeDates } from '../components/PeriodFilter';
 import ReportPageHeader from '../components/ReportPageHeader';
 import api from '../api';
+import { entrepriseHeaderHtml, fetchEntreprisePourImpression } from '../utils/printHeader';
 import { getInvoiceStatusDisplay, InvoiceStatusBadge } from '../utils/invoiceStatus';
 import { addDaysToIsoDate, formatPeriodeFR } from '../utils/dateUtils';
 import { getCashDiscountPreview } from '../utils/cashDiscount';
@@ -1496,9 +1497,10 @@ function RapportsTab() {
         <h3 style={{ margin: 0 }}>📊 Rapports Client</h3>
         <div style={{ display: 'flex', gap: '10px' }} className="no-print">
           <button 
-            onClick={() => {
+            onClick={async () => {
               const content = document.getElementById('client-rapport-content');
               const printWindow = window.open('', '_blank');
+              const entreprise = await fetchEntreprisePourImpression();
               printWindow.document.write(`
                 <html>
                   <head>
@@ -1513,6 +1515,7 @@ function RapportsTab() {
                     </style>
                   </head>
                   <body>
+                    ${entrepriseHeaderHtml(entreprise)}
                     <h2>Rapport Client</h2>
                     <p>Période: ${dateDebut} au ${dateFin}</p>
                     ${content.innerHTML}
@@ -3391,7 +3394,7 @@ function EtatsCompteTab() {
     client?.numeroClient || client?.codeAuxiliaire || (client?.id ? `CLI${String(client.id).padStart(5, '0')}` : '-');
   const selectedClient = clients.find(c => getClientNumber(c) === String(selectedClientId));
 
-  const imprimerEtatCompte = () => {
+  const imprimerEtatCompte = async () => {
     if (!etatCompte || !selectedClient) return;
 
     const mouvementsRows = (etatCompte.mouvements || []).map(m => {
@@ -3404,6 +3407,7 @@ function EtatsCompteTab() {
       : '<div class="no-data">Aucune opération sur cette période</div>';
 
     const printWindow = window.open('', '_blank');
+    const entreprise = await fetchEntreprisePourImpression();
     const printContent = `
       <!DOCTYPE html>
       <html>
@@ -3446,6 +3450,7 @@ function EtatsCompteTab() {
         </style>
       </head>
       <body>
+        ${entrepriseHeaderHtml(entreprise)}
         <div class="header">
           <h1>ÉTAT DE COMPTE CLIENT</h1>
           <div class="client-name">${selectedClient.nom}</div>

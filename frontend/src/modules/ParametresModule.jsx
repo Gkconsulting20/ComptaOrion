@@ -266,7 +266,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
     numeroSiret: initialData?.numeroSiret || '',
     adresse: initialData?.adresse || '',
     ville: initialData?.ville || '',
-    pays: initialData?.pays || 'Sénégal',
+    pays: initialData?.pays || 'Togo',
     telephone: initialData?.telephone || '',
     email: initialData?.email || '',
     devise: initialCurrency === 'FCFA' ? 'XOF' : initialCurrency,
@@ -403,6 +403,10 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
             onChange={(e) => setFormData({ ...formData, pays: e.target.value })}
             style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}
           >
+            {/* Pays actuel conservé même s'il est libre ou un ancien libellé */}
+            {formData.pays && !pays.some(p => p.nom === formData.pays) && (
+              <option value={formData.pays}>{formData.pays}</option>
+            )}
             {pays.map(p => (
               <option key={p.code} value={p.nom}>{p.nom}</option>
             ))}
@@ -513,6 +517,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
         
         <div style={{ marginBottom: '15px' }}>
           <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '600' }}>Logo de l'entreprise</label>
+          <p style={{ margin: '0 0 8px', fontSize: '13px', color: '#666' }}>Image PNG, JPEG ou GIF. Le logo apparaît sur les factures, les rapports comptables et les bulletins de paie.</p>
           {formData.logoUrl && (
             <div style={{ marginBottom: '10px' }}>
               <img 
@@ -532,7 +537,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
           )}
           <input
             type="file"
-            accept="image/*"
+            accept="image/png,image/jpeg,image/gif"
             onChange={handleLogoUpload}
             disabled={uploadingLogo}
             style={{ padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}

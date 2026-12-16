@@ -668,6 +668,7 @@ export async function employerHeader(executor, entrepriseId) {
     adresse: entreprises.adresse, ville: entreprises.ville, pays: entreprises.pays,
     telephone: entreprises.telephone, email: entreprises.email,
     numeroTva: entreprises.numeroTva, registreCommerce: entreprises.registreCommerce,
+    logoUrl: entreprises.logoUrl,
   }).from(entreprises).where(eq(entreprises.id, Number(entrepriseId))).limit(1);
   const settings = await getPaieSettings(executor, entrepriseId);
   return { ...entreprise, numeroCnss: settings.numeroCnss };

@@ -7,6 +7,7 @@ import { FormField } from '../components/FormField';
 import PeriodFilter, { getPeriodeDates } from '../components/PeriodFilter';
 import ReportPageHeader from '../components/ReportPageHeader';
 import api from '../api';
+import { entrepriseHeaderHtml, logoUrlSure } from '../utils/printHeader';
 
 const CLASSES_SYSCOHADA = {
   '1': { nom: 'Comptes de ressources durables', type: 'Bilan', color: '#e3f2fd' },
@@ -1387,8 +1388,7 @@ export function ModuleComptabilite() {
                           </style>
                         </head>
                         <body>
-                          <h2>${entrepriseInfo?.nom || ''}</h2>
-                          <p>${entrepriseInfo?.adresse || ''} | ${entrepriseInfo?.telephone || ''}</p>
+                          ${entrepriseHeaderHtml(entrepriseInfo)}
                           <h3>Grand Livre</h3>
                           <p>${rapportModal.type === 'bilan'
                             ? `Situation au ${rapportModal.data?.dateFin || periode.dateFin}`
@@ -1495,8 +1495,7 @@ export function ModuleComptabilite() {
                           </style>
                         </head>
                         <body>
-                          <h2>${entrepriseInfo?.nom || ''}</h2>
-                          <p>${entrepriseInfo?.adresse || ''} | ${entrepriseInfo?.telephone || ''}</p>
+                          ${entrepriseHeaderHtml(entrepriseInfo)}
                           <h3>Balance Générale</h3>
                           <p>Période: ${periode.dateDebut} au ${periode.dateFin}</p>
                           ${printContent.innerHTML}
@@ -2339,8 +2338,8 @@ export function ModuleComptabilite() {
               backgroundColor: rapportModal.type === 'bilan' ? '#e3f2fd' : rapportModal.type === 'resultat' ? '#f3e5f5' : rapportModal.type === 'journaux' ? '#fff9e6' : rapportModal.type === 'flux' ? '#e8f5e9' : '#fff3e0'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                {rapportModal.data?.entreprise?.logo && (
-                  <img src={rapportModal.data.entreprise.logo} alt="Logo" 
+                {logoUrlSure(rapportModal.data?.entreprise) && (
+                  <img src={logoUrlSure(rapportModal.data?.entreprise)} alt="Logo" 
                     style={{ height: '50px', width: 'auto', objectFit: 'contain', borderRadius: '4px' }} />
                 )}
                 <div>
@@ -3033,7 +3032,7 @@ export function ModuleComptabilite() {
                         <body>
                           <div class="header">
                             <div>
-                              ${rapportModal.data?.entreprise?.logo ? `<img src="${rapportModal.data.entreprise.logo}" class="logo" />` : ''}
+                              ${logoUrlSure(rapportModal.data?.entreprise) ? `<img src="${logoUrlSure(rapportModal.data?.entreprise)}" class="logo" alt="Logo" />` : ''}
                               <h2 style="margin: 5px 0;">${rapportModal.data?.entreprise?.nom || ''}</h2>
                             </div>
                             <div class="company-info">

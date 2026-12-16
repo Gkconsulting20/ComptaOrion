@@ -57,6 +57,9 @@ app.use(cors());
 
 // Configurer express.json() pour capturer le body brut (nécessaire pour vérification signature FedaPay)
 app.use(express.json({
+  // 4 Mo : le logo optionnel d'inscription voyage en data URL
+  // (image PNG/JPEG de 2 Mo max, validée côté serveur).
+  limit: '4mb',
   verify: (req, res, buf) => {
     // Stocker le body brut pour la vérification de signature HMAC
     req.rawBody = buf.toString('utf8');

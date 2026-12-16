@@ -77,11 +77,30 @@ async function assertFixedDemoExists(entrepriseId, userId) {
  * Ne crée JAMAIS rien : si la démo fixe n'existe plus, c'est une erreur
  * (à réparer par le reset, pas par une création à la demande).
  */
+// Logo d'exemple de la démo (Cap, 16 déc. 2026) : les visiteurs voient
+// le logo sur les rapports, factures et bulletins de la démo. Fichier
+// statique public, aucun téléversement visiteur (démo lecture seule).
+export const DEMO_LOGO_URL = '/logo-comptaorion.png';
+
 export async function getFixedDemo(
   entrepriseId = getFixedDemoEntrepriseId(),
   userId = getFixedDemoUserId(),
 ) {
-  return assertFixedDemoExists(entrepriseId, userId);
+  const demo = await assertFixedDemoExists(entrepriseId, userId);
+  // Auto-réparation idempotente : si le logo d'exemple a disparu
+  // (ancienne base, reset antérieur), le reposer à l'ouverture.
+  // Jamais bloquant pour l'ouverture de la démo.
+  if (demo.entreprise.logoUrl !== DEMO_LOGO_URL || demo.entreprise.factureAfficherLogo === false) {
+    try {
+      const [updated] = await db.update(entreprises)
+        .set({ logoUrl: DEMO_LOGO_URL, factureAfficherLogo: true, updatedAt: new Date() })
+        .where(eq(entreprises.id, demo.entreprise.id)).returning();
+      if (updated) demo.entreprise = updated;
+    } catch (error) {
+      console.error('Logo démo non reposé (démo ouverte quand même):', error?.message);
+    }
+  }
+  return demo;
 }
 
 /**
@@ -95,6 +114,10 @@ export async function resetFixedDemo(
 ) {
   const { entreprise, user } = await assertFixedDemoExists(entrepriseId, userId);
   const summary = await withTenantTransaction(entreprise.id, async (tx) => {
+    // Logo d'exemple + pays par défaut reposés à chaque reset nocturne.
+    await tx.update(entreprises)
+      .set({ logoUrl: DEMO_LOGO_URL, factureAfficherLogo: true, pays: 'Togo', updatedAt: new Date() })
+      .where(eq(entreprises.id, entreprise.id));
     await wipeFixedDemoData(tx, entreprise.id, user.id);
     await initializeSyscohadaForEnterprise(entreprise.id);
     return seedDemoEnterpriseTx(tx, entreprise.id, user.id);

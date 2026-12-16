@@ -20,6 +20,9 @@ import {
 import { initializeSyscohadaForEnterprise } from '../services/syscohadaService.js';
 import { getTrialExpirationDate, TRIAL_SUBSCRIPTION_NOTE } from '../services/trialSubscription.js';
 import { parseTauxTva } from '../utils/tauxTva.js';
+import { normaliserPays } from '../utils/pays.js';
+import { decoderLogoDataUrl } from '../utils/logoInscription.js';
+import { putFile, deleteFile } from '../services/fileStorage.js';
 
 const FedaPay = fedapayModule.FedaPay;
 const Transaction = fedapayModule.Transaction;
@@ -172,6 +175,7 @@ router.post('/inscription', async (req, res) => {
       confirmationMotDePasse,
       commercialId,
       tauxTva,
+      logoDataUrl,
     } = req.body;
 
     // Taux de TVA choisi à l'inscription (18 % par défaut, 0 % exonéré,
@@ -251,7 +255,7 @@ router.post('/inscription', async (req, res) => {
       nom: normalizedName,
       email: normalizedEmail,
       telephone: typeof telephone === 'string' ? telephone.trim() : null,
-      pays: typeof pays === 'string' && pays.trim() ? pays.trim() : 'Togo',
+      pays: normaliserPays(pays),
       devise: 'XOF',
       tauxTva: tauxTvaEntreprise.toString(),
       systemeComptable: 'SYSCOHADA',
@@ -317,6 +321,28 @@ router.post('/inscription', async (req, res) => {
       throw creationError;
     }
 
+    // Logo optionnel fourni à l'inscription (16 déc. 2026) : validé
+    // (PNG/JPEG réel, 2 Mo max) puis stocké comme un téléversement
+    // Paramètres. JAMAIS bloquant : un logo invalide ou un stockage
+    // indisponible laisse l'inscription réussir, logo modifiable
+    // ensuite dans Paramètres.
+    let logoEnregistre = false;
+    const logo = decoderLogoDataUrl(logoDataUrl);
+    if (logo) {
+      const key = `logos/entreprise-${newEntreprise.id}-logo-${crypto.randomUUID()}.${logo.extension}`;
+      try {
+        await putFile(key, logo.buffer, logo.contentType);
+        await db.update(entreprises)
+          .set({ logoUrl: `/uploads/${key}`, factureAfficherLogo: true, updatedAt: new Date() })
+          .where(eq(entreprises.id, newEntreprise.id));
+        newEntreprise.logoUrl = `/uploads/${key}`;
+        logoEnregistre = true;
+      } catch (logoError) {
+        console.error('Logo d’inscription non enregistré (inscription poursuivie):', logoError?.message);
+        await deleteFile(`/uploads/${key}`).catch(() => {});
+      }
+    }
+
     // Vérification de l'e-mail (28 nov. 2026) : le compte est créé mais ne
     // peut pas se connecter tant que l'adresse n'est pas vérifiée. L'essai
     // de 30 jours ne démarre qu'à la vérification (les dates de
@@ -336,6 +362,7 @@ router.post('/inscription', async (req, res) => {
         ? 'Votre espace est créé. Un code de vérification à 6 chiffres vient d’être envoyé à ' + normalizedEmail + ' (valable 15 minutes). Saisissez-le pour activer votre compte : votre essai gratuit de 30 jours démarrera alors.'
         : 'Votre espace est créé, mais l’e-mail de vérification n’a pas pu être envoyé pour le moment. Demandez un nouveau code depuis la page de vérification.',
       emailVerificationRequired: true,
+      logoEnregistre,
       emailSent: codeEnvoi.envoye,
       email: normalizedEmail,
       user: {

@@ -3,6 +3,7 @@ import DownloadReportButton from '../components/DownloadReportButton';
 import PeriodFilter, { getPeriodeDates } from '../components/PeriodFilter';
 import ReportPageHeader from '../components/ReportPageHeader';
 import api from '../api';
+import { entrepriseHeaderHtml, fetchEntreprisePourImpression } from '../utils/printHeader';
 
 export function ImpotsModule() {
   const [activeTab, setActiveTab] = useState('declarations');
@@ -310,8 +311,9 @@ export function ImpotsModule() {
             {loading ? 'Enregistrement…' : 'Créer un brouillon TVA'}
           </button>
           <button 
-            onClick={() => {
+            onClick={async () => {
               const printWindow = window.open('', '_blank');
+              const entreprise = await fetchEntreprisePourImpression();
               printWindow.document.write(`
                 <html>
                   <head>
@@ -326,6 +328,7 @@ export function ImpotsModule() {
                     </style>
                   </head>
                   <body>
+                    ${entrepriseHeaderHtml(entreprise)}
                     <h2>Résumé TVA</h2>
                     <p>Période: ${periodeTVA.dateDebut} au ${periodeTVA.dateFin}</p>
                     <table>

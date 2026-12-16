@@ -10,6 +10,7 @@ import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { Table } from '../components/Table';
 import ReportPageHeader from '../components/ReportPageHeader';
+import { entrepriseHeaderHtml } from '../utils/printHeader';
 
 const fmt = (value) => `${Math.round(Number(value) || 0).toLocaleString('fr-FR')} FCFA`;
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
@@ -74,7 +75,8 @@ function bulletinHtml(bulletin, periode, employeur) {
   const gains = (d.lines || []).filter((l) => ['gain', 'avantage', 'remboursement'].includes(l.type));
   const retenues = (d.lines || []).filter((l) => ['cotisation_salariale', 'impot', 'retenue_net'].includes(l.type));
   const patronales = (d.lines || []).filter((l) => l.type === 'cotisation_patronale');
-  return `<h1>Bulletin de paie — ${MOIS[periode.mois - 1]} ${periode.annee}</h1>`
+  return entrepriseHeaderHtml(employeur)
+    + `<h1>Bulletin de paie — ${MOIS[periode.mois - 1]} ${periode.annee}</h1>`
     + `<div class="cols"><div><strong>${esc(employeur.raisonSociale || employeur.nom)}</strong><br>`
     + `${esc(employeur.adresse || '')} ${esc(employeur.ville || '')}<br>`
     + `NIF : ${esc(employeur.numeroTva || '—')} · RCCM : ${esc(employeur.registreCommerce || '—')}<br>`
@@ -278,7 +280,8 @@ export function PaieModule() {
         ['AMU salarié', etat.amuSalarie], ['AMU employeur', etat.amuEmployeur],
         ['Formation professionnelle', etat.formation]]
       : [['IRPP retenu', etat.irpp], ['Taxe sur les salaires', etat.taxeSalaires]];
-    return `<h1>${esc(etat.titre)} — ${MOIS[periode.mois - 1]} ${periode.annee}</h1>`
+    return entrepriseHeaderHtml(detail.employeur)
+      + `<h1>${esc(etat.titre)} — ${MOIS[periode.mois - 1]} ${periode.annee}</h1>`
       + `<p><strong>${esc(detail.employeur.raisonSociale || detail.employeur.nom)}</strong> · `
       + `NIF : ${esc(detail.employeur.numeroTva || '—')} · N° CNSS : ${esc(detail.employeur.numeroCnss || '—')}<br>`
       + `Effectif : ${detail.bulletins.length} · Échéance : ${esc(etat.echeance)}`
@@ -396,7 +399,8 @@ export function PaieModule() {
                   onClick={() => downloadEcrituresCsv(periode.annee)}>
                   Écritures CSV — Année {periode.annee}</Button>
                 <Button size="small" variant="outline" onClick={() => printHtml('Livre de paie',
-                  `<h1>Livre de paie — ${MOIS[periode.mois - 1]} ${periode.annee}</h1><table>`
+                  entrepriseHeaderHtml(detail.employeur)
+                  + `<h1>Livre de paie — ${MOIS[periode.mois - 1]} ${periode.annee}</h1><table>`
                   + '<tr><th>Employé</th><th class="n">Brut</th><th class="n">CNSS sal.</th><th class="n">AMU sal.</th>'
                   + '<th class="n">IRPP</th><th class="n">Net</th><th class="n">Coût employeur</th></tr>'
                   + detail.bulletins.map((b) => `<tr><td>${esc(b.detail?.employee?.prenom)} ${esc(b.detail?.employee?.nom)}</td>`
