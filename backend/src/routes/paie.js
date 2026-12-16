@@ -99,6 +99,12 @@ function publicEmployee(employee) {
   return { ...employee, numeroCnss: employee.numeroCNPS || null };
 }
 
+const isDuplicateMatricule = (error) => {
+  const chain = [error, error?.cause, error?.cause?.cause];
+  return chain.some((e) => e && (e.code === '23505'
+    || String(e.constraint || e.message || '').includes('employes_entreprise_matricule_unique')));
+};
+
 function fail(res, error, fallback) {
   const status = error?.status || 500;
   if (status >= 500) console.error('Erreur paie:', error?.message);
@@ -109,7 +115,7 @@ function fail(res, error, fallback) {
 // trésorerie + en-tête employeur, en une réponse.
 router.get('/bootstrap', async (req, res) => {
   try {
-    const [settings, employees, periods, bankAccounts, employer, conges] = await Promise.all([
+    const [settings, employees, periods, bankAccounts, employer, conges, depensesApprouvees] = await Promise.all([
       getPaieSettings(db, req.entrepriseId),
       db.select().from(employes)
         .where(eq(employes.entrepriseId, req.entrepriseId))
@@ -126,6 +132,19 @@ router.get('/bootstrap', async (req, res) => {
       db.select().from(congesEmployes)
         .where(eq(congesEmployes.entrepriseId, req.entrepriseId))
         .orderBy(desc(congesEmployes.dateDebut)).limit(200),
+      // Notes de frais validées remboursables via un bulletin
+      // (ajustement remboursement_depense) : sans cette liste,
+      // le sélecteur de l'interface reste toujours vide.
+      db.select({
+        id: depenses.id, description: depenses.description,
+        beneficiaireEmployeId: depenses.beneficiaireEmployeId,
+        montantApprouve: depenses.montantApprouve,
+        montantRembourse: depenses.montantRembourse,
+        statut: depenses.statut,
+      }).from(depenses)
+        .where(and(eq(depenses.entrepriseId, req.entrepriseId),
+          inArray(depenses.statut, ['approuvée', 'partiellement_remboursée'])))
+        .orderBy(desc(depenses.id)).limit(200),
     ]);
     const today = new Date().toISOString().slice(0, 10);
     const enrich = (employee) => {
@@ -144,6 +163,8 @@ router.get('/bootstrap', async (req, res) => {
       numeroCnss: settings.numeroCnss,
       employes: employees.map(enrich),
       conges,
+      depensesApprouvees: depensesApprouvees.filter((d) =>
+        Number(d.montantApprouve || 0) - Number(d.montantRembourse || 0) > 0),
       periodes: periods,
       comptesBancaires: bankAccounts,
       employeur: employer,
@@ -245,7 +266,7 @@ router.post('/employes', async (req, res) => {
     });
     return res.status(201).json(publicEmployee(created));
   } catch (error) {
-    if (String(error?.message || '').includes('employes_entreprise_matricule_unique')) {
+    if (isDuplicateMatricule(error)) {
       return res.status(409).json({ error: 'Ce matricule est déjà utilisé dans votre entreprise.' });
     }
     return fail(res, error, 'Impossible de créer l’employé.');
@@ -270,7 +291,7 @@ router.put('/employes/:id', async (req, res) => {
     });
     return res.json(publicEmployee(updated));
   } catch (error) {
-    if (String(error?.message || '').includes('employes_entreprise_matricule_unique')) {
+    if (isDuplicateMatricule(error)) {
       return res.status(409).json({ error: 'Ce matricule est déjà utilisé dans votre entreprise.' });
     }
     return fail(res, error, 'Impossible de mettre à jour l’employé.');
