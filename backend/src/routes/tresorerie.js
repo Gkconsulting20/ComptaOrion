@@ -6,6 +6,10 @@ import { eq, and, like, inArray, or, ne, notInArray, between, sql, desc } from '
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { synchroniserTransactionDepuisEcriture } from '../services/treasuryJournalSync.js';
 import {
+  chargerPrevisionTresorerie,
+  projectionParSemaine,
+} from '../services/tresoreriePrevisionnelle.js';
+import {
   parseReleveBancaireCsv,
   propositionsPourLigne,
   calculerSoldeRapproche,
@@ -115,138 +119,20 @@ router.get('/categories', async (req, res) => {
   }
 });
 
-// GET prévisions: flux futurs, échéances fournisseur, factures à venir
+// GET prévisions : trésorerie prévisionnelle jour par jour (lot 7).
+// Même service que le bloc du tableau de bord : soldeRestant (jamais le
+// montant TTC), échues au jour 1, sans échéance signalées hors courbe,
+// alertes de tension. L'ancien calcul hebdomadaire en montantTTC est
+// remplacé ; les champs historiques (soldePrevu, creances/dettes,
+// projection par semaine, variation) sont conservés pour l'onglet.
 router.get('/previsions', async (req, res) => {
   try {
-    const { periode } = req.query;
-    
-    const joursProj = parseInt(periode) || 30;
-    const dateAujourdhui = new Date();
-    dateAujourdhui.setHours(0, 0, 0, 0);
-    const dateLimite = new Date(dateAujourdhui);
-    dateLimite.setDate(dateLimite.getDate() + joursProj);
-    
-    const comptesData = await db.select().from(comptesBancaires)
-      .where(and(
-        eq(comptesBancaires.entrepriseId, req.entrepriseId),
-        eq(comptesBancaires.actif, true)
-      ));
-    
-    const mouvementsData = await db.select().from(transactionsTresorerie)
-      .where(eq(transactionsTresorerie.entrepriseId, req.entrepriseId));
-    
-    let soldeActuel = 0;
-    comptesData.forEach(compte => {
-      const mouvements = mouvementsData.filter(m => m.compteBancaireId === compte.id);
-      let soldeCompte = parseFloat(compte.soldeInitial || 0);
-      mouvements.forEach(m => {
-        if (m.type === 'encaissement') {
-          soldeCompte += parseFloat(m.montant || 0);
-        } else if (m.type === 'decaissement') {
-          soldeCompte -= parseFloat(m.montant || 0);
-        }
-      });
-      soldeActuel += soldeCompte;
-    });
-    
-    const facturesClients = await db.select().from(factures)
-      .where(and(
-        eq(factures.entrepriseId, req.entrepriseId),
-        notInArray(factures.statut, ['payee', 'annulee', 'brouillon'])
-      ));
-    
-    const totalCreances = facturesClients.reduce((sum, f) => sum + parseFloat(f.montantTTC || 0), 0);
-    
-    const facturesFournisseurs = await db.select().from(facturesAchat)
-      .where(and(
-        eq(facturesAchat.entrepriseId, req.entrepriseId),
-        notInArray(facturesAchat.statut, ['payee', 'annulee', 'brouillon'])
-      ));
-    
-    const totalDettes = facturesFournisseurs.reduce((sum, f) => sum + parseFloat(f.montantTTC || 0), 0);
-    
-    const soldePrevu = soldeActuel + totalCreances - totalDettes;
-    
-    const projectionParSemaine = [];
-    const nbSemaines = Math.ceil(joursProj / 7);
-    
-    for (let semaine = 1; semaine <= nbSemaines; semaine++) {
-      const debutSemaine = new Date(dateAujourdhui);
-      debutSemaine.setDate(debutSemaine.getDate() + (semaine - 1) * 7);
-      const finSemaine = new Date(debutSemaine);
-      finSemaine.setDate(finSemaine.getDate() + 6);
-      
-      const encaissementsSemaine = facturesClients
-        .filter(f => {
-          if (!f.dateEcheance) return false;
-          const echeance = new Date(f.dateEcheance);
-          return echeance >= debutSemaine && echeance <= finSemaine;
-        })
-        .reduce((sum, f) => sum + parseFloat(f.montantTTC || 0), 0);
-      
-      const decaissementsSemaine = facturesFournisseurs
-        .filter(f => {
-          if (!f.dateEcheance) return false;
-          const echeance = new Date(f.dateEcheance);
-          return echeance >= debutSemaine && echeance <= finSemaine;
-        })
-        .reduce((sum, f) => sum + parseFloat(f.montantTTC || 0), 0);
-      
-      const encaissementsCumules = facturesClients
-        .filter(f => {
-          if (!f.dateEcheance) return true;
-          const echeance = new Date(f.dateEcheance);
-          return echeance <= finSemaine;
-        })
-        .reduce((sum, f) => sum + parseFloat(f.montantTTC || 0), 0);
-      
-      const decaissementsCumules = facturesFournisseurs
-        .filter(f => {
-          if (!f.dateEcheance) return true;
-          const echeance = new Date(f.dateEcheance);
-          return echeance <= finSemaine;
-        })
-        .reduce((sum, f) => sum + parseFloat(f.montantTTC || 0), 0);
-      
-      const soldeSemaine = soldeActuel + encaissementsCumules - decaissementsCumules;
-      
-      projectionParSemaine.push({
-        semaine,
-        periode: `Semaine ${semaine} (${debutSemaine.toLocaleDateString('fr-FR')} - ${finSemaine.toLocaleDateString('fr-FR')})`,
-        encaissements: encaissementsSemaine,
-        decaissements: decaissementsSemaine,
-        soldePrevu: soldeSemaine
-      });
-    }
-    
+    const periode = Math.min(90, Math.max(1, parseInt(req.query.periode) || 30));
+    const prevision = await chargerPrevisionTresorerie(db, req.entrepriseId, { horizonJours: periode });
     res.json({
-      soldeActuel,
-      soldePrevu,
-      periode: joursProj,
-      creances: {
-        total: totalCreances,
-        count: facturesClients.length,
-        factures: facturesClients.map(f => ({
-          id: f.id,
-          numero: f.numeroFacture,
-          montant: parseFloat(f.montantTTC || 0),
-          dateEcheance: f.dateEcheance,
-          clientId: f.clientId
-        }))
-      },
-      dettes: {
-        total: totalDettes,
-        count: facturesFournisseurs.length,
-        factures: facturesFournisseurs.map(f => ({
-          id: f.id,
-          numero: f.numeroFacture,
-          montant: parseFloat(f.montantTTC || 0),
-          dateEcheance: f.dateEcheance,
-          fournisseurId: f.fournisseurId
-        }))
-      },
-      projection: projectionParSemaine,
-      variation: soldePrevu - soldeActuel
+      ...prevision,
+      periode,
+      projection: projectionParSemaine(prevision),
     });
   } catch (err) {
     console.error('Erreur prévisions:', err);

@@ -8,6 +8,7 @@ const CORE_FEATURES = [
   'Retours et avoirs, notes de débit client et avoirs qualité fournisseur',
   'Commandes fournisseur, réceptions de stock et factures directes pour les services sans stock',
   'Trésorerie : banque, caisse, prévisions, réception et dépôt des chèques clients',
+  'Trésorerie prévisionnelle 30 jours au tableau de bord : solde projeté jour par jour depuis les soldes restants clients et fournisseurs à échéance, minimum sur la période et alertes de tension (solde négatif ou chute forte)',
   'Rapprochement bancaire assisté : import du relevé CSV, propositions automatiques de pointage avec score, validation manuelle ligne par ligne, solde rapproché et écart, historique des imports',
   'Stock, entrepôts, unités et conversions ; comptage d’inventaire avec écriture OD selon la cause choisie par le comptable (bris, vol, perte), stock jamais négatif',
   'Dépenses : création, approbations manager puis comptable, remboursement sur le compte bancaire exact (521 virement / 571 espèces) ; aucune TVA déductible automatique',

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, AreaChart, Area, ReferenceLine, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import api from './api';
 import PeriodFilter, { getPeriodeDates, getPeriodeLabel } from './components/PeriodFilter';
 import OrionIcon from './components/OrionIcon';
@@ -82,6 +82,7 @@ export function DashboardView() {
   const [kpis, setKpis] = useState(null);
   const [ventesMensuelles, setVentesMensuelles] = useState([]);
   const [depensesCategories, setDepensesCategories] = useState([]);
+  const [tresoreriePrevisionnelle, setTresoreriePrevisionnelle] = useState(null);
   
   // Filtres de période : année fiscale courante par défaut — sauf pour la
   // démo, dont les données sont sur l'exercice précédent : elle s'ouvre sur
@@ -124,6 +125,7 @@ export function DashboardView() {
       setKpis(overview.kpis);
       setVentesMensuelles(overview.ventesMensuelles || []);
       setDepensesCategories(overview.depensesCategories || []);
+      setTresoreriePrevisionnelle(overview.tresoreriePrevisionnelle || null);
     } catch (error) {
       console.error('Erreur dashboard:', error);
     } finally {
@@ -436,6 +438,49 @@ export function DashboardView() {
           />
         </div>
       </div>
+
+
+      {tresoreriePrevisionnelle && (
+        <div style={{ marginBottom: '24px' }}>
+          <h3 className="dashboard-section-title">Trésorerie prévisionnelle 30 jours</h3>
+          <div className="dashboard-cycle-grid">
+            <KpiCard title="Solde actuel" value={formatMoney(tresoreriePrevisionnelle.soldeActuel)} color="#39769a" icon="wallet" subtitle="Tous comptes actifs" small />
+            <KpiCard title="Solde projeté à J+30" value={formatMoney(tresoreriePrevisionnelle.soldeProjeteFinHorizon)} color={tresoreriePrevisionnelle.soldeProjeteFinHorizon >= 0 ? '#28a745' : '#dc3545'} icon="trend-up" subtitle={formatDate(tresoreriePrevisionnelle.dateFinHorizon)} small />
+            <KpiCard title="Minimum sur 30 jours" value={formatMoney(tresoreriePrevisionnelle.minimum?.montant)} color={tresoreriePrevisionnelle.minimum?.montant >= 0 ? '#5a9a8e' : '#dc3545'} icon="trend-down" subtitle={formatDate(tresoreriePrevisionnelle.minimum?.date)} small />
+            <KpiCard title="Encaissements attendus" value={formatMoney(tresoreriePrevisionnelle.creances?.totalHorizon)} color="#28a745" icon="invoice" subtitle="Soldes restants clients à échéance" small />
+            <KpiCard title="Décaissements attendus" value={formatMoney(tresoreriePrevisionnelle.dettes?.totalHorizon)} color="#dc3545" icon="supplier" subtitle="Soldes restants fournisseurs à échéance" small />
+          </div>
+          {(tresoreriePrevisionnelle.alertes || []).map((alerte, index) => (
+            <div key={index} role="alert" style={{ padding: '12px', marginTop: '10px', backgroundColor: alerte.type === 'solde_negatif' ? '#f8d7da' : '#fff3cd', borderRadius: '4px', borderLeft: `4px solid ${alerte.type === 'solde_negatif' ? '#dc3545' : '#ffc107'}` }}>
+              <strong>Alerte de tension :</strong> {alerte.message}
+            </div>
+          ))}
+          {((tresoreriePrevisionnelle.sansEcheance?.totalCreances || 0) > 0 || (tresoreriePrevisionnelle.sansEcheance?.totalDettes || 0) > 0) && (
+            <p style={{ color: '#666', fontSize: '13px', marginTop: '10px' }}>
+              Hors courbe (sans date d’échéance, non inventées dans la projection) :
+              {' '}créances {formatMoney(tresoreriePrevisionnelle.sansEcheance.totalCreances)},
+              {' '}dettes {formatMoney(tresoreriePrevisionnelle.sansEcheance.totalDettes)}.
+              Renseignez leurs échéances pour les intégrer.
+            </p>
+          )}
+          <div className="dashboard-chart-card" style={{ marginTop: '12px' }}>
+            <h3>Solde projeté jour par jour</h3>
+            <ResponsiveContainer width="100%" height={226}>
+              <AreaChart data={tresoreriePrevisionnelle.jours || []}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#edf0ef" />
+                <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: '#84919a', fontSize: 9 }} tickFormatter={(v) => formatDate(v)} interval={4} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#84919a', fontSize: 9 }} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
+                <Tooltip contentStyle={{ border: '1px solid #e3e9e8', borderRadius: 7, fontSize: 10 }} formatter={(v, name) => [formatMoney(v), name]} labelFormatter={(v) => formatDate(v)} />
+                <ReferenceLine y={0} stroke="#dc3545" strokeDasharray="4 4" />
+                <Area type="monotone" dataKey="soldeProjete" name="Solde projeté" stroke="#39769a" fill="#39769a33" strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+            <p style={{ color: '#666', fontSize: '12px', margin: '8px 0 0' }}>
+              Échues placées au jour 1 (à encaisser/payer immédiatement) ; seuls les soldes restants des factures à échéance dans les 30 jours entrent dans la courbe.
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="dashboard-charts-grid">
         <div className="dashboard-chart-card">

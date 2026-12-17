@@ -34,6 +34,7 @@ import {
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { getMappedAutomaticAccountIds } from '../services/comptabiliteService.js';
 import { findLatestActiveOpening, toDateOnly } from '../services/bilanService.js';
+import { chargerPrevisionTresorerie } from '../services/tresoreriePrevisionnelle.js';
 
 // Lectures du grand livre : préfixes SYSCOHADA par défaut OU comptes
 // définis par l'entreprise en plan personnalisé (rôles automatiques).
@@ -620,14 +621,18 @@ router.get('/overview', async (req, res) => {
     }
     const period = await getDashboardPeriod(req, eId);
     const expenseAccountsPromise = getAccountedExpensesByAccount(eId, period);
-    const [{ kpis, expenseAccounts }, ventesMensuelles] = await Promise.all([
+    // Trésorerie prévisionnelle 30 jours (lot 7) dans le MÊME appel,
+    // en parallèle : aucun aller-retour de plus pour l'écran.
+    const [{ kpis, expenseAccounts }, ventesMensuelles, tresoreriePrevisionnelle] = await Promise.all([
       computeDashboardGlobal(req, eId, period, { expenseAccountsPromise }),
       computeMonthlySales(eId, period),
+      chargerPrevisionTresorerie(db, eId),
     ]);
     res.json({
       kpis,
       ventesMensuelles,
       depensesCategories: expenseCategoriesPayload(expenseAccounts),
+      tresoreriePrevisionnelle,
     });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });

@@ -143,7 +143,7 @@ router.get('/plans', async (req, res) => {
     // commerciale) : les descriptions stockées en base peuvent être
     // périmées (ex. paie togolaise absente du Premium).
     const canonicalDescriptions = {
-      9900: 'Socle ERP SYSCOHADA : ventes avec relances clients automatiques par courriel (J+3, J+7, J+14, J+30), achats, trésorerie avec rapprochement bancaire assisté, stock, comptabilité, module Dépenses, TVA et clôture d’exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.',
+      9900: 'Socle ERP SYSCOHADA : ventes avec relances clients automatiques par courriel (J+3, J+7, J+14, J+30), achats, trésorerie prévisionnelle 30 jours au tableau de bord et rapprochement bancaire assisté, stock, comptabilité, module Dépenses, TVA et clôture d’exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.',
       29900: 'Fonctions Base, plus lecture OCR des factures fournisseurs, calcul automatique du coût réel et du prix de vente, comptabilité associative, paie togolaise (CNSS, AMU, IRPP, ancienneté et congés automatiques, bulletins, livre de paie, export CSV des écritures pour les auditeurs) et détail des états financiers. 10 utilisateurs inclus, support prioritaire.',
     };
     // Lecture publique quasi statique : cache bord Cloudflare 60 s
