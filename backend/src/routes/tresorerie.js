@@ -1,9 +1,19 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { db } from '../db.js';
-import { transactionsTresorerie, comptesBancaires, factures, facturesAchat, comptesComptables, rapprochementsBancaires } from '../schema.js';
-import { eq, and, like, inArray, or, ne, notInArray, between, sql } from 'drizzle-orm';
+import { transactionsTresorerie, comptesBancaires, factures, facturesAchat, comptesComptables, rapprochementsBancaires, importsRelevesBancaires, lignesReleveBancaire } from '../schema.js';
+import { eq, and, like, inArray, or, ne, notInArray, between, sql, desc } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { synchroniserTransactionDepuisEcriture } from '../services/treasuryJournalSync.js';
+import {
+  parseReleveBancaireCsv,
+  propositionsPourLigne,
+  calculerSoldeRapproche,
+  montantSigneTransaction,
+  FENETRE_JOURS_PROPOSITION,
+} from '../services/rapprochementBancaire.js';
+
+const uploadReleve = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 const router = Router();
 
@@ -601,6 +611,473 @@ router.post('/rapprochements', async (req, res) => {
   } catch (err) {
     console.error('Erreur création rapprochement:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// RAPPROCHEMENT ASSISTÉ : IMPORT CSV DU RELEVÉ (lot 5, 16 déc. 2026)
+// Inclus Base et Premium. Propositions automatiques, validation manuelle
+// ligne par ligne. Cloisonnement entreprise strict ; la démo lecture
+// seule est refusée en écriture par la garde globale.
+// ==========================================
+
+async function resumeSoldeRapproche(executor, entrepriseId, compte, soldeReleve) {
+  const pointees = await executor.select({
+    id: transactionsTresorerie.id,
+    type: transactionsTresorerie.type,
+    montant: transactionsTresorerie.montant,
+  }).from(transactionsTresorerie).where(and(
+    eq(transactionsTresorerie.entrepriseId, entrepriseId),
+    eq(transactionsTresorerie.compteBancaireId, compte.id),
+    eq(transactionsTresorerie.rapproche, true),
+  ));
+  return {
+    ...calculerSoldeRapproche({ soldeInitial: compte.soldeInitial, transactionsPointees: pointees, soldeReleve }),
+    transactionsPointees: pointees.length,
+  };
+}
+
+function decalerDate(dateIso, jours) {
+  const date = new Date(`${String(dateIso).slice(0, 10)}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + jours);
+  return date.toISOString().slice(0, 10);
+}
+
+// POST importer un relevé CSV (multipart « file » ou JSON { contenuCsv })
+router.post('/rapprochements/imports', (req, res, next) => {
+  uploadReleve.single('file')(req, res, (err) => {
+    if (err) return res.status(400).json({ error: `Fichier de relevé illisible : ${err.message}` });
+    return next();
+  });
+}, async (req, res) => {
+  try {
+    const compteBancaireId = parseInt(req.body?.compteBancaireId);
+    if (!Number.isSafeInteger(compteBancaireId) || compteBancaireId <= 0) {
+      return res.status(400).json({ error: 'Sélectionnez le compte bancaire du relevé.' });
+    }
+    const contenu = req.file?.buffer
+      || (typeof req.body?.contenuCsv === 'string' && req.body.contenuCsv.trim()
+        ? Buffer.from(req.body.contenuCsv, 'utf8') : null);
+    if (!contenu) return res.status(400).json({ error: 'Joignez le fichier CSV du relevé bancaire.' });
+    const soldeFinalBrut = req.body?.soldeFinalReleve;
+    const soldeFinalReleve = soldeFinalBrut === undefined || soldeFinalBrut === null || soldeFinalBrut === ''
+      ? null : Number(String(soldeFinalBrut).replace(/\s/g, '').replace(',', '.'));
+    if (soldeFinalReleve !== null && !Number.isFinite(soldeFinalReleve)) {
+      return res.status(400).json({ error: 'Solde final du relevé illisible.' });
+    }
+    const rapprochementId = req.body?.rapprochementId ? parseInt(req.body.rapprochementId) : null;
+
+    let releve;
+    try {
+      releve = parseReleveBancaireCsv(contenu);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [compte] = await tx.select().from(comptesBancaires).where(and(
+        eq(comptesBancaires.id, compteBancaireId),
+        eq(comptesBancaires.entrepriseId, req.entrepriseId),
+      )).limit(1);
+      if (!compte) return { status: 404, error: 'Compte bancaire non trouvé.' };
+      if (rapprochementId) {
+        const [rapprochement] = await tx.select({ id: rapprochementsBancaires.id })
+          .from(rapprochementsBancaires).where(and(
+            eq(rapprochementsBancaires.id, rapprochementId),
+            eq(rapprochementsBancaires.entrepriseId, req.entrepriseId),
+            eq(rapprochementsBancaires.compteBancaireId, compteBancaireId),
+          )).limit(1);
+        if (!rapprochement) return { status: 404, error: 'Rapprochement non trouvé pour ce compte.' };
+      }
+      const [importReleve] = await tx.insert(importsRelevesBancaires).values({
+        entrepriseId: req.entrepriseId,
+        compteBancaireId,
+        rapprochementId,
+        nomFichier: req.file?.originalname || req.body?.nomFichier || 'releve.csv',
+        dateDebut: releve.dateDebut,
+        dateFin: releve.dateFin,
+        soldeFinalReleve: soldeFinalReleve === null ? null : soldeFinalReleve.toFixed(2),
+        nombreLignes: releve.lignes.length,
+        nombreErreurs: releve.erreurs.length,
+        erreurs: releve.erreurs,
+        statut: 'importe',
+        userId: req.user?.id || req.userId || null,
+      }).returning();
+      const lignes = await tx.insert(lignesReleveBancaire).values(releve.lignes.map((ligne) => ({
+        entrepriseId: req.entrepriseId,
+        importId: importReleve.id,
+        compteBancaireId,
+        ligneSource: ligne.ligneSource,
+        dateOperation: ligne.dateOperation,
+        libelle: ligne.libelle,
+        reference: ligne.reference,
+        montantSigne: ligne.montantSigne.toFixed(2),
+        statut: 'en_attente',
+      }))).returning();
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'CREATE',
+        table: 'imports_releves_bancaires',
+        recordId: importReleve.id,
+        nouvelleValeur: { ...importReleve, lignesImportees: lignes.length },
+        description: `Relevé bancaire importé: ${importReleve.nomFichier} (${lignes.length} lignes, ${releve.erreurs.length} erreurs)`,
+        executor: tx,
+        required: true,
+      });
+      const resume = await resumeSoldeRapproche(tx, req.entrepriseId, compte, soldeFinalReleve);
+      return { status: 201, importReleve, lignesImportees: lignes.length, erreurs: releve.erreurs, resume };
+    });
+    if (result.status !== 201) return res.status(result.status).json({ error: result.error });
+    return res.status(201).json({
+      success: true,
+      import: result.importReleve,
+      lignesImportees: result.lignesImportees,
+      erreurs: result.erreurs,
+      ...result.resume,
+    });
+  } catch (err) {
+    console.error('Erreur import relevé bancaire:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET historique des imports de relevés
+router.get('/rapprochements/imports', async (req, res) => {
+  try {
+    const conditions = [eq(importsRelevesBancaires.entrepriseId, req.entrepriseId)];
+    if (req.query.compteBancaireId) {
+      conditions.push(eq(importsRelevesBancaires.compteBancaireId, parseInt(req.query.compteBancaireId)));
+    }
+    const imports = await db.select({
+      id: importsRelevesBancaires.id,
+      compteBancaireId: importsRelevesBancaires.compteBancaireId,
+      nomCompte: comptesBancaires.nomCompte,
+      banque: comptesBancaires.banque,
+      rapprochementId: importsRelevesBancaires.rapprochementId,
+      nomFichier: importsRelevesBancaires.nomFichier,
+      dateDebut: importsRelevesBancaires.dateDebut,
+      dateFin: importsRelevesBancaires.dateFin,
+      soldeFinalReleve: importsRelevesBancaires.soldeFinalReleve,
+      nombreLignes: importsRelevesBancaires.nombreLignes,
+      nombreErreurs: importsRelevesBancaires.nombreErreurs,
+      statut: importsRelevesBancaires.statut,
+      createdAt: importsRelevesBancaires.createdAt,
+    }).from(importsRelevesBancaires)
+      .leftJoin(comptesBancaires, eq(importsRelevesBancaires.compteBancaireId, comptesBancaires.id))
+      .where(and(...conditions))
+      .orderBy(desc(importsRelevesBancaires.createdAt), desc(importsRelevesBancaires.id));
+
+    const compteurs = imports.length ? await db.select({
+      importId: lignesReleveBancaire.importId,
+      statut: lignesReleveBancaire.statut,
+      nombre: sql`COUNT(*)::int`,
+    }).from(lignesReleveBancaire).where(and(
+      eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      inArray(lignesReleveBancaire.importId, imports.map((i) => i.id)),
+    )).groupBy(lignesReleveBancaire.importId, lignesReleveBancaire.statut) : [];
+    const parImport = new Map();
+    for (const compteur of compteurs) {
+      const entree = parImport.get(compteur.importId) || { enAttente: 0, validees: 0, ignorees: 0 };
+      if (compteur.statut === 'validee') entree.validees = Number(compteur.nombre);
+      else if (compteur.statut === 'ignoree') entree.ignorees = Number(compteur.nombre);
+      else entree.enAttente = Number(compteur.nombre);
+      parImport.set(compteur.importId, entree);
+    }
+    return res.json(imports.map((importReleve) => ({
+      ...importReleve,
+      ...(parImport.get(importReleve.id) || { enAttente: 0, validees: 0, ignorees: 0 }),
+    })));
+  } catch (err) {
+    console.error('Erreur historique imports relevés:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// GET détail d'un import : lignes + propositions automatiques + solde rapproché
+router.get('/rapprochements/imports/:id', async (req, res) => {
+  try {
+    const importId = parseInt(req.params.id);
+    const [importReleve] = await db.select().from(importsRelevesBancaires).where(and(
+      eq(importsRelevesBancaires.id, importId),
+      eq(importsRelevesBancaires.entrepriseId, req.entrepriseId),
+    )).limit(1);
+    if (!importReleve) return res.status(404).json({ error: 'Import de relevé non trouvé.' });
+    const [compte] = await db.select().from(comptesBancaires).where(and(
+      eq(comptesBancaires.id, importReleve.compteBancaireId),
+      eq(comptesBancaires.entrepriseId, req.entrepriseId),
+    )).limit(1);
+
+    const lignes = await db.select().from(lignesReleveBancaire).where(and(
+      eq(lignesReleveBancaire.importId, importId),
+      eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+    )).orderBy(lignesReleveBancaire.dateOperation, lignesReleveBancaire.id);
+
+    // Candidates : transactions du compte non pointées, dans la fenêtre
+    // de dates du relevé élargie de la fenêtre de proposition.
+    const candidates = lignes.some((l) => l.statut === 'en_attente')
+      ? await db.select().from(transactionsTresorerie).where(and(
+        eq(transactionsTresorerie.entrepriseId, req.entrepriseId),
+        eq(transactionsTresorerie.compteBancaireId, importReleve.compteBancaireId),
+        eq(transactionsTresorerie.rapproche, false),
+        between(
+          transactionsTresorerie.dateTransaction,
+          decalerDate(importReleve.dateDebut, -FENETRE_JOURS_PROPOSITION),
+          decalerDate(importReleve.dateFin, FENETRE_JOURS_PROPOSITION),
+        ),
+      ))
+      : [];
+
+    const resume = compte
+      ? await resumeSoldeRapproche(db, req.entrepriseId, compte, importReleve.soldeFinalReleve)
+      : { soldeRapproche: null, ecart: null, transactionsPointees: 0 };
+
+    return res.json({
+      import: importReleve,
+      compte: compte ? { id: compte.id, nomCompte: compte.nomCompte, banque: compte.banque } : null,
+      ...resume,
+      lignes: lignes.map((ligne) => ({
+        ...ligne,
+        montantSigne: parseFloat(ligne.montantSigne),
+        propositions: ligne.statut === 'en_attente'
+          ? propositionsPourLigne(ligne, candidates).map(({ transaction, score, ecartJours }) => ({
+            transactionId: transaction.id,
+            dateTransaction: transaction.dateTransaction,
+            description: transaction.description,
+            tiersNom: transaction.tiersNom,
+            numeroPiece: transaction.numeroPiece,
+            type: transaction.type,
+            montant: parseFloat(transaction.montant),
+            montantSigne: montantSigneTransaction(transaction),
+            score,
+            ecartJours,
+          }))
+          : [],
+      })),
+    });
+  } catch (err) {
+    console.error('Erreur détail import relevé:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT valider une ligne : pointage manuel de la transaction choisie
+router.put('/rapprochements/imports/:id/lignes/:ligneId/valider', async (req, res) => {
+  try {
+    const importId = parseInt(req.params.id);
+    const ligneId = parseInt(req.params.ligneId);
+    const transactionId = parseInt(req.body?.transactionId);
+    if (!Number.isSafeInteger(transactionId) || transactionId <= 0) {
+      return res.status(400).json({ error: 'Choisissez la transaction à pointer pour cette ligne.' });
+    }
+    const result = await db.transaction(async (tx) => {
+      const [importReleve] = await tx.select().from(importsRelevesBancaires).where(and(
+        eq(importsRelevesBancaires.id, importId),
+        eq(importsRelevesBancaires.entrepriseId, req.entrepriseId),
+      )).limit(1);
+      if (!importReleve) return { status: 404, error: 'Import de relevé non trouvé.' };
+      const [ligne] = await tx.select().from(lignesReleveBancaire).where(and(
+        eq(lignesReleveBancaire.id, ligneId),
+        eq(lignesReleveBancaire.importId, importId),
+        eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      )).for('update').limit(1);
+      if (!ligne) return { status: 404, error: 'Ligne de relevé non trouvée.' };
+      if (ligne.statut === 'validee') {
+        return ligne.transactionId === transactionId
+          ? { status: 200, ligne, dejaValidee: true }
+          : { status: 409, error: 'Ligne déjà validée : dépointez-la avant de choisir une autre transaction.' };
+      }
+      if (ligne.statut === 'ignoree') {
+        return { status: 409, error: 'Ligne ignorée : réactivez-la avant de la valider.' };
+      }
+      const [transaction] = await tx.select().from(transactionsTresorerie).where(and(
+        eq(transactionsTresorerie.id, transactionId),
+        eq(transactionsTresorerie.entrepriseId, req.entrepriseId),
+        eq(transactionsTresorerie.compteBancaireId, importReleve.compteBancaireId),
+      )).for('update').limit(1);
+      if (!transaction) return { status: 404, error: 'Transaction non trouvée dans ce compte.' };
+      if (transaction.rapproche) {
+        return { status: 409, error: 'Cette transaction est déjà pointée sur une autre ligne.' };
+      }
+      if (Math.abs(montantSigneTransaction(transaction) - parseFloat(ligne.montantSigne)) > 0.005) {
+        return { status: 400, error: 'Le montant de la transaction ne correspond pas à la ligne du relevé.' };
+      }
+      const [proposition] = propositionsPourLigne(ligne, [transaction], { fenetreJours: 3650 });
+      const [transactionPointee] = await tx.update(transactionsTresorerie).set({
+        rapproche: true,
+        rapprochementId: importReleve.rapprochementId || null,
+      }).where(and(
+        eq(transactionsTresorerie.id, transaction.id),
+        eq(transactionsTresorerie.entrepriseId, req.entrepriseId),
+      )).returning();
+      const [ligneValidee] = await tx.update(lignesReleveBancaire).set({
+        statut: 'validee',
+        transactionId: transaction.id,
+        scoreProposition: proposition?.score ?? null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(lignesReleveBancaire.id, ligne.id),
+        eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      )).returning();
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'UPDATE',
+        table: 'lignes_releve_bancaire',
+        recordId: ligneValidee.id,
+        ancienneValeur: ligne,
+        nouvelleValeur: ligneValidee,
+        description: `Ligne de relevé validée (transaction ${transaction.id} pointée)`,
+        executor: tx,
+        required: true,
+      });
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'UPDATE',
+        table: 'transactions_tresorerie',
+        recordId: transactionPointee.id,
+        ancienneValeur: transaction,
+        nouvelleValeur: transactionPointee,
+        description: 'Transaction pointée depuis le relevé bancaire importé',
+        executor: tx,
+        required: true,
+      });
+      const [compte] = await tx.select().from(comptesBancaires).where(and(
+        eq(comptesBancaires.id, importReleve.compteBancaireId),
+        eq(comptesBancaires.entrepriseId, req.entrepriseId),
+      )).limit(1);
+      const resume = await resumeSoldeRapproche(tx, req.entrepriseId, compte, importReleve.soldeFinalReleve);
+      return { status: 200, ligne: ligneValidee, resume };
+    });
+    if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+    return res.json({ success: true, ligne: result.ligne, ...(result.resume || {}) });
+  } catch (err) {
+    console.error('Erreur validation ligne relevé:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT dépointer une ligne validée (la transaction redevient libre)
+router.put('/rapprochements/imports/:id/lignes/:ligneId/depointer', async (req, res) => {
+  try {
+    const importId = parseInt(req.params.id);
+    const ligneId = parseInt(req.params.ligneId);
+    const result = await db.transaction(async (tx) => {
+      const [importReleve] = await tx.select().from(importsRelevesBancaires).where(and(
+        eq(importsRelevesBancaires.id, importId),
+        eq(importsRelevesBancaires.entrepriseId, req.entrepriseId),
+      )).limit(1);
+      if (!importReleve) return { status: 404, error: 'Import de relevé non trouvé.' };
+      const [ligne] = await tx.select().from(lignesReleveBancaire).where(and(
+        eq(lignesReleveBancaire.id, ligneId),
+        eq(lignesReleveBancaire.importId, importId),
+        eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      )).for('update').limit(1);
+      if (!ligne) return { status: 404, error: 'Ligne de relevé non trouvée.' };
+      if (ligne.statut !== 'validee' || !ligne.transactionId) {
+        return { status: 409, error: 'Cette ligne n’est pas pointée.' };
+      }
+      const [transaction] = await tx.select().from(transactionsTresorerie).where(and(
+        eq(transactionsTresorerie.id, ligne.transactionId),
+        eq(transactionsTresorerie.entrepriseId, req.entrepriseId),
+      )).for('update').limit(1);
+      let transactionLiberee = null;
+      if (transaction) {
+        [transactionLiberee] = await tx.update(transactionsTresorerie).set({
+          rapproche: false,
+          rapprochementId: null,
+        }).where(and(
+          eq(transactionsTresorerie.id, transaction.id),
+          eq(transactionsTresorerie.entrepriseId, req.entrepriseId),
+        )).returning();
+      }
+      const [ligneLiberee] = await tx.update(lignesReleveBancaire).set({
+        statut: 'en_attente',
+        transactionId: null,
+        scoreProposition: null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(lignesReleveBancaire.id, ligne.id),
+        eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      )).returning();
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'UPDATE',
+        table: 'lignes_releve_bancaire',
+        recordId: ligneLiberee.id,
+        ancienneValeur: ligne,
+        nouvelleValeur: ligneLiberee,
+        description: 'Ligne de relevé dépointée',
+        executor: tx,
+        required: true,
+      });
+      if (transaction && transactionLiberee) {
+        await logAudit({
+          ...extractAuditInfo(req),
+          action: 'UPDATE',
+          table: 'transactions_tresorerie',
+          recordId: transactionLiberee.id,
+          ancienneValeur: transaction,
+          nouvelleValeur: transactionLiberee,
+          description: 'Transaction dépointée depuis le relevé bancaire importé',
+          executor: tx,
+          required: true,
+        });
+      }
+      const [compte] = await tx.select().from(comptesBancaires).where(and(
+        eq(comptesBancaires.id, importReleve.compteBancaireId),
+        eq(comptesBancaires.entrepriseId, req.entrepriseId),
+      )).limit(1);
+      const resume = await resumeSoldeRapproche(tx, req.entrepriseId, compte, importReleve.soldeFinalReleve);
+      return { status: 200, ligne: ligneLiberee, resume };
+    });
+    if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+    return res.json({ success: true, ligne: result.ligne, ...result.resume });
+  } catch (err) {
+    console.error('Erreur dépointage ligne relevé:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT ignorer / réactiver une ligne (sans pointage)
+router.put('/rapprochements/imports/:id/lignes/:ligneId/ignorer', async (req, res) => {
+  try {
+    const importId = parseInt(req.params.id);
+    const ligneId = parseInt(req.params.ligneId);
+    const ignorer = req.body?.ignorer !== false;
+    const result = await db.transaction(async (tx) => {
+      const [ligne] = await tx.select().from(lignesReleveBancaire).where(and(
+        eq(lignesReleveBancaire.id, ligneId),
+        eq(lignesReleveBancaire.importId, importId),
+        eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      )).for('update').limit(1);
+      if (!ligne) return { status: 404, error: 'Ligne de relevé non trouvée.' };
+      if (ligne.statut === 'validee') {
+        return { status: 409, error: 'Ligne validée : dépointez-la avant de l’ignorer.' };
+      }
+      const [ligneMaj] = await tx.update(lignesReleveBancaire).set({
+        statut: ignorer ? 'ignoree' : 'en_attente',
+        updatedAt: new Date(),
+      }).where(and(
+        eq(lignesReleveBancaire.id, ligne.id),
+        eq(lignesReleveBancaire.entrepriseId, req.entrepriseId),
+      )).returning();
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'UPDATE',
+        table: 'lignes_releve_bancaire',
+        recordId: ligneMaj.id,
+        ancienneValeur: ligne,
+        nouvelleValeur: ligneMaj,
+        description: ignorer ? 'Ligne de relevé ignorée' : 'Ligne de relevé réactivée',
+        executor: tx,
+        required: true,
+      });
+      return { status: 200, ligne: ligneMaj };
+    });
+    if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+    return res.json({ success: true, ligne: result.ligne });
+  } catch (err) {
+    console.error('Erreur ignorer ligne relevé:', err);
+    return res.status(500).json({ error: err.message });
   }
 });
 

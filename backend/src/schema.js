@@ -887,6 +887,53 @@ export const rapprochementsBancaires = pgTable('rapprochements_bancaires', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
+// Rapprochement bancaire assisté (lot 5, 16 déc. 2026) : import CSV du
+// relevé, lignes persistées, propositions automatiques, validation
+// manuelle ligne par ligne. Tables additives, cloisonnées par entreprise.
+export const importsRelevesBancaires = pgTable('imports_releves_bancaires', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  compteBancaireId: integer('compte_bancaire_id').references(() => comptesBancaires.id).notNull(),
+  rapprochementId: integer('rapprochement_id').references(() => rapprochementsBancaires.id),
+  nomFichier: varchar('nom_fichier', { length: 255 }),
+  dateDebut: date('date_debut'),
+  dateFin: date('date_fin'),
+  soldeFinalReleve: decimal('solde_final_releve', { precision: 15, scale: 2 }),
+  nombreLignes: integer('nombre_lignes').default(0).notNull(),
+  nombreErreurs: integer('nombre_erreurs').default(0).notNull(),
+  erreurs: jsonb('erreurs').default([]),
+  statut: varchar('statut', { length: 50 }).default('importe').notNull(),
+  userId: integer('user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  entrepriseCompteIdx: index('imports_releves_entreprise_compte_idx')
+    .on(table.entrepriseId, table.compteBancaireId),
+}));
+
+export const lignesReleveBancaire = pgTable('lignes_releve_bancaire', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  importId: integer('import_id').references(() => importsRelevesBancaires.id).notNull(),
+  compteBancaireId: integer('compte_bancaire_id').references(() => comptesBancaires.id).notNull(),
+  ligneSource: integer('ligne_source'),
+  dateOperation: date('date_operation').notNull(),
+  libelle: text('libelle'),
+  reference: varchar('reference', { length: 100 }),
+  montantSigne: decimal('montant_signe', { precision: 15, scale: 2 }).notNull(),
+  // en_attente | validee | ignoree
+  statut: varchar('statut', { length: 30 }).default('en_attente').notNull(),
+  transactionId: integer('transaction_id').references(() => transactionsTresorerie.id),
+  scoreProposition: integer('score_proposition'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  importIdx: index('lignes_releve_import_idx').on(table.importId),
+  entrepriseCompteIdx: index('lignes_releve_entreprise_compte_idx')
+    .on(table.entrepriseId, table.compteBancaireId),
+  transactionIdx: index('lignes_releve_transaction_idx').on(table.transactionId),
+}));
+
 // ==========================================
 // MODULE 1: COMPTABILITÉ GÉNÉRALE
 // ==========================================

@@ -28,6 +28,14 @@ export function TresorerieModule() {
   const [rapprochementPreview, setRapprochementPreview] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [selectedTransactions, setSelectedTransactions] = useState([]);
+  // Rapprochement assisté (lot 5) : import CSV du relevé + propositions
+  const [importsReleves, setImportsReleves] = useState([]);
+  const [importActif, setImportActif] = useState(null);
+  const [importCompteId, setImportCompteId] = useState('');
+  const [importSoldeFinal, setImportSoldeFinal] = useState('');
+  const [importFile, setImportFile] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [choixProposition, setChoixProposition] = useState({});
   
   const ENTREPRISE_ID = parseInt(localStorage.getItem('entrepriseId')) || 1;
 
@@ -141,10 +149,62 @@ export function TresorerieModule() {
   const loadRapprochements = async () => {
     try {
       setError(null);
-      const data = await api.get('/tresorerie/rapprochements');
+      const [data, imports, comptesData] = await Promise.all([
+        api.get('/tresorerie/rapprochements'),
+        api.get('/tresorerie/rapprochements/imports'),
+        api.get('/tresorerie/comptes'),
+      ]);
       setRapprochements(data);
+      setImportsReleves(imports);
+      setComptes(comptesData);
     } catch (err) {
       setError(err.message || 'Erreur lors du chargement des rapprochements');
+    }
+  };
+
+  const ouvrirImport = async (importId) => {
+    const data = await api.get(`/tresorerie/rapprochements/imports/${importId}`);
+    setImportActif(data);
+    setChoixProposition({});
+  };
+
+  const handleImportReleve = async () => {
+    if (!importCompteId) { alert('Sélectionnez le compte bancaire du relevé.'); return; }
+    if (!importFile) { alert('Choisissez le fichier CSV du relevé bancaire.'); return; }
+    setImporting(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', importFile);
+      formData.append('compteBancaireId', importCompteId);
+      if (importSoldeFinal !== '') formData.append('soldeFinalReleve', importSoldeFinal);
+      const response = await fetch('/api/tresorerie/rapprochements/imports', {
+        method: 'POST',
+        credentials: 'include',
+        body: formData,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Erreur lors de l’import du relevé');
+      setImportFile(null);
+      await loadRapprochements();
+      await ouvrirImport(data.import.id);
+      if (data.erreurs?.length) {
+        alert(`Relevé importé : ${data.lignesImportees} ligne(s) valide(s), ${data.erreurs.length} ligne(s) en erreur (détail dans l’import).`);
+      }
+    } catch (err) {
+      alert('Erreur: ' + err.message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const actionLigneReleve = async (ligne, action, body = {}) => {
+    try {
+      await api.put(`/tresorerie/rapprochements/imports/${importActif.import.id}/lignes/${ligne.id}/${action}`, body);
+      await ouvrirImport(importActif.import.id);
+      const imports = await api.get('/tresorerie/rapprochements/imports');
+      setImportsReleves(imports);
+    } catch (err) {
+      alert('Erreur: ' + err.message);
     }
   };
 
@@ -981,7 +1041,7 @@ export function TresorerieModule() {
       setFormData({});
       setRapprochementPreview(null);
       await loadRapprochements();
-      setRapprochementActif(data.rapprochement.id);
+      setRapprochementActif(await api.get(`/tresorerie/rapprochements/${data.rapprochement.id}`));
     } catch (err) {
       alert('Erreur lors de la création du rapprochement: ' + err.message);
     }
@@ -1043,7 +1103,136 @@ export function TresorerieModule() {
     }
   };
 
+  const fmtFCFA = (valeur) => `${Number(valeur || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`;
+
+  // Détail d'un relevé importé : lignes, propositions automatiques avec
+  // score, validation manuelle ligne par ligne, solde rapproché et écart.
+  const renderImportDetail = () => {
+    const { import: importReleve, compte, lignes, soldeRapproche, ecart } = importActif;
+    const validees = lignes.filter(l => l.statut === 'validee').length;
+    const ignorees = lignes.filter(l => l.statut === 'ignoree').length;
+    const enAttente = lignes.length - validees - ignorees;
+    const badge = (statut) => ({
+      en_attente: ['⏳ En attente', '#fff3e0', '#f57c00'],
+      validee: ['✓ Validée', '#e8f5e9', '#388e3c'],
+      ignoree: ['Ignorée', '#eceff1', '#607d8b'],
+    }[statut] || [statut, '#eceff1', '#607d8b']);
+    const bouton = (fond) => ({
+      padding: '6px 12px', backgroundColor: fond, color: 'white', border: 'none',
+      borderRadius: '4px', cursor: 'pointer', fontSize: '12px', marginRight: '6px',
+    });
+    return (
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+          <h3 style={{ margin: 0 }}>
+            Relevé importé — {compte?.nomCompte || ''} ({importReleve.nomFichier})
+          </h3>
+          <button onClick={() => setImportActif(null)} style={bouton('#95a5a6')}>← Retour</button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '15px', marginBottom: '20px' }}>
+          <div style={{ padding: '15px', backgroundColor: '#e3f2fd', borderRadius: '8px' }}>
+            <div style={{ fontSize: '12px', color: '#1565c0', marginBottom: '5px' }}>Solde rapproché (pointé)</div>
+            <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#1565c0' }}>{fmtFCFA(soldeRapproche)}</div>
+          </div>
+          <div style={{ padding: '15px', backgroundColor: '#f3e5f5', borderRadius: '8px' }}>
+            <div style={{ fontSize: '12px', color: '#6a1b9a', marginBottom: '5px' }}>Solde final du relevé</div>
+            <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#6a1b9a' }}>
+              {importReleve.soldeFinalReleve === null ? 'Non renseigné' : fmtFCFA(importReleve.soldeFinalReleve)}
+            </div>
+          </div>
+          <div style={{ padding: '15px', backgroundColor: ecart === 0 ? '#e8f5e9' : '#fff3e0', borderRadius: '8px' }}>
+            <div style={{ fontSize: '12px', color: ecart === 0 ? '#388e3c' : '#f57c00', marginBottom: '5px' }}>Écart</div>
+            <div style={{ fontSize: '20px', fontWeight: 'bold', color: ecart === 0 ? '#388e3c' : '#f57c00' }}>
+              {ecart === null ? '—' : fmtFCFA(ecart)}
+            </div>
+          </div>
+          <div style={{ padding: '15px', backgroundColor: '#fafafa', borderRadius: '8px' }}>
+            <div style={{ fontSize: '12px', color: '#616161', marginBottom: '5px' }}>Lignes</div>
+            <div style={{ fontSize: '16px', fontWeight: 'bold' }}>
+              {validees} validée(s) · {enAttente} en attente · {ignorees} ignorée(s)
+            </div>
+          </div>
+        </div>
+        {importReleve.erreurs?.length > 0 && (
+          <div style={{ padding: '12px', backgroundColor: '#fff3e0', borderRadius: '8px', marginBottom: '15px', fontSize: '13px' }}>
+            <strong>{importReleve.erreurs.length} ligne(s) du fichier non importée(s) :</strong>{' '}
+            {importReleve.erreurs.map(e => `ligne ${e.ligne} (${e.erreur})`).join(' ; ')}
+          </div>
+        )}
+        <table style={{ width: '100%', borderCollapse: 'collapse', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+          <thead>
+            <tr style={{ backgroundColor: '#f8f9fa', borderBottom: '2px solid #dee2e6' }}>
+              <th style={{ padding: '12px', textAlign: 'left' }}>Date</th>
+              <th style={{ padding: '12px', textAlign: 'left' }}>Libellé du relevé</th>
+              <th style={{ padding: '12px', textAlign: 'right' }}>Montant</th>
+              <th style={{ padding: '12px', textAlign: 'center' }}>Statut</th>
+              <th style={{ padding: '12px', textAlign: 'left' }}>Proposition automatique</th>
+              <th style={{ padding: '12px', textAlign: 'left' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lignes.map(ligne => {
+              const [label, fond, couleur] = badge(ligne.statut);
+              const choix = choixProposition[ligne.id] || ligne.propositions[0]?.transactionId;
+              return (
+                <tr key={ligne.id} style={{ borderBottom: '1px solid #dee2e6', opacity: ligne.statut === 'ignoree' ? 0.55 : 1 }}>
+                  <td style={{ padding: '12px' }}>{new Date(ligne.dateOperation).toLocaleDateString('fr-FR')}</td>
+                  <td style={{ padding: '12px' }}>
+                    {ligne.libelle || '—'}
+                    {ligne.reference ? <div style={{ fontSize: '12px', color: '#95a5a6' }}>Réf. {ligne.reference}</div> : null}
+                  </td>
+                  <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: ligne.montantSigne >= 0 ? '#27ae60' : '#e74c3c' }}>
+                    {fmtFCFA(ligne.montantSigne)}
+                  </td>
+                  <td style={{ padding: '12px', textAlign: 'center' }}>
+                    <span style={{ padding: '4px 8px', borderRadius: '4px', backgroundColor: fond, color: couleur, fontSize: '12px', fontWeight: 'bold' }}>{label}</span>
+                  </td>
+                  <td style={{ padding: '12px' }}>
+                    {ligne.statut === 'validee' && (
+                      <span>Transaction n° {ligne.transactionId} pointée{ligne.scoreProposition ? ` (score ${ligne.scoreProposition}/100)` : ''}</span>
+                    )}
+                    {ligne.statut === 'en_attente' && ligne.propositions.length === 0 && (
+                      <span style={{ color: '#95a5a6' }}>Aucune transaction de même montant à date proche</span>
+                    )}
+                    {ligne.statut === 'en_attente' && ligne.propositions.length > 0 && (
+                      <select
+                        value={choix}
+                        onChange={(e) => setChoixProposition({ ...choixProposition, [ligne.id]: parseInt(e.target.value) })}
+                        style={{ padding: '6px', borderRadius: '4px', border: '1px solid #dee2e6', maxWidth: '320px' }}
+                      >
+                        {ligne.propositions.map(p => (
+                          <option key={p.transactionId} value={p.transactionId}>
+                            {p.score}/100 — {new Date(p.dateTransaction).toLocaleDateString('fr-FR')} · {p.description || p.tiersNom || `Transaction n° ${p.transactionId}`} · {fmtFCFA(p.montantSigne)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td style={{ padding: '12px', whiteSpace: 'nowrap' }}>
+                    {ligne.statut === 'en_attente' && ligne.propositions.length > 0 && (
+                      <button style={bouton('#27ae60')} onClick={() => actionLigneReleve(ligne, 'valider', { transactionId: choix })}>✓ Valider</button>
+                    )}
+                    {ligne.statut === 'en_attente' && (
+                      <button style={bouton('#95a5a6')} onClick={() => actionLigneReleve(ligne, 'ignorer', { ignorer: true })}>Ignorer</button>
+                    )}
+                    {ligne.statut === 'ignoree' && (
+                      <button style={bouton('#3498db')} onClick={() => actionLigneReleve(ligne, 'ignorer', { ignorer: false })}>Réactiver</button>
+                    )}
+                    {ligne.statut === 'validee' && (
+                      <button style={bouton('#e67e22')} onClick={() => actionLigneReleve(ligne, 'depointer')}>Dépointer</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
   const renderRapprochement = () => {
+    if (importActif) return renderImportDetail();
     if (rapprochementActif) {
       const { rapprochement, transactions: transactionsRapprochement } = rapprochementActif;
       const transactionsRapprochees = transactionsRapprochement.filter(t => t.rapproche);
@@ -1330,6 +1519,90 @@ export function TresorerieModule() {
           >
             ➕ Nouveau Rapprochement
           </button>
+        </div>
+
+        <div style={{ padding: '15px', backgroundColor: '#f8f9fa', border: '1px solid #dee2e6', borderRadius: '8px', marginBottom: '20px' }}>
+          <h4 style={{ margin: '0 0 8px 0' }}>Rapprochement assisté — import du relevé bancaire (CSV)</h4>
+          <p style={{ margin: '0 0 12px 0', fontSize: '13px', color: '#616161' }}>
+            Importez le relevé CSV de la banque (colonnes Date, Libellé, Débit/Crédit ou Montant).
+            Le logiciel propose automatiquement les transactions de même montant à date proche, avec un score ;
+            vous validez chaque ligne manuellement. Inclus dans les forfaits Base et Premium.
+          </p>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              value={importCompteId}
+              onChange={(e) => setImportCompteId(e.target.value)}
+              style={{ padding: '8px', borderRadius: '4px', border: '1px solid #dee2e6' }}
+            >
+              <option value="">Compte bancaire…</option>
+              {comptes.map(c => (
+                <option key={c.id} value={c.id}>{c.nomCompte}{c.banque ? ` — ${c.banque}` : ''}</option>
+              ))}
+            </select>
+            <input
+              type="file"
+              accept=".csv,.txt,text/csv"
+              onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+            />
+            <input
+              type="text"
+              inputMode="decimal"
+              placeholder="Solde final du relevé (FCFA, facultatif)"
+              value={importSoldeFinal}
+              onChange={(e) => setImportSoldeFinal(e.target.value)}
+              style={{ padding: '8px', borderRadius: '4px', border: '1px solid #dee2e6', width: '260px' }}
+            />
+            <button
+              onClick={handleImportReleve}
+              disabled={importing}
+              style={{
+                padding: '9px 18px', backgroundColor: '#27ae60', color: 'white', border: 'none',
+                borderRadius: '6px', cursor: importing ? 'wait' : 'pointer', fontWeight: 'bold',
+              }}
+            >
+              {importing ? 'Import en cours…' : '📥 Importer le relevé'}
+            </button>
+          </div>
+          {importsReleves.length > 0 && (
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '15px', backgroundColor: 'white' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#eef2f7', borderBottom: '2px solid #dee2e6' }}>
+                  <th style={{ padding: '10px', textAlign: 'left' }}>Historique des imports</th>
+                  <th style={{ padding: '10px', textAlign: 'left' }}>Compte</th>
+                  <th style={{ padding: '10px', textAlign: 'left' }}>Période du relevé</th>
+                  <th style={{ padding: '10px', textAlign: 'center' }}>Lignes</th>
+                  <th style={{ padding: '10px', textAlign: 'center' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importsReleves.map(imp => (
+                  <tr key={imp.id} style={{ borderBottom: '1px solid #dee2e6' }}>
+                    <td style={{ padding: '10px' }}>
+                      {new Date(imp.createdAt).toLocaleDateString('fr-FR')} — {imp.nomFichier}
+                      {imp.nombreErreurs > 0 ? ` (${imp.nombreErreurs} erreur(s))` : ''}
+                    </td>
+                    <td style={{ padding: '10px' }}>{imp.nomCompte}</td>
+                    <td style={{ padding: '10px' }}>
+                      {imp.dateDebut ? new Date(imp.dateDebut).toLocaleDateString('fr-FR') : '—'}
+                      {' → '}
+                      {imp.dateFin ? new Date(imp.dateFin).toLocaleDateString('fr-FR') : '—'}
+                    </td>
+                    <td style={{ padding: '10px', textAlign: 'center' }}>
+                      {imp.validees} validée(s) · {imp.enAttente} en attente · {imp.ignorees} ignorée(s)
+                    </td>
+                    <td style={{ padding: '10px', textAlign: 'center' }}>
+                      <button
+                        onClick={() => ouvrirImport(imp.id).catch(err => alert('Erreur: ' + err.message))}
+                        style={{ padding: '6px 12px', backgroundColor: '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                      >
+                        👁️ Voir
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
 
         <table style={{ width: '100%', borderCollapse: 'collapse', backgroundColor: 'white', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>

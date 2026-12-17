@@ -294,6 +294,9 @@ export const DELETE_STEPS = [
   { table: 'paiements_fournisseurs', where: byEntrepriseId },
   { table: 'remboursements_employes', where: byEntrepriseId },
   { table: 'approvals_depenses', where: byEntrepriseId },
+  // Rapprochement assisté (lot 5) : lignes avant transactions (FK
+  // transaction_id), imports avant rapprochements/comptes (FK).
+  { table: 'lignes_releve_bancaire', where: byEntrepriseId },
   { table: 'transactions_tresorerie', where: byEntrepriseId },
   { table: 'ecriture_sequences', where: byEntrepriseId },
   { table: 'ecritures_recurrentes', where: byEntrepriseId },
@@ -313,6 +316,7 @@ export const DELETE_STEPS = [
   { table: 'inventaires_tournants', where: byEntrepriseId },
   { table: 'stock_par_entrepot', where: byEntrepriseId },
   { table: 'alertes_stock', where: byEntrepriseId },
+  { table: 'imports_releves_bancaires', where: byEntrepriseId },
   { table: 'rapprochements_bancaires', where: byEntrepriseId },
   { table: 'comptes_bancaires', where: byEntrepriseId },
   { table: 'categories_depenses', where: byEntrepriseId },
