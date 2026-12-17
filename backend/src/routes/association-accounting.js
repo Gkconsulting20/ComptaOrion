@@ -53,37 +53,41 @@ async function findProject(id, entrepriseId, executor = db) {
 }
 
 async function getProjectTotals(project, entrepriseId) {
-  const [budgets] = await db.select({ total: sql`COALESCE(SUM(${budgetsProjetsAssociatifs.montantAlloue}), 0)` })
-    .from(budgetsProjetsAssociatifs)
-    .where(and(eq(budgetsProjetsAssociatifs.projetId, project.id), eq(budgetsProjetsAssociatifs.entrepriseId, entrepriseId)));
-  const [expenses] = await db.select({ total: sql`COALESCE(SUM(${depenses.montant}), 0)` })
-    .from(depenses)
-    .where(and(
-      eq(depenses.projetId, project.id),
-      eq(depenses.entrepriseId, entrepriseId),
-      sql`COALESCE(${depenses.statut}, '') NOT IN ('rejetée', 'rejetee', 'annulee', 'annulée')`,
-    ));
-  const [payments] = await db.select({ total: sql`COALESCE(SUM(${paiementsDepensesProjets.montant}), 0)` })
-    .from(paiementsDepensesProjets)
-    .innerJoin(depenses, eq(paiementsDepensesProjets.depenseId, depenses.id))
-    .where(and(
-      eq(depenses.projetId, project.id),
-      eq(depenses.entrepriseId, entrepriseId),
-    ));
-  const [pendingExpenses] = await db.select({ total: sql`COALESCE(SUM(${depenses.montant}), 0)` })
-    .from(depenses)
-    .where(and(
-      eq(depenses.projetId, project.id),
-      eq(depenses.entrepriseId, entrepriseId),
-      sql`COALESCE(${depenses.statut}, '') IN ('en_attente', 'soumise')`,
-    ));
-  const [pledges] = await db.select({ total: sql`COALESCE(SUM(${financementsProjetsAssociatifs.montantEngage}), 0)` })
-    .from(financementsProjetsAssociatifs)
-    .where(and(eq(financementsProjetsAssociatifs.projetId, project.id), eq(financementsProjetsAssociatifs.entrepriseId, entrepriseId)));
-  const receivedForProject = await db.select({ total: sql`COALESCE(SUM(${versementsFinancementsProjets.montant}), 0)` })
-    .from(versementsFinancementsProjets)
-    .innerJoin(financementsProjetsAssociatifs, eq(versementsFinancementsProjets.financementId, financementsProjetsAssociatifs.id))
-    .where(and(eq(financementsProjetsAssociatifs.projetId, project.id), eq(financementsProjetsAssociatifs.entrepriseId, entrepriseId)));
+  // 6 agrégats indépendants en parallèle (vitesse, 16 déc. 2026) :
+  // ils étaient séquentiels, par projet.
+  const [[budgets], [expenses], [payments], [pendingExpenses], [pledges], receivedForProject] = await Promise.all([
+    db.select({ total: sql`COALESCE(SUM(${budgetsProjetsAssociatifs.montantAlloue}), 0)` })
+      .from(budgetsProjetsAssociatifs)
+      .where(and(eq(budgetsProjetsAssociatifs.projetId, project.id), eq(budgetsProjetsAssociatifs.entrepriseId, entrepriseId))),
+    db.select({ total: sql`COALESCE(SUM(${depenses.montant}), 0)` })
+      .from(depenses)
+      .where(and(
+        eq(depenses.projetId, project.id),
+        eq(depenses.entrepriseId, entrepriseId),
+        sql`COALESCE(${depenses.statut}, '') NOT IN ('rejetée', 'rejetee', 'annulee', 'annulée')`,
+      )),
+    db.select({ total: sql`COALESCE(SUM(${paiementsDepensesProjets.montant}), 0)` })
+      .from(paiementsDepensesProjets)
+      .innerJoin(depenses, eq(paiementsDepensesProjets.depenseId, depenses.id))
+      .where(and(
+        eq(depenses.projetId, project.id),
+        eq(depenses.entrepriseId, entrepriseId),
+      )),
+    db.select({ total: sql`COALESCE(SUM(${depenses.montant}), 0)` })
+      .from(depenses)
+      .where(and(
+        eq(depenses.projetId, project.id),
+        eq(depenses.entrepriseId, entrepriseId),
+        sql`COALESCE(${depenses.statut}, '') IN ('en_attente', 'soumise')`,
+      )),
+    db.select({ total: sql`COALESCE(SUM(${financementsProjetsAssociatifs.montantEngage}), 0)` })
+      .from(financementsProjetsAssociatifs)
+      .where(and(eq(financementsProjetsAssociatifs.projetId, project.id), eq(financementsProjetsAssociatifs.entrepriseId, entrepriseId))),
+    db.select({ total: sql`COALESCE(SUM(${versementsFinancementsProjets.montant}), 0)` })
+      .from(versementsFinancementsProjets)
+      .innerJoin(financementsProjetsAssociatifs, eq(versementsFinancementsProjets.financementId, financementsProjetsAssociatifs.id))
+      .where(and(eq(financementsProjetsAssociatifs.projetId, project.id), eq(financementsProjetsAssociatifs.entrepriseId, entrepriseId))),
+  ]);
   const budgetLines = Number(budgets.total);
   const committed = Number(expenses.total);
   const spent = Number(payments.total);

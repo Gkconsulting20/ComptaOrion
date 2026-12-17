@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { bonsLivraison, bonLivraisonItems, factures, factureItems, clients } from '../schema.js';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, inArray } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { nextBonLivraisonNumber } from '../services/documentNumbering.js';
 
@@ -13,19 +13,29 @@ router.get('/', async (req, res) => {
       .where(eq(bonsLivraison.entrepriseId, req.entrepriseId))
       .orderBy(desc(bonsLivraison.createdAt));
 
-    const bonsAvecDetails = await Promise.all(bonsList.map(async (bon) => {
-      const client = await db.select().from(clients)
-        .where(eq(clients.id, bon.clientId))
-        .limit(1);
-      
-      const items = await db.select().from(bonLivraisonItems)
-        .where(eq(bonLivraisonItems.bonLivraisonId, bon.id));
-
-      return {
-        ...bon,
-        client: client[0] || null,
-        items: items
-      };
+    // Clients et lignes en 2 requêtes groupées (vitesse, 16 déc. 2026).
+    // Avant : 2 requêtes par bon de livraison (N+1).
+    const clientIds = [...new Set(bonsList.map((bon) => bon.clientId).filter(Boolean))];
+    const [clientsRows, itemsRows] = await Promise.all([
+      clientIds.length
+        ? db.select().from(clients).where(inArray(clients.id, clientIds))
+        : Promise.resolve([]),
+      bonsList.length
+        ? db.select().from(bonLivraisonItems)
+          .where(inArray(bonLivraisonItems.bonLivraisonId, bonsList.map((bon) => bon.id)))
+        : Promise.resolve([]),
+    ]);
+    const clientParId = new Map(clientsRows.map((client) => [client.id, client]));
+    const itemsParBon = new Map();
+    for (const item of itemsRows) {
+      const rows = itemsParBon.get(item.bonLivraisonId) || [];
+      rows.push(item);
+      itemsParBon.set(item.bonLivraisonId, rows);
+    }
+    const bonsAvecDetails = bonsList.map((bon) => ({
+      ...bon,
+      client: clientParId.get(bon.clientId) || null,
+      items: itemsParBon.get(bon.id) || [],
     }));
 
     res.json(bonsAvecDetails);

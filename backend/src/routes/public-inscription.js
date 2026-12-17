@@ -146,6 +146,10 @@ router.get('/plans', async (req, res) => {
       9900: 'Socle ERP SYSCOHADA : ventes, achats, trésorerie, stock, comptabilité, module Dépenses, TVA et clôture d’exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.',
       29900: 'Fonctions Base, plus lecture OCR des factures fournisseurs, calcul automatique du coût réel et du prix de vente, comptabilité associative, paie togolaise (CNSS, AMU, IRPP, ancienneté et congés automatiques, bulletins, livre de paie, export CSV des écritures pour les auditeurs) et détail des états financiers. 10 utilisateurs inclus, support prioritaire.',
     };
+    // Lecture publique quasi statique : cache bord Cloudflare 60 s
+    // (worker.js, Cache API) + cache navigateur court. Un changement de
+    // forfait en base apparaît au plus tard 60 s après (vitesse, 16 déc. 2026).
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
     res.json(plans.map(plan => (Number(plan.prix) === 0 ? {
       ...plan,
       periode: '30 jours',

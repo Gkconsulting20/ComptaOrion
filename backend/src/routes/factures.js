@@ -188,6 +188,7 @@ router.post('/', async (req, res) => {
     }
     const [ownedClient] = await db.select({
       id: clients.id,
+      nom: clients.nom,
       delaiPaiement: clients.delaiPaiement,
       escomptePourcentage: clients.escomptePourcentage,
       delaiEscompte: clients.delaiEscompte,
@@ -198,12 +199,13 @@ router.post('/', async (req, res) => {
     if (productIds.some(id => !Number.isInteger(id) || id <= 0)) {
       return res.status(400).json({ success: false, message: 'Produit invalide' });
     }
-    const productNames = new Map();
-    for (const productId of productIds) {
-      const [ownedProduct] = await db.select({ id: produits.id, nom: produits.nom }).from(produits)
-        .where(and(eq(produits.id, productId), eq(produits.entrepriseId, req.entrepriseId))).limit(1);
-      if (!ownedProduct) return res.status(400).json({ success: false, message: 'Produit non trouvé ou non autorisé' });
-      productNames.set(productId, ownedProduct.nom);
+    // Propriété des produits en UNE requête (vitesse, 16 déc. 2026) :
+    // avant, une requête séquentielle par ligne de facture.
+    const ownedProducts = productIds.length ? await db.select({ id: produits.id, nom: produits.nom }).from(produits)
+      .where(and(inArray(produits.id, productIds), eq(produits.entrepriseId, req.entrepriseId))) : [];
+    const productNames = new Map(ownedProducts.map((product) => [product.id, product.nom]));
+    if (productIds.some((productId) => !productNames.has(productId))) {
+      return res.status(400).json({ success: false, message: 'Produit non trouvé ou non autorisé' });
     }
     if (items.some(item => !Number.isFinite(Number(item.quantite)) || Number(item.quantite) <= 0 || !Number.isFinite(Number(item.prixUnitaire)) || Number(item.prixUnitaire) < 0)) {
       return res.status(400).json({ success: false, message: 'Quantité et prix doivent être valides' });
@@ -283,9 +285,9 @@ router.post('/', async (req, res) => {
 
     // Impact automatique sur COMPTABILITÉ - Journal des Ventes
     // Débit: Client (411) - Crédit: Ventes (701) + TVA (443)
-      const clientData = await tx.select().from(clients).where(and(eq(clients.id, parseInt(clientId)), eq(clients.entrepriseId, req.entrepriseId))).limit(1);
-      const clientInfo = clientData[0] || {};
-      
+      // Client déjà lu et vérifié avant la transaction (ownedClient).
+      const clientInfo = ownedClient;
+
       const ecriture = await createEcritureFactureVente({
         entrepriseId: req.entrepriseId,
         clientId: Number(clientId),
@@ -637,10 +639,10 @@ router.put('/:id', async (req, res) => {
     // Si les items sont fournis, recalculer les totaux
     if (items && items.length > 0) {
       const itemProductIds = [...new Set(items.filter(item => item.produitId).map(item => parseInt(item.produitId)))];
-      for (const productId of itemProductIds) {
-        const [ownedProduct] = await db.select({ id: produits.id }).from(produits)
-          .where(and(eq(produits.id, productId), eq(produits.entrepriseId, req.entrepriseId))).limit(1);
-        if (!ownedProduct) return res.status(400).json({ success: false, message: 'Produit non trouvé ou non autorisé' });
+      const ownedItemProducts = itemProductIds.length ? await db.select({ id: produits.id }).from(produits)
+        .where(and(inArray(produits.id, itemProductIds), eq(produits.entrepriseId, req.entrepriseId))) : [];
+      if (ownedItemProducts.length !== itemProductIds.length) {
+        return res.status(400).json({ success: false, message: 'Produit non trouvé ou non autorisé' });
       }
       // Supprimer les anciennes lignes
       await db

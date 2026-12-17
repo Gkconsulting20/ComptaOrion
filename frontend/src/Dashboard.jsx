@@ -116,15 +116,14 @@ export function DashboardView() {
     setLoading(true);
     try {
       const params = `?dateDebut=${debutOverride || dateDebut}&dateFin=${finOverride || dateFin}`;
-      const [kpisRes, ventesRes, depensesRes] = await Promise.all([
-        api.get(`/dashboard/global${params}`),
-        api.get(`/dashboard/ventes-mensuelles${params}`),
-        api.get(`/dashboard/depenses-categories${params}`)
-      ]);
-      
-      setKpis(kpisRes);
-      setVentesMensuelles(ventesRes || []);
-      setDepensesCategories(depensesRes || []);
+      // Un seul appel (vitesse, 16 déc. 2026) : KPI + ventes mensuelles +
+      // dépenses par catégorie. Avant : 3 appels parallèles repayant
+      // chacun connexion base + contrôle d’accès.
+      const overview = await api.get(`/dashboard/overview${params}`);
+
+      setKpis(overview.kpis);
+      setVentesMensuelles(overview.ventesMensuelles || []);
+      setDepensesCategories(overview.depensesCategories || []);
     } catch (error) {
       console.error('Erreur dashboard:', error);
     } finally {

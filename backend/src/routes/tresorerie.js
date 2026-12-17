@@ -13,29 +13,31 @@ router.get('/comptes', async (req, res) => {
     const comptes = await db.select().from(comptesBancaires)
       .where(eq(comptesBancaires.entrepriseId, req.entrepriseId));
     
-    const comptesAvecMouvements = await Promise.all(comptes.map(async (compte) => {
-      const mouvements = await db.select().from(transactionsTresorerie)
-        .where(and(
-          eq(transactionsTresorerie.compteBancaireId, compte.id),
-          eq(transactionsTresorerie.entrepriseId, req.entrepriseId)
-        ));
-      
-      let soldeCalcule = parseFloat(compte.soldeInitial || 0);
-      mouvements.forEach(m => {
-        if (m.type === 'encaissement') {
-          soldeCalcule += parseFloat(m.montant || 0);
-        } else if (m.type === 'decaissement') {
-          soldeCalcule -= parseFloat(m.montant || 0);
-        }
-      });
-      
+    // Soldes agrégés en UNE requête (vitesse, 16 déc. 2026). Avant :
+    // tous les mouvements de chaque compte relus ligne à ligne (N+1).
+    const agregats = comptes.length ? await db.select({
+      compteBancaireId: transactionsTresorerie.compteBancaireId,
+      mouvementsCount: sql`COUNT(*)::int`,
+      net: sql`COALESCE(SUM(CASE
+        WHEN ${transactionsTresorerie.type} = 'encaissement' THEN ${transactionsTresorerie.montant}
+        WHEN ${transactionsTresorerie.type} = 'decaissement' THEN -${transactionsTresorerie.montant}
+        ELSE 0 END), 0)`,
+    }).from(transactionsTresorerie)
+      .where(and(
+        inArray(transactionsTresorerie.compteBancaireId, comptes.map((c) => c.id)),
+        eq(transactionsTresorerie.entrepriseId, req.entrepriseId),
+      ))
+      .groupBy(transactionsTresorerie.compteBancaireId) : [];
+    const parCompte = new Map(agregats.map((row) => [row.compteBancaireId, row]));
+    const comptesAvecMouvements = comptes.map((compte) => {
+      const agregat = parCompte.get(compte.id);
       return {
         ...compte,
         soldeInitial: parseFloat(compte.soldeInitial || 0),
-        soldeActuel: soldeCalcule,
-        mouvementsCount: mouvements.length
+        soldeActuel: parseFloat(compte.soldeInitial || 0) + parseFloat(agregat?.net || 0),
+        mouvementsCount: Number(agregat?.mouvementsCount || 0),
       };
-    }));
+    });
     
     res.json(comptesAvecMouvements);
   } catch (err) {

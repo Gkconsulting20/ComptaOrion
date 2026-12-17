@@ -71,7 +71,11 @@ export function createRequestDatabase(connectionString) {
   if (neon) {
     // Workers provide the WebSocket implementation; do not use a Node ws socket.
     neonConfig.webSocketConstructor = globalThis.WebSocket;
-    const pool = new NeonPool({ connectionString, max: 3, connectionTimeoutMillis: 15000 });
+    // max 5 (était 3) : les requêtes parallèles du tableau de bord
+    // attendaient en file derrière 3 connexions. Les poignées de main
+    // WebSocket supplémentaires se font en parallèle, sans coût en série.
+    // Le pool reste PAR REQUÊTE (jamais partagé entre requêtes, cf. worker.js).
+    const pool = new NeonPool({ connectionString, max: 5, connectionTimeoutMillis: 15000 });
     // Sans gestionnaire, une socket inactive fermée par Neon émet un
     // événement 'error' non géré qui tue l'isolate Cloudflare
     // (erreur 1101 intermittente sur toutes les routes, constatée le
@@ -82,9 +86,11 @@ export function createRequestDatabase(connectionString) {
     });
     return { pool, db: drizzleNeon({ client: pool, schema }) };
   }
+  // Chemin Hyperdrive (binding env.HYPERDRIVE) ou Postgres classique :
+  // même parallélisme que le pool Neon ci-dessus.
   const pool = new pg.Pool({
     connectionString: normalizePostgresConnectionString(connectionString),
-    max: 3,
+    max: 5,
     connectionTimeoutMillis: 15000,
   });
   pool.on('error', (err) => {

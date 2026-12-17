@@ -72,15 +72,30 @@ export default {
       return new Response('Lite est un projet indépendant.', { status: 410 });
     }
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      // Cache bord (Cache API) pour la seule lecture publique quasi
+      // statique : les forfaits. 60 s (en-tête posé par la route), aucune
+      // donnée d’entreprise, aucun cookie : la page d’inscription ne paie
+      // plus une connexion Neon à chaque visite (vitesse, 16 déc. 2026).
+      // Tout le reste de l’API n’est jamais mis en cache.
+      const cacheablePlans = request.method === 'GET' && url.pathname === '/api/public/plans';
+      const cache = cacheablePlans ? caches.default : null;
+      if (cache) {
+        const hit = await cache.match(request);
+        if (hit) return hit;
+      }
       const connectionString = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
       if (!connectionString || !env.JWT_SECRET || !env.JWT_REFRESH_SECRET) {
         return Response.json({ error: 'Configuration serveur incomplète' }, { status: 503 });
       }
       const database = createRequestDatabase(connectionString);
       try {
-        return await runtimeContext.run({ ...database, uploads: env.UPLOADS }, async () => {
+        const response = await runtimeContext.run({ ...database, uploads: env.UPLOADS }, async () => {
           return await server.fetch(request, env, ctx);
         });
+        if (cache && response.status === 200) {
+          ctx.waitUntil(cache.put(request, response.clone()).catch(() => { /* cache best-effort */ }));
+        }
+        return response;
       } finally {
         ctx.waitUntil(database.pool.end().catch(() => { /* pool déjà fermé */ }));
       }

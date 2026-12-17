@@ -39,7 +39,13 @@ export function createDemoReadOnlyGuard(checkIsDemo = isDemoEntreprise) {
       if (req.method === 'POST' && DEMO_READONLY_POST_PATHS.has(pathname)) return next();
       const entrepriseId = Number(req.entrepriseId ?? req.user?.entrepriseId);
       if (!Number.isSafeInteger(entrepriseId) || entrepriseId <= 0) return next();
-      if (await checkIsDemo(entrepriseId)) {
+      // tenantAccessControl a déjà lu is_demo dans sa requête d’accès (même
+      // fraîcheur, un aller-retour Neon en moins par écriture). Repli sur la
+      // lecture directe si le garde est utilisé sans ce middleware.
+      const isDemo = typeof req.entrepriseMeta?.isDemo === 'boolean'
+        ? req.entrepriseMeta.isDemo
+        : await checkIsDemo(entrepriseId);
+      if (isDemo) {
         return res.status(403).json({ error: DEMO_BLOCKED_MESSAGE });
       }
       return next();

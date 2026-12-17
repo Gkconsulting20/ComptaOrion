@@ -38,9 +38,21 @@ import { findLatestActiveOpening, toDateOnly } from '../services/bilanService.js
 // Lectures du grand livre : préfixes SYSCOHADA par défaut OU comptes
 // définis par l'entreprise en plan personnalisé (rôles automatiques).
 // En SYSCOHADA, aucun mapping : les conditions sont inchangées.
-async function mappedIdsForRoles(entrepriseId, roles) {
-  const mapped = await getMappedAutomaticAccountIds(entrepriseId, db);
-  return roles.map((role) => mapped[role]).filter((id) => Number.isSafeInteger(id) && id > 0);
+async function mappedIdsForRoles(entrepriseId, roles, mapped = null) {
+  // `mapped` pré-chargé une fois par requête (vitesse, 16 déc. 2026) :
+  // chaque helper relisait le système comptable + les mappings, soit
+  // jusqu’à 6 requêtes identiques pour un seul tableau de bord.
+  const resolved = mapped ?? await getMappedAutomaticAccountIds(entrepriseId, db);
+  return roles.map((role) => resolved[role]).filter((id) => Number.isSafeInteger(id) && id > 0);
+}
+
+// Mappings des comptes automatiques, lus une seule fois. En SYSCOHADA
+// (cas général, connu dès le middleware d’accès), aucun mapping : zéro
+// requête. En PERSONNALISE, une lecture des mappings.
+async function loadMappedAccounts(req, entrepriseId) {
+  const systeme = req?.entrepriseMeta?.systemeComptable;
+  if (systeme && systeme !== 'PERSONNALISE') return {};
+  return getMappedAutomaticAccountIds(entrepriseId, db);
 }
 function prefixOrMappedIds(prefixes, ids) {
   const conditions = prefixes.map((prefix) => like(comptesComptables.numero, `${prefix}%`));
@@ -82,7 +94,11 @@ async function getFiscalYearDatesForEntreprise(entrepriseId) {
 }
 
 async function getDashboardPeriod(req, entrepriseId) {
-  const defaults = await getFiscalYearDatesForEntreprise(entrepriseId);
+  // Année fiscale déjà lue par le middleware d’accès : pas de requête en plus.
+  const meta = req?.entrepriseMeta;
+  const defaults = meta?.debutAnneeFiscale && meta?.finAnneeFiscale
+    ? { debut: new Date(meta.debutAnneeFiscale), fin: new Date(meta.finAnneeFiscale) }
+    : await getFiscalYearDatesForEntreprise(entrepriseId);
   const start = dateOnly(req.query.dateDebut || req.query.startDate || defaults.debut);
   const end = dateOnly(req.query.dateFin || req.query.endDate || defaults.fin);
   if (!start || !end || start > end) {
@@ -101,9 +117,9 @@ async function getDashboardPeriod(req, entrepriseId) {
   };
 }
 
-async function getCostOfSalesForInvoices(entrepriseId, salesInvoices) {
+async function getCostOfSalesForInvoices(entrepriseId, salesInvoices, mapped = null) {
   if (!salesInvoices.length) return { cmv: 0, complete: true };
-  const cmvAccountIds = await mappedIdsForRoles(entrepriseId, ['cost_of_goods_sold']);
+  const cmvAccountIds = await mappedIdsForRoles(entrepriseId, ['cost_of_goods_sold'], mapped);
 
   const invoiceIds = salesInvoices.map((invoice) => invoice.id);
   const pieces = salesInvoices
@@ -241,8 +257,8 @@ async function getAccountedExpenseDetails(entrepriseId, period, numeroCompte = n
 // sans compte bancaire lié) et le stock dans les produits. Le grand livre
 // est la source unique : les factures y passent aussi leurs écritures
 // (411 / 701 / 443), donc pas de double comptage.
-async function getLedgerSales(entrepriseId, period) {
-  const mapped = await getMappedAutomaticAccountIds(entrepriseId, db);
+async function getLedgerSales(entrepriseId, period, mapped = null) {
+  mapped = mapped ?? await getMappedAutomaticAccountIds(entrepriseId, db);
   const salesIds = [mapped.sales].filter(Boolean);
   const vatIds = [mapped.vat_collected].filter(Boolean);
   const rows = await db.select({
@@ -284,8 +300,8 @@ async function getLedgerSales(entrepriseId, period) {
   return { ventesHT, tvaCollectee, ventesTTC: ventesHT + tvaCollectee };
 }
 
-async function getLedgerCostOfSales(entrepriseId, period) {
-  const cmvIds = await mappedIdsForRoles(entrepriseId, ['merchandise_purchases', 'cost_of_goods_sold']);
+async function getLedgerCostOfSales(entrepriseId, period, mapped = null) {
+  const cmvIds = await mappedIdsForRoles(entrepriseId, ['merchandise_purchases', 'cost_of_goods_sold'], mapped);
   // CMV d'après le grand livre : achats de marchandises (601) + variations (603).
   // Utilisé seulement quand aucune facture n'est comptabilisée sur la période
   // (les factures ont leur propre calcul de CMV par pièce).
@@ -316,8 +332,8 @@ async function getLedgerCostOfSales(entrepriseId, period) {
   return Number(rows[0]?.montant || 0);
 }
 
-async function getLedgerCashflow(entrepriseId, period) {
-  const treasuryIds = await mappedIdsForRoles(entrepriseId, ['bank', 'cash', 'checks_to_deposit']);
+async function getLedgerCashflow(entrepriseId, period, mapped = null) {
+  const treasuryIds = await mappedIdsForRoles(entrepriseId, ['bank', 'cash', 'checks_to_deposit'], mapped);
   // Variation nette des comptes de trésorerie (51, 52, 57) sur la période.
   const rows = await db.select({
     montant: sql`COALESCE(SUM(${lignesEcritures.debit} - ${lignesEcritures.credit}), 0)`,
@@ -344,8 +360,8 @@ async function getLedgerCashflow(entrepriseId, period) {
   return Number(rows[0]?.montant || 0);
 }
 
-async function getLedgerStockValue(entrepriseId, period) {
-  const stockIds = await mappedIdsForRoles(entrepriseId, ['stock']);
+async function getLedgerStockValue(entrepriseId, period, mapped = null) {
+  const stockIds = await mappedIdsForRoles(entrepriseId, ['stock'], mapped);
   // Solde du compte 31 (stocks) à la fin de la période — un solde cumulé,
   // pas un flux. Après une clôture, repartir de la dernière ouverture à
   // nouveaux active (comme le bilan) : sinon le report à nouveau double
@@ -379,17 +395,15 @@ async function getLedgerStockValue(entrepriseId, period) {
   return { value: Number(rows[0]?.montant || 0), hasLines: Number(rows[0]?.lignes || 0) > 0 };
 }
 
-// Dashboard global - tous les KPIs
-router.get('/global', async (req, res) => {
-  try {
-    const eId = req.entrepriseId;
-    
-    if (!eId) {
-      return res.status(401).json({ error: 'Authentification requise' });
-    }
-    
-    const period = await getDashboardPeriod(req, eId);
-    const [salesHistory, purchasesHistory, clientPaymentHistory, supplierPaymentHistory, allProducts, valuationLayers] = await Promise.all([
+// Dashboard global - tous les KPIs. Fonction partagée par /global et
+// /overview (vitesse, 16 déc. 2026) : l’écran tableau de bord faisait
+// 3 appels API parallèles, chacun repayant connexion Neon + contrôle
+// d’accès + période, et /depenses-categories relisait les mêmes charges
+// que /global. /overview sert les trois blocs en un seul appel.
+// `shared.expenseAccountsPromise` permet de partager la lecture des
+// charges entre les KPI et la répartition par catégorie.
+async function computeDashboardGlobal(req, eId, period, shared = {}) {
+    const [salesHistory, purchasesHistory, clientPaymentHistory, supplierPaymentHistory, allProducts, valuationLayers, mapped] = await Promise.all([
       db.select({
         id: factures.id,
         numeroFacture: factures.numeroFacture,
@@ -431,33 +445,70 @@ router.get('/global', async (req, res) => {
         eq(paiementsFournisseurs.entrepriseId, eId),
         lte(paiementsFournisseurs.datePaiement, period.effectiveEnd),
       )),
-      db.query.produits.findMany({ where: eq(produits.entrepriseId, eId) }),
+      // Colonnes utiles seulement (stock faible + valorisation).
+      db.select({
+        id: produits.id,
+        reference: produits.reference,
+        nom: produits.nom,
+        quantite: produits.quantite,
+        stockMinimum: produits.stockMinimum,
+        coutMoyen: produits.coutMoyen,
+        valorisationMethod: produits.valorisationMethod,
+      }).from(produits).where(eq(produits.entrepriseId, eId)),
       db.select({
         produitId: valorisationsStock.produitId,
         quantite: valorisationsStock.quantite,
         coutTotal: valorisationsStock.coutTotal,
       }).from(valorisationsStock).where(eq(valorisationsStock.entrepriseId, eId)),
+      loadMappedAccounts(req, eId),
     ]);
     const inPeriod = (date) => {
       const normalized = dateOnly(date);
       return normalized && normalized >= period.start && normalized <= period.effectiveEnd;
     };
     const ventesData = salesHistory.filter((invoice) => inPeriod(invoice.dateFacture));
-    const expenseAccounts = await getAccountedExpensesByAccount(eId, period);
+    // Jour avant le début de période (stock d’ouverture pour le DIO).
+    const jourAvantDebut = (() => {
+      const debut = new Date(`${period.start}T00:00:00.000Z`);
+      debut.setUTCDate(debut.getUTCDate() - 1);
+      return debut.toISOString().slice(0, 10);
+    })();
+    // Deuxième vague EN PARALLÈLE (avant : 7 lectures séquentielles).
     // Ventes : le grand livre fait foi. Quand aucune facture n'est comptabilisée
     // sur la période (ventes saisies par écritures manuelles), les ventes sont
     // lues dans le journal des ventes (comptes 70x + TVA 443) ; sinon on garde
     // le calcul par factures pour rester cohérent avec le CMV par facture.
-    let ventesMois = sumMoney(ventesData, 'totalTTC');
-    let ventesHT = sumMoney(ventesData, 'totalHT');
-    let costOfSales = await getCostOfSalesForInvoices(eId, ventesData);
-    if (ventesData.length === 0) {
-      const ledgerSales = await getLedgerSales(eId, period);
-      ventesMois = Math.round(ledgerSales.ventesTTC * 100) / 100;
-      ventesHT = Math.round(ledgerSales.ventesHT * 100) / 100;
-      const ledgerCmv = await getLedgerCostOfSales(eId, period);
-      costOfSales = { cmv: Math.round(ledgerCmv * 100) / 100, complete: true };
-    }
+    const [expenseAccounts, salesCost, ledgerCashflow, planCapabilities, ledgerStock, stockOuverture] = await Promise.all([
+      shared.expenseAccountsPromise ?? getAccountedExpensesByAccount(eId, period),
+      (async () => {
+        if (ventesData.length > 0) {
+          return {
+            ventesMois: sumMoney(ventesData, 'totalTTC'),
+            ventesHT: sumMoney(ventesData, 'totalHT'),
+            costOfSales: await getCostOfSalesForInvoices(eId, ventesData, mapped),
+          };
+        }
+        const [ledgerSales, ledgerCmv] = await Promise.all([
+          getLedgerSales(eId, period, mapped),
+          getLedgerCostOfSales(eId, period, mapped),
+        ]);
+        return {
+          ventesMois: Math.round(ledgerSales.ventesTTC * 100) / 100,
+          ventesHT: Math.round(ledgerSales.ventesHT * 100) / 100,
+          costOfSales: { cmv: Math.round(ledgerCmv * 100) / 100, complete: true },
+        };
+      })(),
+      // Trésorerie : variation nette des comptes 51/52/57 d'après le grand livre
+      // (remplace la lecture de transactionsTresorerie, vide sans compte bancaire lié
+      // et jamais synchronisée pour le journal de caisse).
+      getLedgerCashflow(eId, period, mapped),
+      getPlanCapabilities(db, eId, { cache: false }),
+      // Stock : solde du compte 31 d'après le grand livre (clôture de période
+      // et veille d’ouverture pour le DIO).
+      getLedgerStockValue(eId, period, mapped),
+      getLedgerStockValue(eId, { effectiveEnd: jourAvantDebut }, mapped),
+    ]);
+    const { ventesMois, ventesHT, costOfSales } = salesCost;
     const depensesMois = expenseAccounts.reduce((sum, account) => sum + account.montant, 0);
 
     // Factures en retard (statut = 'retard') - dans la période sélectionnée
@@ -471,35 +522,22 @@ router.get('/global', async (req, res) => {
     );
 
     const grossMargin = calculateGrossMargin(ventesHT, costOfSales.cmv, costOfSales.complete);
-    // Trésorerie : variation nette des comptes 51/52/57 d'après le grand livre
-    // (remplace la lecture de transactionsTresorerie, vide sans compte bancaire lié
-    // et jamais synchronisée pour le journal de caisse).
-    const ledgerCashflow = await getLedgerCashflow(eId, period);
     const cashflow = Math.round(ledgerCashflow * 100) / 100;
     const dso = calculateWeightedPaymentDelay(salesHistory, clientPaymentHistory);
     const dpo = calculateWeightedPaymentDelay(purchasesHistory, supplierPaymentHistory);
-    const { automaticCosting } = await getPlanCapabilities(db, eId, { cache: false });
     const inventoryValue = calculateCurrentInventoryValue(allProducts, valuationLayers, {
-      manualCosting: !automaticCosting,
+      manualCosting: !planCapabilities.automaticCosting,
     });
     // Stock : solde du compte 31 d'après le grand livre quand il existe,
     // sinon valorisation des produits (comportement historique).
-    const ledgerStock = await getLedgerStockValue(eId, period);
     const valeurStock = ledgerStock.hasLines
       ? Math.round(ledgerStock.value * 100) / 100
       : inventoryValue.value;
     const valeurStockDisponible = ledgerStock.hasLines ? true : inventoryValue.complete;
 
     // DIO : stock moyen de la période (solde du compte 31 à l'ouverture et
-    // à la clôture, d'après le grand livre) rapporté au CMV. Le stock
-    // d'ouverture est le solde du compte 31 la veille du début de période.
+    // à la clôture, d'après le grand livre) rapporté au CMV.
     // Sans CMV établi sur la période, le DIO reste indisponible (null).
-    const jourAvantDebut = (() => {
-      const debut = new Date(`${period.start}T00:00:00.000Z`);
-      debut.setUTCDate(debut.getUTCDate() - 1);
-      return debut.toISOString().slice(0, 10);
-    })();
-    const stockOuverture = await getLedgerStockValue(eId, { effectiveEnd: jourAvantDebut });
     const dio = calculateWorkingCapitalDays(
       stockOuverture.value,
       ledgerStock.value,
@@ -508,7 +546,7 @@ router.get('/global', async (req, res) => {
     );
     const ccc = calculateCashConversionCycle(dso, dio, dpo);
 
-    res.json({
+    return { expenseAccounts, kpis: {
       ventesMois: ventesMois.toFixed(2),
       depensesMois: depensesMois.toFixed(2),
       facturesEnRetard: {
@@ -533,6 +571,63 @@ router.get('/global', async (req, res) => {
       valeurStock,
       valeurStockDisponible,
       dioIndisponibleRaison: dio == null ? 'Stock moyen ou CMV non disponible sur la période.' : null,
+    } };
+}
+
+async function computeMonthlySales(eId, period) {
+  const monthKey = sql`to_char(${factures.dateFacture}::timestamp, 'YYYY-MM')`;
+  const monthlyTotals = await db.select({
+    month: monthKey,
+    total: sql`COALESCE(SUM(${factures.totalTTC}), 0)`,
+  }).from(factures).where(and(
+    eq(factures.entrepriseId, eId),
+    gte(factures.dateFacture, period.start),
+    lte(factures.dateFacture, period.effectiveEnd),
+    inArray(factures.statut, SALES_STATUS_VALUES),
+  )).groupBy(monthKey);
+  return buildMonthlySalesSeries(period.start, period.effectiveEnd, monthlyTotals);
+}
+
+function expenseCategoriesPayload(accounts) {
+  return accounts.map((account) => ({
+    categorie: `${account.numeroCompte} — ${account.nomCompte}`,
+    numeroCompte: account.numeroCompte,
+    montant: account.montant.toFixed(2),
+  }));
+}
+
+router.get('/global', async (req, res) => {
+  try {
+    const eId = req.entrepriseId;
+    if (!eId) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+    const period = await getDashboardPeriod(req, eId);
+    const { kpis } = await computeDashboardGlobal(req, eId, period);
+    res.json(kpis);
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+// Écran tableau de bord en UN appel : KPI + ventes mensuelles +
+// dépenses par catégorie, période et charges lues une seule fois.
+router.get('/overview', async (req, res) => {
+  try {
+    const eId = req.entrepriseId;
+    if (!eId) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+    const period = await getDashboardPeriod(req, eId);
+    const expenseAccountsPromise = getAccountedExpensesByAccount(eId, period);
+    const [{ kpis, expenseAccounts }, ventesMensuelles] = await Promise.all([
+      computeDashboardGlobal(req, eId, period, { expenseAccountsPromise }),
+      computeMonthlySales(eId, period),
+    ]);
+    res.json({
+      kpis,
+      ventesMensuelles,
+      depensesCategories: expenseCategoriesPayload(expenseAccounts),
     });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
@@ -545,18 +640,7 @@ router.get('/ventes-mensuelles', async (req, res) => {
     const eId = req.entrepriseId;
     if (!eId) return res.status(400).json({ error: 'entrepriseId requis' });
     const period = await getDashboardPeriod(req, eId);
-    const monthKey = sql`to_char(${factures.dateFacture}::timestamp, 'YYYY-MM')`;
-    const monthlyTotals = await db.select({
-      month: monthKey,
-      total: sql`COALESCE(SUM(${factures.totalTTC}), 0)`,
-    }).from(factures).where(and(
-      eq(factures.entrepriseId, eId),
-      gte(factures.dateFacture, period.start),
-      lte(factures.dateFacture, period.effectiveEnd),
-      inArray(factures.statut, SALES_STATUS_VALUES),
-    )).groupBy(monthKey);
-
-    res.json(buildMonthlySalesSeries(period.start, period.effectiveEnd, monthlyTotals));
+    res.json(await computeMonthlySales(eId, period));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -569,11 +653,7 @@ router.get('/depenses-categories', async (req, res) => {
     if (!eId) return res.status(400).json({ error: 'entrepriseId requis' });
     const period = await getDashboardPeriod(req, eId);
     const accounts = await getAccountedExpensesByAccount(eId, period);
-    res.json(accounts.map((account) => ({
-      categorie: `${account.numeroCompte} — ${account.nomCompte}`,
-      numeroCompte: account.numeroCompte,
-      montant: account.montant.toFixed(2),
-    })));
+    res.json(expenseCategoriesPayload(accounts));
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
   }

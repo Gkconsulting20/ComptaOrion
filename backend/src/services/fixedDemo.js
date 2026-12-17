@@ -62,10 +62,14 @@ async function assertFixedDemoExists(entrepriseId, userId) {
   if (!Number.isSafeInteger(eid) || eid <= 0 || !Number.isSafeInteger(uid) || uid <= 0) {
     throw new Error('Identifiants de la démo fixe invalides.');
   }
-  const [entreprise] = await db.select().from(entreprises).where(eq(entreprises.id, eid)).limit(1);
+  // Entreprise et utilisateur en parallèle : l’ouverture de la démo payait
+  // deux allers-retours Neon séquentiels (vitesse, 16 déc. 2026).
+  const [[entreprise], [user]] = await Promise.all([
+    db.select().from(entreprises).where(eq(entreprises.id, eid)).limit(1),
+    db.select().from(users).where(eq(users.id, uid)).limit(1),
+  ]);
   if (!entreprise) throw new Error(`Démo fixe introuvable : entreprise ${eid} absente.`);
   if (!entreprise.isDemo) throw new Error(`L'entreprise ${eid} n'est pas une démo : action refusée.`);
-  const [user] = await db.select().from(users).where(eq(users.id, uid)).limit(1);
   if (!user || user.entrepriseId !== eid) {
     throw new Error(`Utilisateur démo ${uid} introuvable pour l'entreprise ${eid}.`);
   }
