@@ -102,7 +102,7 @@ test('le guide distingue les possibilités fiscales des démarches officielles n
   const fiscalSection = guide.match(/<section id="impots">([\s\S]*?)<\/section>/)?.[1];
   assert.ok(fiscalSection, 'La section Impôts doit être présente');
   for (const expected of [
-    /Relevés TVA d’une période \(TVA collectée, TVA déductible, solde indicatif\) et brouillons de déclarations TVA/,
+    /Relevés TVA d’une période \(TVA collectée, TVA déductible, solde indicatif\) et déclarations TVA indicatives, non déposées/,
     /Consultation du résultat comptable avant retraitements fiscaux/,
     /il ne transmet aucune déclaration à l’OTR/,
     /ne calcule pas l’impôt dû/,

@@ -21,7 +21,7 @@ test('calcule les jours de période de façon inclusive', () => {
 test('calcule le solde client restant à une date donnée', () => {
   const invoices = [
     { id: 1, dateFacture: '2026-01-01', statut: 'envoyee', totalTTC: '100.00' },
-    { id: 2, dateFacture: '2026-02-01', statut: 'brouillon', totalTTC: '900.00' },
+    { id: 2, dateFacture: '2026-02-01', statut: 'annulee', totalTTC: '900.00' },
   ];
   const payments = [
     { factureId: 1, montant: '40.00', datePaiement: '2026-01-15' },

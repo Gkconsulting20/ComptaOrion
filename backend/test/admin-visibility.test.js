@@ -20,7 +20,7 @@ test('les modules avancés et les APIs globales sont réservés à l’administr
   assert.match(securityRoutes, /router\.put\('\/permissions\/:permissionId', authMiddleware, saasAdminOnly/);
 });
 
-test('le module fiscal crée des brouillons sans prétendre déposer ou payer', async () => {
+test('le module fiscal crée des déclarations indicatives sans prétendre déposer ou payer', async () => {
   const routes = await read('../src/routes/impots.js');
   const frontend = await read('../../frontend/src/modules/ImpotsModule.jsx');
   const app = await read('../../frontend/src/App.jsx');
@@ -41,7 +41,8 @@ test('le module fiscal crée des brouillons sans prétendre déposer ou payer', 
   assert.match(frontend, /ne calcule pas le bénéfice imposable ni l’impôt dû/);
   assert.match(app, /id: 'impots', label: 'Impôts'/);
   assert.doesNotMatch(app, /Impôts \(en préparation\)/i);
-  assert.doesNotMatch(frontend, /en préparation|préparation de brouillons|préparation disponible/i);
+  assert.doesNotMatch(frontend, /en préparation|préparation disponible/i);
+  assert.doesNotMatch(frontend, /Brouillon/);
   assert.match(demo, /SUIVI FISCAL/);
   assert.doesNotMatch(demo, /PRÉPARATION FISCALE/i);
   assert.doesNotMatch(frontend, /testerConnexion|declarerTVA/);

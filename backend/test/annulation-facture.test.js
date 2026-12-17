@@ -101,16 +101,14 @@ test('facture sans TVA : annulation sans ligne 443, toujours équilibrée', () =
   );
 });
 
-test('la route PUT annule une facture brouillon avec contrepassation, jamais une facture payée', async () => {
-  // Vérification de câblage (la logique comptable est testée ci-dessus,
-  // l’API complète exige une base) : la route importe le helper, refuse
-  // l’annulation d’une facture payée et restaure le statut si la
-  // contrepassation échoue.
+test('une facture enregistrée ne s’annule ni ne se supprime : correction par avoir (17 déc. 2026)', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(
     new URL('../src/routes/factures.js', import.meta.url), 'utf8',
   );
-  assert.match(source, /createEcritureAnnulationFactureVente/);
-  assert.match(source, /Une facture déjà payée ne peut pas être annulée directement/);
-  assert.match(source, /remet la facture en brouillon/);
+  // Création directement finalisée, jamais conservée en attente.
+  assert.match(source, /statut: 'envoyee'/);
+  assert.match(source, /fulfillSalesInvoice/);
+  assert.match(source, /Une facture enregistrée ne peut pas être annulée directement; créez un avoir/);
+  assert.match(source, /Une facture enregistrée ne peut pas être supprimée; passez par un avoir/);
 });

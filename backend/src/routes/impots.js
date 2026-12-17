@@ -468,7 +468,7 @@ router.post('/declarations/tva', async (req, res) => {
         table: 'declarations_fiscales',
         recordId: created.id,
         nouvelleValeur: created,
-        description: `Brouillon de déclaration TVA créé pour ${periode}`,
+        description: `Déclaration TVA indicative créée pour ${periode}`,
         executor: tx,
         required: true
       });
@@ -485,7 +485,7 @@ router.post('/declarations/tva', async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Brouillon TVA créé. Aucun dépôt ni paiement n’a été effectué.',
+      message: 'Déclaration TVA indicative enregistrée. Aucun dépôt ni paiement n’a été effectué.',
       data: draft.created
     });
   } catch (error) {
@@ -496,7 +496,7 @@ router.post('/declarations/tva', async (req, res) => {
     // jamais nommer l'erreur réelle (exercice 2026).
     return res.status(500).json({
       success: false,
-      message: 'Erreur lors de la création du brouillon TVA',
+      message: 'Erreur lors de l’enregistrement de la déclaration TVA indicative',
       error: error.message,
       ...(error.cause?.message ? { detail: error.cause.message } : {}),
     });
@@ -550,7 +550,7 @@ router.post('/declarations/:id/depot-manuel', async (req, res) => {
     if (result.status !== 200) {
       return res.status(result.status).json({
         success: false,
-        message: result.status === 404 ? 'Déclaration introuvable.' : 'Seul un brouillon TVA peut être marqué comme déposé.'
+        message: result.status === 404 ? 'Déclaration introuvable.' : 'Seule une déclaration TVA indicative peut être marquée comme déposée.'
       });
     }
 

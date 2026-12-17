@@ -1756,7 +1756,7 @@ export function GestionFournisseurs() {
   };
 
   const convertirEnFacture = async (commande) => {
-    if (!confirm('Convertir cette commande en facture ?')) return;
+    if (!confirm('Convertir cette commande en facture enregistrée ? La facture sera comptabilisée immédiatement.')) return;
     try {
       const fournisseur = commande.fournisseur;
       const totalHT = Number(commande.commande?.totalHT || 0);
@@ -1776,10 +1776,10 @@ export function GestionFournisseurs() {
           prixUnitaire: totalHT,
           remise: 0
         }],
-        notes: `Brouillon créé depuis la commande ${commande.commande?.numeroCommande || ''}; vérifier la facture fournisseur.`
+        notes: `Facture créée depuis la commande ${commande.commande?.numeroCommande || ''}.`
       };
       await api.post('/achats/factures', factureData);
-      alert('Brouillon de facture créé depuis la commande. Vérifiez les montants avant validation.');
+      alert('Facture enregistrée et comptabilisée depuis la commande.');
       loadAllData();
     } catch (error) {
       alert('Erreur: ' + error.message);
@@ -1980,7 +1980,7 @@ export function GestionFournisseurs() {
                 { key: 'totalHT', label: 'HT', render: value => `${Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                 { key: 'totalTVA', label: 'TVA', render: value => `${Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
                 { key: 'totalTTC', label: 'TTC', render: value => `${Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
-                { key: 'statut', label: 'Statut', render: value => value === 'brouillon' ? 'Brouillon — à vérifier' : value },
+                { key: 'statut', label: 'Statut', render: value => ({ validee: 'Validée', payee: 'Payée', annulee: 'Annulée' })[value] || 'En préparation — à finaliser' },
                 {
                   key: 'compteEcart',
                   label: 'Compte d’écart',
@@ -1993,40 +1993,10 @@ export function GestionFournisseurs() {
               actions={true}
               customActions={facture => (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                    {facture.statut === 'brouillon'
-                      && (!facture.hasStockPending || facture.ecritureComptableId)
-                      && (
-                      <Button
-                        size="small"
-                        variant="success"
-                        disabled={validatingInvoiceId === facture.id}
-                        onClick={() => handleConfirmSupplierInvoice(facture)}
-                      >
-                        {validatingInvoiceId === facture.id ? 'Confirmation…' : 'Confirmer la facture'}
-                      </Button>
-                    )}
-                    {facture.statut === 'brouillon' && facture.hasStockPending && !facture.ecritureComptableId && (
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        onClick={() => openInvoiceAccountModal(facture)}
-                      >
-                        Reprendre l’écriture
-                      </Button>
-                    )}
-                    {facture.statut === 'brouillon' && facture.ecritureComptableId && facture.compteEcartId && (
-                      <Button
-                        size="small"
-                        variant="secondary"
-                        onClick={() => openInvoiceAccountModal(facture)}
-                      >
-                        Modifier le compte
-                      </Button>
-                    )}
                   <Button
                     size="small"
                     variant="secondary"
-                    disabled={['brouillon', 'annulee'].includes(String(facture.statut).toLowerCase())}
+                    disabled={String(facture.statut).toLowerCase() === 'annulee'}
                     onClick={() => handleOpenSupplierAvoir(facture)}
                   >
                     ↩ Retour
@@ -2034,12 +2004,12 @@ export function GestionFournisseurs() {
                   <Button
                     size="small"
                     variant="secondary"
-                    disabled={['brouillon', 'annulee'].includes(String(facture.statut).toLowerCase())}
+                    disabled={String(facture.statut).toLowerCase() === 'annulee'}
                     onClick={() => handleOpenSupplierQualityCredit(facture)}
                   >
                     Avoir qualité
                   </Button>
-                  {Number(facture.soldeRestant || 0) > 0 && !['brouillon', 'annulee'].includes(String(facture.statut).toLowerCase()) && (
+                  {Number(facture.soldeRestant || 0) > 0 && String(facture.statut).toLowerCase() !== 'annulee' && (
                     <Button
                       size="small"
                       variant="success"
@@ -2348,7 +2318,7 @@ export function GestionFournisseurs() {
             </Modal>
           )}
           <p style={{ marginTop: 12, color: '#52606d', fontSize: 13 }}>
-            Les factures importées sont enregistrées en brouillon. Elles ne créent pas d’écriture comptable ni de mouvement de stock à ce stade.
+            Une facture enregistrée est comptabilisée immédiatement. Une facture non enregistrée n’est pas conservée.
           </p>
         </div>
       )}
@@ -2776,11 +2746,11 @@ export function GestionFournisseurs() {
                 onChange={(e) => setForm({...form, notes: e.target.value})} />
               <p style={{ color: '#52606d', fontSize: 13 }}>
                 Vérifiez les montants extraits. L’échéance est calculée automatiquement selon le délai du fournisseur.
-                La facture sera enregistrée comme brouillon, sans envoi de la photo ni écriture automatique.
+                À l’enregistrement, la facture sera comptabilisée immédiatement. La photo n’est ni envoyée ni conservée.
               </p>
               <div style={{ marginTop: '20px', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
                 <Button type="button" variant="secondary" onClick={closeModal}>Annuler</Button>
-                <Button type="submit" variant="success">Enregistrer le brouillon</Button>
+                <Button type="submit" variant="success">Enregistrer et comptabiliser</Button>
               </div>
             </>
           )}
@@ -2790,7 +2760,7 @@ export function GestionFournisseurs() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '15px' }}>
                 {(() => {
                   const fournisseursAvecFacturesImpayees = data.fournisseurs.filter(f => 
-                    data.factures.some(fact => fact.fournisseurId == f.id && !['brouillon', 'payee', 'annulee'].includes(fact.statut))
+                    data.factures.some(fact => fact.fournisseurId == f.id && !['payee', 'annulee'].includes(fact.statut))
                   );
                   return (
                     <FormField label="1️⃣ Sélectionner le Fournisseur (avec factures impayées)" name="fournisseurId" type="select" value={form.fournisseurId}
@@ -2810,7 +2780,7 @@ export function GestionFournisseurs() {
                       options={[
                         { value: '', label: fournisseursAvecFacturesImpayees.length > 0 ? '-- Choisir un fournisseur --' : '-- Aucun fournisseur avec facture impayée --' },
                         ...fournisseursAvecFacturesImpayees.map(f => {
-                          const facturesImpayees = data.factures.filter(fact => fact.fournisseurId == f.id && !['brouillon', 'payee', 'annulee'].includes(fact.statut));
+                          const facturesImpayees = data.factures.filter(fact => fact.fournisseurId == f.id && !['payee', 'annulee'].includes(fact.statut));
                           const montantTotal = facturesImpayees.reduce((sum, fact) => sum + parseFloat(fact.montantTotal || fact.montantHT || 0), 0);
                           return { 
                             value: f.id, 
@@ -2825,12 +2795,12 @@ export function GestionFournisseurs() {
                   <FormField label="2️⃣ Sélectionner la Facture à Payer" name="factureId" type="select" value={form.factureId}
                     onChange={(e) => {
                       const facture = data.factures
-                        .filter(f => f.fournisseurId == form.fournisseurId && !['brouillon', 'payee', 'annulee'].includes(f.statut))
+                        .filter(f => f.fournisseurId == form.fournisseurId && !['payee', 'annulee'].includes(f.statut))
                         .find(f => f.id === e.target.value);
                       setForm({...form, factureId: e.target.value, montant: facture?.montantTotal || facture?.montantHT || 0});
                     }}
                     options={data.factures
-                      .filter(f => f.fournisseurId == form.fournisseurId && !['brouillon', 'payee', 'annulee'].includes(f.statut))
+                      .filter(f => f.fournisseurId == form.fournisseurId && !['payee', 'annulee'].includes(f.statut))
                       .sort((a, b) => new Date(a.dateFacture) - new Date(b.dateFacture))
                       .map(f => ({ 
                         value: f.id, 
@@ -3084,7 +3054,7 @@ export function GestionFournisseurs() {
                             <td style={{ padding: '10px' }}>{item.numero}</td>
                             <td style={{ padding: '10px' }}>{item.fournisseur || '-'}</td>
                             <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#f57c00' }}>{Number(item.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
-                            <td style={{ padding: '10px', textAlign: 'center' }}>{item.statut || '-'}</td>
+                            <td style={{ padding: '10px', textAlign: 'center' }}>{({ validee: 'Validée', payee: 'Payée', annulee: 'Annulée' })[item.statut] || 'En préparation — à finaliser' || '-'}</td>
                           </>
                         ) : (
                           <>
@@ -3330,7 +3300,7 @@ function EtatsCompteFournisseurTab() {
 
     const printWindow = window.open('', '_blank');
     const entreprise = await fetchEntreprisePourImpression();
-    const printContent = '<!DOCTYPE html><html><head><title>État de Compte Fournisseur - ' + selectedFournisseur.raisonSociale + '</title><style>* { margin: 0; padding: 0; box-sizing: border-box; } body { font-family: "Segoe UI", Arial, sans-serif; padding: 30px; color: #333; } .header { text-align: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 3px solid #1976d2; } .header h1 { color: #1976d2; font-size: 24px; margin-bottom: 15px; } .fournisseur-info { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 20px; } .fournisseur-info h3 { margin-bottom: 10px; color: #1976d2; } .fournisseur-info p { margin: 5px 0; font-size: 13px; } .periode { color: #666; font-style: italic; margin-top: 10px; } .summary { display: flex; justify-content: space-between; margin-bottom: 30px; } .summary-box { flex: 1; padding: 15px; margin: 0 10px; border-radius: 8px; text-align: center; } .summary-box:first-child { margin-left: 0; } .summary-box:last-child { margin-right: 0; } .summary-box.facture { background: #e3f2fd; } .summary-box.paye { background: #e8f5e9; } .summary-box.solde { background: #fff3e0; } .summary-box .label { color: #666; font-size: 12px; margin-bottom: 5px; } .summary-box .value { font-size: 20px; font-weight: bold; } .summary-box.facture .value { color: #1976d2; } .summary-box.paye .value { color: #388e3c; } .summary-box.solde .value { color: #e65100; } .section { margin-bottom: 25px; } .section h3 { margin-bottom: 15px; color: #333; font-size: 16px; } table { width: 100%; border-collapse: collapse; } th { background: #f8f9fa; padding: 10px; text-align: left; border-bottom: 2px solid #dee2e6; font-size: 12px; } td { padding: 10px; border-bottom: 1px solid #dee2e6; font-size: 12px; } .text-right { text-align: right; } .text-center { text-align: center; } .amount { font-weight: bold; } .status { padding: 3px 8px; border-radius: 4px; font-size: 11px; } .status-payee { background: #d4edda; color: #155724; } .status-validee { background: #fff3cd; color: #856404; } .status-brouillon { background: #e2e3e5; color: #383d41; } .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #ddd; text-align: center; color: #666; font-size: 11px; } .no-data { color: #999; font-style: italic; padding: 20px; text-align: center; } @media print { body { padding: 15px; } }</style></head><body>' +
+    const printContent = '<!DOCTYPE html><html><head><title>État de Compte Fournisseur - ' + selectedFournisseur.raisonSociale + '</title><style>* { margin: 0; padding: 0; box-sizing: border-box; } body { font-family: "Segoe UI", Arial, sans-serif; padding: 30px; color: #333; } .header { text-align: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 3px solid #1976d2; } .header h1 { color: #1976d2; font-size: 24px; margin-bottom: 15px; } .fournisseur-info { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 20px; } .fournisseur-info h3 { margin-bottom: 10px; color: #1976d2; } .fournisseur-info p { margin: 5px 0; font-size: 13px; } .periode { color: #666; font-style: italic; margin-top: 10px; } .summary { display: flex; justify-content: space-between; margin-bottom: 30px; } .summary-box { flex: 1; padding: 15px; margin: 0 10px; border-radius: 8px; text-align: center; } .summary-box:first-child { margin-left: 0; } .summary-box:last-child { margin-right: 0; } .summary-box.facture { background: #e3f2fd; } .summary-box.paye { background: #e8f5e9; } .summary-box.solde { background: #fff3e0; } .summary-box .label { color: #666; font-size: 12px; margin-bottom: 5px; } .summary-box .value { font-size: 20px; font-weight: bold; } .summary-box.facture .value { color: #1976d2; } .summary-box.paye .value { color: #388e3c; } .summary-box.solde .value { color: #e65100; } .section { margin-bottom: 25px; } .section h3 { margin-bottom: 15px; color: #333; font-size: 16px; } table { width: 100%; border-collapse: collapse; } th { background: #f8f9fa; padding: 10px; text-align: left; border-bottom: 2px solid #dee2e6; font-size: 12px; } td { padding: 10px; border-bottom: 1px solid #dee2e6; font-size: 12px; } .text-right { text-align: right; } .text-center { text-align: center; } .amount { font-weight: bold; } .status { padding: 3px 8px; border-radius: 4px; font-size: 11px; } .status-payee { background: #d4edda; color: #155724; } .status-validee { background: #fff3cd; color: #856404; } .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #ddd; text-align: center; color: #666; font-size: 11px; } .no-data { color: #999; font-style: italic; padding: 20px; text-align: center; } @media print { body { padding: 15px; } }</style></head><body>' +
       entrepriseHeaderHtml(entreprise) +
       '<div class="header"><h1>ÉTAT DE COMPTE FOURNISSEUR</h1></div>' +
       '<div class="fournisseur-info"><h3>' + selectedFournisseur.raisonSociale + '</h3>' +

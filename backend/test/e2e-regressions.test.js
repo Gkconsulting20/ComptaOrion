@@ -17,12 +17,20 @@ test('les comptes d’escompte par défaut existent dans le plan SYSCOHADA (665/
   assert.equal(byKey.cash_discount_received, '765');
 });
 
-test('un paiement est refusé sur une facture brouillon ou annulée (client et fournisseur)', async () => {
+test('plus de facture conservée en attente : enregistrement = comptabilisation (17 déc. 2026)', async () => {
   const factures = await read('../src/routes/factures.js');
   const achats = await read('../src/routes/achats.js');
-  assert.match(factures, /factureData\.statut === 'brouillon'[\s\S]{0,200}Validez la facture avant/);
+  // Création client directement envoyée + stock/CMV ; fournisseur
+  // directement validée + écriture/stock/solde, même transaction.
+  assert.match(factures, /statut: 'envoyee'/);
+  assert.match(factures, /fulfillSalesInvoice\(tx/);
+  assert.match(achats, /statut: 'validee'/);
+  assert.match(achats, /validateSupplierInvoice\(tx/);
+  assert.doesNotMatch(factures, /statut: 'brouillon'/);
+  assert.doesNotMatch(achats, /'brouillon', \$\{effectiveDateFacture\}/);
+  // Paiement toujours refusé sur annulée ; ancienne facture en attente
+  // à finaliser d'abord.
   assert.match(factures, /factureData\.statut === 'annulee'/);
-  assert.match(achats, /factureData\.statut === 'brouillon'[\s\S]{0,200}Validez la facture fournisseur avant/);
   assert.match(achats, /factureData\.statut === 'annulee'/);
 });
 

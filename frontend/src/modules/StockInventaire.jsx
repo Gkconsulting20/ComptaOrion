@@ -1146,7 +1146,7 @@ export function StockInventaire() {
                 { key: 'statut', label: 'Statut', render: (val) => {
                   const statut = val || 'brouillon';
                   const colors = { brouillon: '#95a5a6', confirmee: '#3498db', preparee: '#f0ad4e', livree: '#27ae60', annulee: '#e74c3c' };
-                  const labels = { brouillon: 'Brouillon', confirmee: 'Confirmée', preparee: 'Réception partielle', livree: 'Réceptionnée', annulee: 'Annulée' };
+                  const labels = { brouillon: 'En préparation', confirmee: 'Confirmée', preparee: 'Réception partielle', livree: 'Réceptionnée', annulee: 'Annulée' };
                   return <span style={{ 
                     padding: '4px 8px', borderRadius: '4px', backgroundColor: colors[statut] || '#999',
                     color: 'white', fontSize: '11px'
@@ -1189,7 +1189,7 @@ export function StockInventaire() {
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }}>
             <div>
               <span style={{ background: '#e8f5e9', padding: '5px 10px', borderRadius: '4px', marginRight: '10px' }}>
-                Brouillon: {data.receptions.filter(r => r.statut === 'brouillon').length}
+                En préparation : {data.receptions.filter(r => r.statut === 'brouillon').length}
               </span>
               <span style={{ background: '#e3f2fd', padding: '5px 10px', borderRadius: '4px', marginRight: '10px' }}>
                 Validées: {data.receptions.filter(r => r.statut === 'validee').length}
@@ -1220,7 +1220,7 @@ export function StockInventaire() {
                     background: val === 'brouillon' ? '#fff3cd' : val === 'validee' ? '#d4edda' : val === 'facturee' ? '#cce5ff' : '#f8d7da',
                     color: val === 'brouillon' ? '#856404' : val === 'validee' ? '#155724' : val === 'facturee' ? '#004085' : '#721c24'
                   }}>
-                    {val === 'brouillon' ? 'Brouillon' : val === 'validee' ? 'Validée' : val === 'facturee' ? 'Facturée' : val}
+                    {val === 'brouillon' ? 'En préparation' : val === 'validee' ? 'Validée' : val === 'facturee' ? 'Facturée' : val}
                   </span>
                 )},
                 { key: 'actions', label: 'Actions', render: (_, row) => (

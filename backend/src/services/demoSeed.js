@@ -301,7 +301,7 @@ async function updateStockEntrepot(tx, entrepriseId, produitId, entrepotId, delt
 // ---------------------------------------------------------------------------
 
 async function createInvoice(tx, entrepriseId, userId, {
-  client, dateFacture, items, statut = 'brouillon', notes = null,
+  client, dateFacture, items, statut = 'envoyee', notes = null,
 }) {
   const totalHT = items.reduce((sum, item) =>
     sum + Number(item.quantite) * Number(item.prixUnitaire) * (1 - Number(item.remise || 0) / 100), 0);
@@ -320,9 +320,9 @@ async function createInvoice(tx, entrepriseId, userId, {
     prixUnitaire: fmt2(item.prixUnitaire), remise: fmt2(item.remise || 0),
     totalLigne: fmt2(Number(item.quantite) * Number(item.prixUnitaire) * (1 - Number(item.remise || 0) / 100)),
   })));
-  // Comme la route POST /api/factures : l'écriture de vente est passée dès la
-  // création, même en brouillon (une annulation la contre-passe ensuite).
-  // Et comme la route : le solde du client augmente du TTC.
+  // Comme la route POST /api/factures : facture enregistrée = comptabilisée
+  // immédiatement (17 déc. 2026), écriture de vente passée dès la création.
+  // Le solde du client augmente du TTC.
   const ecriture = await createEcritureFactureVente({
     entrepriseId, clientId: client.id, numeroFacture, dateFacture,
     clientNom: client.nom, totalHT, totalTVA, totalTTC, executor: tx,
@@ -335,7 +335,7 @@ async function createInvoice(tx, entrepriseId, userId, {
 }
 
 /**
- * Transition brouillon → envoyée : sortie de stock + CMUP (comme PUT /factures).
+ * Finalisation à l'enregistrement : sortie de stock + CMUP (comme POST /factures).
  * La vente part de l'entrepôt indiqué : le mouvement porte son entrepot_id
  * (lot du 4 déc. 2026) et le stock par entrepôt est décrémenté.
  */
@@ -496,7 +496,7 @@ async function createPurchaseInvoice(tx, entrepriseId, userId, {
   const numeroFacture = await nextFactureAchat(tx, entrepriseId, yearOf(dateFacture));
   const [facture] = await tx.insert(facturesAchat).values({
     entrepriseId, numeroFacture, numeroFactureFournisseur, fournisseurId: fournisseur.id,
-    commandeId, statut: 'brouillon', dateFacture,
+    commandeId, statut: 'validee', dateFacture,
     dateEcheance: addDays(dateFacture, fournisseur.delaiPaiement ?? 30),
     totalHT: fmt2(totalHT), totalTVA: fmt2(totalTVA), totalTTC: fmt2(totalTTC),
     montantPaye: '0', soldeRestant: fmt2(totalTTC), notes, userId,

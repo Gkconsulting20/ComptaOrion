@@ -397,7 +397,7 @@ async function periodTotals(tx, periode) {
 export async function validatePeriod(tx, entrepriseId, periodeId, userId = null) {
   const periode = await lockPeriod(tx, entrepriseId, periodeId);
   if (periode.statut !== 'brouillon') {
-    throw Object.assign(new Error('Seule une période en brouillon peut être validée.'), { status: 409 });
+    throw Object.assign(new Error('Seule une période en préparation peut être validée.'), { status: 409 });
   }
   const { bulletins, totaux } = await periodTotals(tx, periode);
   if (bulletins.length === 0) {

@@ -165,7 +165,7 @@ export function DashboardView() {
                   padding: '4px 8px', borderRadius: '4px', fontSize: '12px',
                   backgroundColor: item.statut === 'payee' ? '#d4edda' : item.statut === 'partielle' ? '#fff3cd' : '#f8d7da',
                   color: item.statut === 'payee' ? '#155724' : item.statut === 'partielle' ? '#856404' : '#721c24'
-                }}>{item.statut}</span>
+                }}>{({ envoyee: 'Envoyée', payee: 'Payée', partielle: 'Partiellement payée', retard: 'En retard', validee: 'Validée', annulee: 'Annulée' })[item.statut] || 'En préparation — à finaliser'}</span>
               </td>
             </tr>
           )
@@ -249,7 +249,7 @@ export function DashboardView() {
                   padding: '4px 8px', borderRadius: '4px', fontSize: '12px',
                   backgroundColor: item.statut === 'payee' ? '#d4edda' : item.statut === 'partielle' ? '#fff3cd' : '#f8d7da',
                   color: item.statut === 'payee' ? '#155724' : item.statut === 'partielle' ? '#856404' : '#721c24'
-                }}>{item.statut}</span>
+                }}>{({ envoyee: 'Envoyée', payee: 'Payée', partielle: 'Partiellement payée', retard: 'En retard', validee: 'Validée', annulee: 'Annulée' })[item.statut] || 'En préparation — à finaliser'}</span>
               </td>
             </tr>
           )

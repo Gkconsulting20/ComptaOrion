@@ -24,6 +24,83 @@ import { ajusterStockEntrepot, resolveEntrepotId } from '../services/stockMoveme
 const router = express.Router();
 
 /**
+ * Finalisation immédiate d'une facture client enregistrée (décision de
+ * Cap, 17 déc. 2026) : il n'existe plus d'état intermédiaire conservé.
+ * Dès l'enregistrement, le stock sort, le CMV est comptabilisé et la
+ * facture est payable et visible au relevé client, en cohérence avec
+ * l'écriture de vente déjà passée. Tout se fait dans la transaction de
+ * création : si le stock est insuffisant, rien n'est conservé.
+ * Sert aussi à la reprise des anciennes factures restées en attente.
+ */
+export async function fulfillSalesInvoice(tx, { entrepriseId, userId, facture, items }) {
+  let totalCMV = 0;
+  const stockItems = items
+    .filter((item) => item.produitId)
+    .sort((a, b) => Number(a.produitId) - Number(b.produitId));
+  for (const item of stockItems) {
+    const quantity = Number(item.quantite);
+    const [product] = await tx.select().from(produits).where(and(
+      eq(produits.id, item.produitId),
+      eq(produits.entrepriseId, entrepriseId)
+    )).for('update').limit(1);
+    if (!product) throw Object.assign(new Error(`Produit ${item.produitId} introuvable.`), { status: 409 });
+    if (Number(product.quantite || 0) + 0.001 < quantity) {
+      throw Object.assign(new Error(`Stock insuffisant pour le produit ${product.nom} : ${product.quantite || 0} disponible(s), ${quantity} demandé(s). Vente refusée, le stock ne peut pas devenir négatif.`), { status: 409 });
+    }
+    const costing = await consumeStockValuation(tx, {
+      entrepriseId,
+      produitId: item.produitId,
+      quantity,
+    });
+    if (costing.untrackedQuantity > 0.001) {
+      throw Object.assign(new Error(`Le CMV du stock restant de ${product.nom} ne peut pas être établi; vente annulée.`), { status: 409 });
+    }
+    totalCMV += costing.coutConsomme;
+    await tx.update(factureItems).set({
+      coutUnitaireCMV: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
+    }).where(and(
+      eq(factureItems.id, item.id),
+      eq(factureItems.entrepriseId, entrepriseId)
+    ));
+    const entrepotVenteId = await resolveEntrepotId(tx, entrepriseId, item.produitId);
+    await tx.insert(mouvementsStock).values({
+      entrepriseId,
+      produitId: item.produitId,
+      type: 'sortie',
+      quantite: quantity,
+      prixUnitaire: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
+      reference: `Facture ${facture.numeroFacture}`,
+      entrepotId: entrepotVenteId,
+      notes: `Vente client - Facture ${facture.numeroFacture}`,
+      userId: userId || null
+    });
+    await ajusterStockEntrepot(tx, {
+      entrepriseId,
+      produitId: item.produitId,
+      entrepotId: entrepotVenteId,
+      delta: -quantity,
+    });
+    await tx.update(produits).set({
+      quantite: sql`${produits.quantite} - ${quantity}`,
+      updatedAt: new Date()
+    }).where(and(
+      eq(produits.id, item.produitId),
+      eq(produits.entrepriseId, entrepriseId),
+      sql`${produits.quantite} >= ${quantity}`
+    ));
+  }
+  await createEcritureCoutVente({
+    entrepriseId,
+    numeroFacture: facture.numeroFacture,
+    dateFacture: facture.dateFacture,
+    montantCMV: totalCMV,
+    executor: tx,
+  });
+  return Number(totalCMV.toFixed(2));
+}
+
+
+/**
  * Génère le prochain numéro de facture
  * (cloisonné à l'entreprise : FACT-AAAA-{id entreprise}-NNNN ;
  * exporté pour la conversion devis→facture dans routes/devis.js)
@@ -246,7 +323,7 @@ router.post('/', async (req, res) => {
         entrepriseId: req.entrepriseId,
         numeroFacture,
         clientId: parseInt(clientId),
-        statut: 'brouillon',
+        statut: 'envoyee',
         dateFacture: effectiveDateFacture,
         dateEcheance: addDaysToIsoDate(effectiveDateFacture, ownedClient.delaiPaiement ?? 30),
         escomptePourcentage: String(ownedClient.escomptePourcentage || 0),
@@ -281,7 +358,7 @@ router.post('/', async (req, res) => {
       };
     });
 
-    await tx.insert(factureItems).values(factureItemsData);
+    const insertedItems = await tx.insert(factureItems).values(factureItemsData).returning();
 
     // Impact automatique sur COMPTABILITÉ - Journal des Ventes
     // Débit: Client (411) - Crédit: Ventes (701) + TVA (443)
@@ -300,17 +377,25 @@ router.post('/', async (req, res) => {
         executor: tx
       });
       if (!ecriture) throw new Error('Configurez le compte collectif client 4111/4112, les ventes et la TVA avant de facturer.');
+      // Enregistrement = finalisation : sortie de stock + CMV dans la
+      // même transaction. Un échec annule tout, rien n'est conservé.
+      const montantCMV = await fulfillSalesInvoice(tx, {
+        entrepriseId: req.entrepriseId,
+        userId: req.user.id,
+        facture: newFacture,
+        items: insertedItems,
+      });
       await logAudit({
         ...extractAuditInfo(req),
         action: 'CREATE',
         table: 'factures',
         recordId: newFacture.id,
-        nouvelleValeur: { facture: newFacture, items: factureItemsData, ecritureId: ecriture.id },
+        nouvelleValeur: { facture: newFacture, items: insertedItems, ecritureId: ecriture.id, montantCMV },
         description: `Facture créée: ${numeroFacture}`,
         executor: tx,
         required: true
       });
-      return newFacture;
+      return { ...newFacture, montantCMV };
     });
 
     res.status(201).json({
@@ -320,9 +405,9 @@ router.post('/', async (req, res) => {
     });
   } catch (error) {
     console.error('Erreur POST /api/factures:', error);
-    res.status(500).json({
+    res.status(error.status || 500).json({
       success: false,
-      message: 'Erreur lors de la création de la facture',
+      message: error.status ? error.message : 'Erreur lors de la création de la facture',
       error: error.message,
     });
   }
@@ -379,7 +464,9 @@ router.post('/:id/paiement', async (req, res) => {
       throw Object.assign(new Error('Facture non trouvée'), { status: 404 });
     }
     if (factureData.statut === 'brouillon') {
-      throw Object.assign(new Error('Validez la facture avant d’enregistrer un paiement : la sortie de stock et le coût des marchandises vendues sont déclenchés à la validation.'), { status: 400 });
+      // Ancienne facture d'avant le 17 déc. 2026 non encore reprise :
+      // elle doit d'abord être finalisée (stock + CMV) via PUT envoyee.
+      throw Object.assign(new Error('Cette ancienne facture doit d’abord être finalisée avant tout paiement.'), { status: 409 });
     }
     if (factureData.statut === 'annulee') {
       throw Object.assign(new Error('Facture annulée'), { status: 400 });
@@ -565,323 +652,101 @@ router.post('/:id/paiement', async (req, res) => {
 
 /**
  * PUT /api/factures/:id
- * Met à jour une facture
+ * Met à jour une facture enregistrée. Depuis le 17 déc. 2026, une
+ * facture enregistrée est définitive : ses lignes et sa date ne se
+ * modifient plus (avoir puis nouvelle facture), elle ne s'annule pas
+ * directement. Seuls les notes et l'échéance restent modifiables.
+ * Une ancienne facture restée en attente peut être finalisée ici
+ * (statut envoyee) : sortie de stock + CMV, comme à l'enregistrement.
  */
 router.put('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const {
-      statut,
-      dateFacture,
-      dateEcheance,
-      notes,
-      items,
-    } = req.body;
+    const { statut, dateFacture, dateEcheance, notes, items } = req.body;
 
-    // Vérifier que la facture existe
-    const [existingFacture] = await db
-      .select()
-      .from(factures)
-      .where(and(
-        eq(factures.id, parseInt(id)),
-        eq(factures.entrepriseId, req.entrepriseId)
-      ))
-      .limit(1);
-
-    if (!existingFacture) {
-      return res.status(404).json({
-        success: false,
-        message: 'Facture non trouvée',
-      });
-    }
-    if (
-      existingFacture.statut !== 'brouillon' &&
-      ['brouillon', 'annulee'].includes(statut)
-    ) {
-      return res.status(409).json({
-        success: false,
-        message: 'Une facture déjà validée ne peut pas être remise en brouillon ou annulée directement; créez un avoir pour conserver le stock et la comptabilité cohérents.',
-      });
-    }
-    // Une facture brouillon déjà (partiellement) payée ne peut pas être
-    // annulée directement : le paiement doit être remboursé via un avoir.
-    if (
-      statut === 'annulee' &&
-      existingFacture.statut === 'brouillon' &&
-      Number(existingFacture.montantPaye || 0) > 0
-    ) {
-      return res.status(409).json({
-        success: false,
-        message: 'Une facture déjà payée ne peut pas être annulée directement; créez un avoir pour rembourser le client.',
-      });
-    }
-    const existingItems = await db.select().from(factureItems)
-      .where(and(
-        eq(factureItems.factureId, parseInt(id)),
-        eq(factureItems.entrepriseId, req.entrepriseId)
-      ));
-    if (items !== undefined && existingFacture.statut !== 'brouillon') {
-      return res.status(409).json({
-        success: false,
-        message: 'Les lignes d’une facture validée ne peuvent pas être modifiées; créez un avoir puis une nouvelle facture.',
-      });
-    }
-
-    let updateData = {
-      updatedAt: new Date(),
-    };
-
-    if (statut !== undefined) updateData.statut = statut;
-    if (dateFacture !== undefined) updateData.dateFacture = dateFacture;
-    if (dateEcheance !== undefined) updateData.dateEcheance = dateEcheance;
-    if (notes !== undefined) updateData.notes = notes;
-
-    // Si les items sont fournis, recalculer les totaux
-    if (items && items.length > 0) {
-      const itemProductIds = [...new Set(items.filter(item => item.produitId).map(item => parseInt(item.produitId)))];
-      const ownedItemProducts = itemProductIds.length ? await db.select({ id: produits.id }).from(produits)
-        .where(and(inArray(produits.id, itemProductIds), eq(produits.entrepriseId, req.entrepriseId))) : [];
-      if (ownedItemProducts.length !== itemProductIds.length) {
-        return res.status(400).json({ success: false, message: 'Produit non trouvé ou non autorisé' });
+    const result = await db.transaction(async (tx) => {
+      const [existingFacture] = await tx
+        .select()
+        .from(factures)
+        .where(and(
+          eq(factures.id, parseInt(id)),
+          eq(factures.entrepriseId, req.entrepriseId)
+        ))
+        .for('update')
+        .limit(1);
+      if (!existingFacture) {
+        throw Object.assign(new Error('Facture non trouvée'), { status: 404 });
       }
-      // Supprimer les anciennes lignes
-      await db
-        .delete(factureItems)
-        .where(eq(factureItems.factureId, parseInt(id)));
+      if (statut === 'brouillon' || statut === 'annulee') {
+        throw Object.assign(new Error('Une facture enregistrée ne peut pas être annulée directement; créez un avoir pour conserver le stock et la comptabilité cohérents.'), { status: 409 });
+      }
+      if (items !== undefined) {
+        throw Object.assign(new Error('Les lignes d’une facture enregistrée ne peuvent pas être modifiées; créez un avoir puis une nouvelle facture.'), { status: 409 });
+      }
+      if (dateFacture !== undefined && String(dateFacture).slice(0, 10) !== String(existingFacture.dateFacture).slice(0, 10)) {
+        throw Object.assign(new Error('La date d’une facture enregistrée ne peut pas être modifiée; créez un avoir puis une nouvelle facture.'), { status: 409 });
+      }
 
-      // Calculer les nouveaux totaux
-      let totalHT = 0;
-      items.forEach(item => {
-        const totalLigne = parseFloat(item.quantite) * parseFloat(item.prixUnitaire);
-        const remise = parseFloat(item.remise || 0);
-        const totalApresRemise = totalLigne * (1 - remise / 100);
-        totalHT += totalApresRemise;
-      });
-
-      const [entreprise] = await db
-        .select({ tauxTva: sql`taux_tva` })
-        .from(sql`entreprises`)
-        .where(sql`id = ${req.entrepriseId}`);
-
-      const tauxTva = parseFloat(entreprise?.tauxTva || 18);
-      const totalTVA = totalHT * (tauxTva / 100);
-      const totalTTC = totalHT + totalTVA;
-
-      updateData.totalHT = totalHT.toFixed(2);
-      updateData.totalTVA = totalTVA.toFixed(2);
-      updateData.totalTTC = totalTTC.toFixed(2);
-      updateData.soldeRestant = (totalTTC - parseFloat(existingFacture.montantPaye)).toFixed(2);
-
-      // Créer les nouvelles lignes
-      const newItemsData = items.map(item => {
-        const totalLigne = parseFloat(item.quantite) * parseFloat(item.prixUnitaire);
-        const remise = parseFloat(item.remise || 0);
-        const totalApresRemise = totalLigne * (1 - remise / 100);
-
-        return {
+      const isLegacyFinalization = existingFacture.statut === 'brouillon' && statut === 'envoyee';
+      let montantCMV = null;
+      if (isLegacyFinalization) {
+        const legacyItems = await tx.select().from(factureItems).where(and(
+          eq(factureItems.factureId, parseInt(id)),
+          eq(factureItems.entrepriseId, req.entrepriseId)
+        ));
+        montantCMV = await fulfillSalesInvoice(tx, {
           entrepriseId: req.entrepriseId,
-          factureId: parseInt(id),
-          produitId: item.produitId || null,
-          description: item.description,
-          quantite: item.quantite,
-          prixUnitaire: item.prixUnitaire,
-          remise: item.remise || '0',
-          totalLigne: totalApresRemise.toFixed(2),
-        };
+          userId: req.user?.id || null,
+          facture: existingFacture,
+          items: legacyItems,
+        });
+      }
+
+      const updateData = { updatedAt: new Date() };
+      if (statut !== undefined) {
+        if (!['envoyee', 'retard'].includes(statut)) {
+          throw Object.assign(new Error('Statut de facture invalide.'), { status: 400 });
+        }
+        updateData.statut = statut;
+      }
+      if (dateEcheance !== undefined) updateData.dateEcheance = dateEcheance;
+      if (notes !== undefined) updateData.notes = notes;
+
+      const [updatedFacture] = await tx
+        .update(factures)
+        .set(updateData)
+        .where(and(
+          eq(factures.id, parseInt(id)),
+          eq(factures.entrepriseId, req.entrepriseId)
+        ))
+        .returning();
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'UPDATE',
+        table: 'factures',
+        recordId: parseInt(id),
+        ancienneValeur: { facture: existingFacture },
+        nouvelleValeur: { facture: updatedFacture, montantCMV },
+        description: isLegacyFinalization
+          ? `Ancienne facture finalisée: ${updatedFacture.numeroFacture}`
+          : `Facture modifiée: ${updatedFacture.numeroFacture}`,
+        executor: tx,
+        required: true
       });
-
-      await db.insert(factureItems).values(newItemsData);
-    }
-
-    // Mettre à jour la facture
-    const updateConditions = [
-      eq(factures.id, parseInt(id)),
-      eq(factures.entrepriseId, req.entrepriseId),
-    ];
-    const isFulfillmentTransition = statut && ['envoyee', 'payee'].includes(statut) && existingFacture.statut === 'brouillon';
-    if (isFulfillmentTransition) updateConditions.push(eq(factures.statut, 'brouillon'));
-
-    const [updatedFacture] = await db
-      .update(factures)
-      .set(updateData)
-      .where(and(...updateConditions))
-      .returning();
-    if (!updatedFacture) {
-      return res.status(409).json({ success: false, message: 'La facture a été modifiée par une autre requête; rechargez-la puis réessayez.' });
-    }
-
-    // *** INTÉGRATION STOCK AUTOMATIQUE ***
-    // Si le statut change vers 'envoyee' ou 'payee', générer mouvements SORTIE
-    let montantCMVFacture = null;
-    let ecritureAnnulation = null;
-    // Annulation d'une facture brouillon : la création avait déjà passé
-    // l'écriture de vente (D 411 / C 701 + C 443) ; on la contre-passe
-    // exactement (D 701 / D 443 / C 411) pour que 701, 443 et le solde
-    // client reviennent à leur valeur d'avant la facture. Sans cette
-    // écriture, le résultat et la TVA restaient surévalués (exercice
-    // 2026 : 701 +75 000, 443 +13 500, 4112 soldé 88 500).
-    // Une facture validée ne passe pas ici : l'annulation directe est
-    // refusée plus haut, il faut créer un avoir.
-    const isAnnulation = statut === 'annulee' && existingFacture.statut === 'brouillon';
-    // Une facture à 0 n'a pas d'écriture de vente à contre-passer.
-    if (isAnnulation && Number(existingFacture.totalTTC || 0) > 0) {
-      try {
-        const [clientAnnulation] = await db.select().from(clients).where(and(
-          eq(clients.id, existingFacture.clientId),
-          eq(clients.entrepriseId, req.entrepriseId)
-        )).limit(1);
-        ecritureAnnulation = await db.transaction(async (tx) => {
-          const entry = await createEcritureAnnulationFactureVente({
-            entrepriseId: req.entrepriseId,
-            clientId: existingFacture.clientId,
-            numeroFacture: existingFacture.numeroFacture,
-            dateFacture: existingFacture.dateFacture,
-            clientNom: clientAnnulation?.nom || '',
-            totalHT: Number(existingFacture.totalHT || 0),
-            totalTVA: Number(existingFacture.totalTVA || 0),
-            totalTTC: Number(existingFacture.totalTTC || 0),
-            executor: tx,
-          });
-          if (!entry) {
-            throw new Error('Configurez le compte collectif client 4111/4112, les ventes et la TVA avant d’annuler la facture.');
-          }
-          return entry;
-        });
-      } catch (annulationError) {
-        // La contrepassation a échoué : on remet la facture en brouillon
-        // plutôt que de la laisser annulée avec sa vente en comptabilité.
-        await db.update(factures).set({
-          statut: existingFacture.statut,
-          updatedAt: new Date(),
-        }).where(and(
-          eq(factures.id, parseInt(id)),
-          eq(factures.entrepriseId, req.entrepriseId)
-        ));
-        throw annulationError;
-      }
-    }
-    if (isFulfillmentTransition) {
-      const factureItemsList = await db.select().from(factureItems).where(and(
-        eq(factureItems.factureId, parseInt(id)),
-        eq(factureItems.entrepriseId, req.entrepriseId)
-      ));
-
-      try {
-        montantCMVFacture = await db.transaction(async (tx) => {
-          let totalCMV = 0;
-          const stockItems = factureItemsList
-            .filter((item) => item.produitId)
-            .sort((a, b) => Number(a.produitId) - Number(b.produitId));
-
-          for (const item of stockItems) {
-            const quantity = Number(item.quantite);
-            const [product] = await tx.select().from(produits).where(and(
-              eq(produits.id, item.produitId),
-              eq(produits.entrepriseId, req.entrepriseId)
-            )).for('update').limit(1);
-            if (!product) throw Object.assign(new Error(`Produit ${item.produitId} introuvable.`), { status: 409 });
-            if (Number(product.quantite || 0) + 0.001 < quantity) {
-              throw Object.assign(new Error(`Stock insuffisant pour le produit ${product.nom} : ${product.quantite || 0} disponible(s), ${quantity} demandé(s). Vente refusée, le stock ne peut pas devenir négatif.`), { status: 409 });
-            }
-
-            const costing = await consumeStockValuation(tx, {
-              entrepriseId: req.entrepriseId,
-              produitId: item.produitId,
-              quantity,
-            });
-            if (costing.untrackedQuantity > 0.001) {
-              throw Object.assign(new Error(`Le CMV du stock restant de ${product.nom} ne peut pas être établi; vente annulée.`), { status: 409 });
-            }
-            totalCMV += costing.coutConsomme;
-            await tx.update(factureItems).set({
-              coutUnitaireCMV: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
-            }).where(and(
-              eq(factureItems.id, item.id),
-              eq(factureItems.entrepriseId, req.entrepriseId)
-            ));
-
-            const entrepotVenteId = await resolveEntrepotId(tx, req.entrepriseId, item.produitId);
-            await tx.insert(mouvementsStock).values({
-              entrepriseId: req.entrepriseId,
-              produitId: item.produitId,
-              type: 'sortie',
-              quantite: quantity,
-              // Prix unitaire = coût unitaire CMV consommé (couches de
-              // valorisation), pas le prix de vente : le journal affiche le
-              // coût réel de la sortie de stock.
-              prixUnitaire: quantity > 0 ? (costing.coutConsomme / quantity).toFixed(4) : '0.0000',
-              reference: `Facture ${updatedFacture.numeroFacture}`,
-              entrepotId: entrepotVenteId,
-              notes: `Vente client - Facture ${updatedFacture.numeroFacture}`,
-              userId: req.user?.id || null
-            });
-            // Le stock par entrepôt suit la vente, sinon l'état des
-            // stocks garde la quantité d'avant vente.
-            await ajusterStockEntrepot(tx, {
-              entrepriseId: req.entrepriseId,
-              produitId: item.produitId,
-              entrepotId: entrepotVenteId,
-              delta: -quantity,
-            });
-            await tx.update(produits).set({
-              quantite: sql`${produits.quantite} - ${quantity}`,
-              updatedAt: new Date()
-            }).where(and(
-              eq(produits.id, item.produitId),
-              eq(produits.entrepriseId, req.entrepriseId),
-              sql`${produits.quantite} >= ${quantity}`
-            ));
-          }
-
-          await createEcritureCoutVente({
-            entrepriseId: req.entrepriseId,
-            numeroFacture: updatedFacture.numeroFacture,
-            dateFacture: updatedFacture.dateFacture,
-            montantCMV: totalCMV,
-            executor: tx,
-          });
-          return Number(totalCMV.toFixed(2));
-        });
-      } catch (stockError) {
-        await db.update(factures).set({
-          statut: existingFacture.statut,
-          updatedAt: new Date(),
-        }).where(and(
-          eq(factures.id, parseInt(id)),
-          eq(factures.entrepriseId, req.entrepriseId)
-        ));
-        throw stockError;
-      }
-    }
-
-    const updatedItems = await db.select().from(factureItems)
-      .where(and(
-        eq(factureItems.factureId, parseInt(id)),
-        eq(factureItems.entrepriseId, req.entrepriseId)
-      ));
-    await logAudit({
-      ...extractAuditInfo(req),
-      action: 'UPDATE',
-      table: 'factures',
-      recordId: parseInt(id),
-      ancienneValeur: { facture: existingFacture, items: existingItems },
-      nouvelleValeur: { facture: updatedFacture, items: updatedItems, montantCMV: montantCMVFacture, ecritureAnnulationId: ecritureAnnulation?.id || null },
-      description: `Facture modifiée: ${updatedFacture.numeroFacture}${ecritureAnnulation ? ` (annulation contre-passée, écriture ${ecritureAnnulation.id})` : ''}`,
-      required: false
+      return { updatedFacture, montantCMV };
     });
 
     res.json({
       success: true,
       message: 'Facture mise à jour avec succès',
-      data: updatedFacture,
-      ...(montantCMVFacture !== null ? { montantCMV: montantCMVFacture } : {}),
-      ...(ecritureAnnulation ? { ecritureAnnulation } : {}),
+      data: result.updatedFacture,
+      ...(result.montantCMV !== null ? { montantCMV: result.montantCMV } : {}),
     });
   } catch (error) {
     console.error('Erreur PUT /api/factures/:id:', error);
     res.status(error.status || 500).json({
       success: false,
-      message: 'Erreur lors de la mise à jour de la facture',
+      message: error.status ? error.message : 'Erreur lors de la mise à jour de la facture',
       error: error.message,
     });
   }
@@ -889,92 +754,14 @@ router.put('/:id', async (req, res) => {
 
 /**
  * DELETE /api/factures/:id
- * Supprime une facture
+ * Une facture enregistrée ne se supprime pas (17 déc. 2026) : elle est
+ * comptabilisée dès l'enregistrement. Correction par avoir.
  */
 router.delete('/:id', async (req, res) => {
-  try {
-    const { id } = req.params;
-    await db.transaction(async (tx) => {
-      const [existingFacture] = await tx.select().from(factures).where(and(
-        eq(factures.id, parseInt(id)),
-        eq(factures.entrepriseId, req.entrepriseId)
-      )).limit(1);
-      if (!existingFacture) {
-        throw Object.assign(new Error('Facture non trouvée'), { status: 404 });
-      }
-      if (existingFacture.statut !== 'brouillon') {
-        throw Object.assign(new Error('Une facture validée ne peut pas être supprimée; passez par un avoir ou une procédure d’annulation.'), { status: 409 });
-      }
-
-      const [paiement] = await tx.select().from(paiements).where(and(
-        eq(paiements.factureId, parseInt(id)),
-        eq(paiements.entrepriseId, req.entrepriseId)
-      )).limit(1);
-      if (paiement) {
-        throw Object.assign(new Error('Impossible de supprimer une facture qui a des paiements enregistrés'), { status: 400 });
-      }
-
-      const items = await tx.select().from(factureItems).where(and(
-        eq(factureItems.factureId, parseInt(id)),
-        eq(factureItems.entrepriseId, req.entrepriseId)
-      ));
-      // La création avait passé l'écriture de vente (D 411 / C 701 +
-      // C 443) : supprimer la facture sans la contre-passer laisserait
-      // la vente en comptabilité, comme l'annulation avant correction.
-      // Une facture à 0 n'a pas d'écriture à contre-passer.
-      if (Number(existingFacture.totalTTC || 0) > 0) {
-        const [clientSuppression] = await tx.select().from(clients).where(and(
-          eq(clients.id, existingFacture.clientId),
-          eq(clients.entrepriseId, req.entrepriseId)
-        )).limit(1);
-        const ecritureAnnulation = await createEcritureAnnulationFactureVente({
-          entrepriseId: req.entrepriseId,
-          clientId: existingFacture.clientId,
-          numeroFacture: existingFacture.numeroFacture,
-          dateFacture: existingFacture.dateFacture,
-          clientNom: clientSuppression?.nom || '',
-          totalHT: Number(existingFacture.totalHT || 0),
-          totalTVA: Number(existingFacture.totalTVA || 0),
-          totalTTC: Number(existingFacture.totalTTC || 0),
-          executor: tx,
-        });
-        if (!ecritureAnnulation) {
-          throw Object.assign(
-            new Error('Configurez le compte collectif client 4111/4112, les ventes et la TVA avant de supprimer la facture.'),
-            { status: 409 },
-          );
-        }
-      }
-      await logAudit({
-        ...extractAuditInfo(req),
-        action: 'DELETE',
-        table: 'factures',
-        recordId: parseInt(id),
-        ancienneValeur: { facture: existingFacture, items },
-        description: `Facture supprimée: ${existingFacture.numeroFacture}`,
-        executor: tx,
-        required: true
-      });
-
-      await tx.delete(factureItems).where(eq(factureItems.factureId, parseInt(id)));
-      await tx.delete(factures).where(and(
-        eq(factures.id, parseInt(id)),
-        eq(factures.entrepriseId, req.entrepriseId)
-      ));
-    });
-
-    res.json({
-      success: true,
-      message: 'Facture supprimée avec succès',
-    });
-  } catch (error) {
-    console.error('Erreur DELETE /api/factures/:id:', error);
-    res.status(error.status || 500).json({
-      success: false,
-      message: 'Erreur lors de la suppression de la facture',
-      error: error.message,
-    });
-  }
+  return res.status(409).json({
+    success: false,
+    message: 'Une facture enregistrée ne peut pas être supprimée; passez par un avoir.',
+  });
 });
 
 /**
@@ -1108,7 +895,7 @@ router.post('/:id/note-debit', async (req, res) => {
         eq(factures.id, factureId),
         eq(factures.entrepriseId, req.entrepriseId)
       )).for('update').limit(1);
-      if (!invoice || ['brouillon', 'annulee'].includes(String(invoice.statut).toLowerCase())) {
+      if (!invoice || String(invoice.statut).toLowerCase() === 'annulee') {
         throw Object.assign(new Error('Facture validée introuvable.'), { status: 404 });
       }
       const [client] = await tx.select().from(clients).where(and(
@@ -1310,7 +1097,7 @@ router.post('/:id/avoir', async (req, res) => {
         eq(factures.entrepriseId, req.entrepriseId)
       )).for('update').limit(1);
       if (!facture) throw Object.assign(new Error('Facture client introuvable.'), { status: 404 });
-      if (['brouillon', 'annulee'].includes(String(facture.statut).toLowerCase())) {
+      if (String(facture.statut).toLowerCase() === 'annulee') {
         throw Object.assign(new Error('Un avoir ne peut viser qu’une facture envoyée ou payée.'), { status: 409 });
       }
 

@@ -304,7 +304,7 @@ router.put('/factures/:id/compte-ecart', async (req, res) => {
         throw error;
       }
       if (invoice.statut !== 'brouillon' || !invoice.ecritureComptableId) {
-        const error = new Error('Le compte d’écart ne peut être modifié que sur une facture brouillon déjà comptabilisée.');
+        const error = new Error('Le compte d’écart ne peut être modifié que sur une ancienne facture déjà comptabilisée en attente de finalisation.');
         error.statusCode = 409;
         throw error;
       }
@@ -527,7 +527,7 @@ router.post('/factures', async (req, res) => {
         numeroFactureFournisseur: numeroExterne || null,
         fournisseurId: parseInt(fournisseurId),
         commandeId: commandeId ? parseInt(commandeId) : null,
-        statut: 'brouillon',
+        statut: 'validee',
         dateFacture: effectiveDateFacture,
         dateEcheance: addDaysToIsoDate(effectiveDateFacture, fournisseur.delaiPaiement ?? 30),
         escomptePourcentage: String(fournisseur.escomptePourcentage || 0),
@@ -559,17 +559,32 @@ router.post('/factures', async (req, res) => {
         };
       });
       const inserted = await tx.insert(factureAchatItems).values(itemsToInsert).returning();
+      // Enregistrement = comptabilisation immédiate (17 déc. 2026) :
+      // écriture, stock et solde fournisseur dans la même transaction.
+      // Un échec annule tout, rien n'est conservé.
+      const { automaticCosting } = await getPlanCapabilities(tx, req.entrepriseId, { cache: false });
+      const validation = await validateSupplierInvoice(tx, {
+        entrepriseId: req.entrepriseId,
+        userId: req.user.id,
+        factureId: created.id,
+        automaticCosting,
+        auditInfo: extractAuditInfo(req),
+        justCreated: true,
+      });
+      if (validation.status !== 200) {
+        throw Object.assign(new Error(validation.error || 'Enregistrement de la facture impossible.'), { status: validation.status || 409 });
+      }
       await logAudit({
         ...extractAuditInfo(req),
         action: 'CREATE',
         table: 'factures_achat',
         recordId: created.id,
-        nouvelleValeur: { facture: created, items: inserted },
+        nouvelleValeur: { facture: validation.updated, items: inserted, accountingEntry: validation.accountingEntry },
         description: `Facture fournisseur créée: ${created.numeroFacture}`,
         executor: tx,
         required: true
       });
-      return { newFacture: created, insertedItems: inserted };
+      return { newFacture: validation.updated, insertedItems: inserted };
     });
 
     return res.status(201).json({
@@ -582,322 +597,336 @@ router.post('/factures', async (req, res) => {
     });
   } catch (error) {
     console.error('Erreur lors de la création de la facture:', error);
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: 'Erreur lors de la création de la facture',
+      message: error.status ? error.message : 'Erreur lors de la création de la facture',
       error: error.message
     });
   }
 });
 
-// PUT /api/achats/factures/:id/valider - Valider une facture fournisseur
+/**
+ * Finalisation d'une facture fournisseur (décision de Cap, 17 déc.
+ * 2026) : plus d'état intermédiaire conservé. À l'enregistrement, la
+ * facture est immédiatement comptabilisée (écriture, stock, solde
+ * fournisseur) dans la même transaction ; un échec annule tout.
+ * Sert aussi à la reprise des anciennes factures restées en attente
+ * via PUT /factures/:id/valider.
+ */
+export async function validateSupplierInvoice(tx, { entrepriseId, userId, factureId, automaticCosting, auditInfo, justCreated = false }) {
+  const [facture] = await tx.select().from(facturesAchat).where(and(
+    eq(facturesAchat.id, factureId),
+    eq(facturesAchat.entrepriseId, entrepriseId)
+  )).for('update').limit(1);
+  if (!facture) return { status: 404, error: 'Facture non trouvée' };
+  if (facture.statut !== 'brouillon' && !justCreated) {
+    return { status: 400, error: 'Cette facture est déjà enregistrée.' };
+  }
+
+  const [fournisseur] = await tx.select().from(fournisseurs).where(and(
+    eq(fournisseurs.id, facture.fournisseurId),
+    eq(fournisseurs.entrepriseId, entrepriseId)
+  )).for('update').limit(1);
+  if (!fournisseur) return { status: 409, error: 'Fournisseur de la facture introuvable.' };
+
+  const factureItems = await tx.select().from(factureAchatItems).where(and(
+    eq(factureAchatItems.factureId, facture.id),
+    eq(factureAchatItems.entrepriseId, entrepriseId)
+  ));
+  const linkedReceiptsResult = await tx.execute(sql`
+    SELECT id
+    FROM bons_reception
+    WHERE entreprise_id = ${entrepriseId}
+      AND facture_achat_id = ${facture.id}
+    LIMIT 1
+  `);
+  const isReceiptMatchedInvoice = (linkedReceiptsResult.rows || []).length > 0;
+  if (isReceiptMatchedInvoice && !facture.ecritureComptableId) {
+    throw Object.assign(
+      new Error('La facture rapprochée doit d’abord avoir son écriture comptable. Utilisez « Reprendre l’écriture ».'),
+      { status: 409 },
+    );
+  }
+  const stockItems = factureItems.filter((item) => Number(item.produitId) > 0);
+  const logisticsItems = factureItems.filter((item) =>
+    !item.produitId && /frais|transport|douane|manutention|assurance|logistique/i.test(item.description || '')
+  );
+  const directLogisticsTotal = logisticsItems.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.totalLigne) || 0),
+    0
+  );
+  const weightProducts = stockItems.length
+    ? await tx.select({
+      id: produits.id,
+      uniteMesure: produits.uniteMesure,
+      poidsParUnite: produits.poidsParUnite,
+      unitePoids: produits.unitePoids,
+    }).from(produits).where(and(
+      eq(produits.entrepriseId, entrepriseId),
+      inArray(produits.id, stockItems.map((item) => item.produitId))
+    ))
+    : [];
+  const weightsByProduct = new Map(weightProducts.map((product) => [product.id, product]));
+  const directLogisticsAllocation = automaticCosting
+    ? allocateLogisticsByWeight(
+      stockItems.map((item) => ({
+        ...item,
+        uniteMesure: weightsByProduct.get(item.produitId)?.uniteMesure,
+        poidsParUnite: weightsByProduct.get(item.produitId)?.poidsParUnite,
+        unitePoids: weightsByProduct.get(item.produitId)?.unitePoids,
+      })),
+      directLogisticsTotal
+    )
+    : { allocations: stockItems.map(() => 0), unallocated: directLogisticsTotal, totalWeightKg: 0, missingWeightIndexes: [] };
+  const logisticsByItemId = new Map(stockItems.map((item, index) => [
+    item.id,
+    directLogisticsAllocation.allocations[index] || 0,
+  ]));
+  const montantStockDirect = stockItems.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.totalLigne) || 0) + (logisticsByItemId.get(item.id) || 0),
+    0
+  );
+  let [updated] = await tx.update(facturesAchat).set({
+    statut: 'validee',
+    updatedAt: new Date()
+  }).where(and(
+    eq(facturesAchat.id, facture.id),
+    eq(facturesAchat.entrepriseId, entrepriseId)
+  )).returning();
+  await tx.update(fournisseurs).set({
+    soldeDu: sql`${fournisseurs.soldeDu} + ${updated.totalTTC}`,
+    updatedAt: new Date()
+  }).where(and(
+    eq(fournisseurs.id, fournisseur.id),
+    eq(fournisseurs.entrepriseId, entrepriseId)
+  ));
+
+  // Lot du 4 déc. 2026 : une entrée de stock est toujours adossée à un
+  // bon de réception. Quand la facture n'est rapprochée d'aucune
+  // réception, on crée le bon ici (statut « facturee » : déjà facturé,
+  // il n'apparaît donc pas dans le rapport du stock non facturé) pour
+  // que le mouvement référence son numéro, pas celui de la facture
+  // fournisseur. Sans entrepôt dans l'entreprise, le bon et le
+  // mouvement restent sans entrepôt (colonne nullable).
+  let receptionId = null;
+  let receptionNumero = null;
+  let receptionEntrepotId = null;
+  if (!isReceiptMatchedInvoice) {
+    const [firstEntrepot] = await tx.select({ id: entrepots.id }).from(entrepots)
+      .where(eq(entrepots.entrepriseId, entrepriseId))
+      .orderBy(entrepots.id)
+      .limit(1);
+    receptionEntrepotId = firstEntrepot ? firstEntrepot.id : null;
+    const [reception] = await tx.insert(bonsReception).values({
+      entrepriseId: entrepriseId,
+      fournisseurId: fournisseur.id,
+      dateReception: facture.dateFacture || new Date().toISOString().slice(0, 10),
+      statut: 'facturee',
+      entrepotId: receptionEntrepotId,
+      factureAchatId: facture.id,
+      totalHT: updated.totalHT,
+      notes: `Réception créée à la validation de la facture ${updated.numeroFacture}`,
+      userId: userId,
+    }).returning();
+    receptionId = reception.id;
+    receptionNumero = `BR-${new Date(facture.dateFacture || Date.now()).getFullYear()}-${String(reception.id).padStart(6, '0')}`;
+    await tx.update(bonsReception).set({ numero: receptionNumero }).where(eq(bonsReception.id, reception.id));
+  }
+
+  const movements = [];
+  if (!isReceiptMatchedInvoice) {
+    for (const item of factureItems) {
+      if (!item.produitId) continue;
+      const [product] = await tx.select().from(produits).where(and(
+        eq(produits.id, item.produitId),
+        eq(produits.entrepriseId, entrepriseId)
+      )).for('update').limit(1);
+      if (!product) throw Object.assign(new Error(`Produit ${item.produitId} introuvable ou non autorisé.`), { status: 409 });
+      await ensureOpeningValuationLayer(tx, {
+        entrepriseId: entrepriseId,
+        produitId: product.id,
+        productSnapshot: product,
+      });
+      const [movement] = await tx.insert(mouvementsStock).values({
+        entrepriseId: entrepriseId,
+        produitId: product.id,
+        type: 'entree',
+        quantite: item.quantite,
+        prixUnitaire: item.prixUnitaire,
+        reference: receptionNumero || `Facture ${updated.numeroFacture}`,
+        entrepotId: receptionEntrepotId,
+        notes: receptionNumero
+          ? `Réception ${receptionNumero} — facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`
+          : `Réception depuis facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`,
+        userId: userId
+      }).returning();
+      movements.push(movement);
+      if (receptionId) {
+        await tx.insert(lignesReception).values({
+          entrepriseId: entrepriseId,
+          bonReceptionId: receptionId,
+          produitId: product.id,
+          quantiteCommandee: item.quantite,
+          quantiteRecue: item.quantite,
+          quantiteSaisie: item.quantite,
+          uniteSaisie: product.uniteMesure || 'pièce',
+          prixUnitaireEstime: item.prixUnitaire,
+          prixUnitaireSaisi: item.prixUnitaire,
+          mouvementStockId: movement.id,
+        });
+      }
+      const itemCost = Math.max(0, Number(item.totalLigne) || Number(item.quantite) * Number(item.prixUnitaire));
+      const landedCost = itemCost + (logisticsByItemId.get(item.id) || 0);
+      if (automaticCosting) {
+        await createStockValuationLayer(tx, {
+          entrepriseId: entrepriseId,
+          produitId: product.id,
+          mouvementId: movement.id,
+          quantity: item.quantite,
+          totalCost: landedCost,
+          unitCost: Number(item.quantite) > 0 ? landedCost / Number(item.quantite) : Number(item.prixUnitaire),
+          productSnapshot: product,
+          ensureOpening: false,
+        });
+      }
+      await tx.update(factureAchatItems).set({
+        ...(automaticCosting
+          ? { coutUnitaireFinal: Number(item.quantite) > 0 ? (landedCost / Number(item.quantite)).toFixed(4) : '0.0000' }
+          : {}),
+        mouvementStockId: movement.id,
+      }).where(and(
+        eq(factureAchatItems.id, item.id),
+        eq(factureAchatItems.entrepriseId, entrepriseId)
+      ));
+      await tx.update(produits).set({
+        quantite: sql`${produits.quantite} + ${item.quantite}`,
+        updatedAt: new Date()
+      }).where(and(
+        eq(produits.id, product.id),
+        eq(produits.entrepriseId, entrepriseId)
+      ));
+    }
+  }
+
+  let accountingEntry = null;
+  try {
+    if (facture.ecritureComptableId) {
+      const [existingEntry] = await tx.select().from(ecritures).where(and(
+        eq(ecritures.id, facture.ecritureComptableId),
+        eq(ecritures.entrepriseId, entrepriseId),
+      )).for('update').limit(1);
+      if (!existingEntry) {
+        throw Object.assign(new Error('L’écriture comptable liée à cette facture est introuvable.'), { status: 409 });
+      }
+      const entryLines = await tx.select().from(lignesEcritures).where(and(
+        eq(lignesEcritures.ecritureId, existingEntry.id),
+        eq(lignesEcritures.entrepriseId, entrepriseId),
+      ));
+      const debitCentimes = entryLines.reduce((sum, line) => sum + Math.round(Number(line.debit || 0) * 100), 0);
+      const creditCentimes = entryLines.reduce((sum, line) => sum + Math.round(Number(line.credit || 0) * 100), 0);
+      if (entryLines.length < 2 || debitCentimes !== creditCentimes) {
+        throw Object.assign(new Error('L’écriture comptable liée à cette facture est déséquilibrée et ne peut pas être validée.'), { status: 409 });
+      }
+      if (!existingEntry.valide) {
+        const [validatedEntry] = await tx.update(ecritures).set({
+          valide: true,
+          updatedAt: new Date(),
+        }).where(and(
+          eq(ecritures.id, existingEntry.id),
+          eq(ecritures.entrepriseId, entrepriseId),
+        )).returning();
+        await logAudit({
+          ...auditInfo,
+          action: 'UPDATE',
+          table: 'ecritures',
+          recordId: existingEntry.id,
+          ancienneValeur: { ecriture: existingEntry, lignes: entryLines },
+          nouvelleValeur: { ecriture: validatedEntry, lignes: entryLines, totalDebit: debitCentimes / 100, totalCredit: creditCentimes / 100 },
+          description: `Écriture fournisseur validée avec la facture ${updated.numeroFacture}`,
+          executor: tx,
+          required: true,
+        });
+        accountingEntry = validatedEntry;
+      } else {
+        accountingEntry = existingEntry;
+      }
+    } else {
+      accountingEntry = await createEcritureFactureAchat({
+        entrepriseId: entrepriseId,
+        numeroFacture: updated.numeroFacture,
+        dateFacture: updated.dateFacture,
+        fournisseurNom: fournisseur.raisonSociale || fournisseur.nom || 'Fournisseur',
+        totalHT: updated.totalHT,
+        totalTVA: updated.totalTVA,
+        totalTTC: updated.totalTTC,
+        montantStockDirect,
+        valide: true,
+        executor: tx
+      });
+      if (!accountingEntry) {
+        throw Object.assign(new Error('Écriture comptable de la facture fournisseur impossible.'), { status: 409 });
+      }
+      [updated] = await tx.update(facturesAchat).set({
+        ecritureComptableId: accountingEntry.id,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(facturesAchat.id, updated.id),
+        eq(facturesAchat.entrepriseId, entrepriseId),
+      )).returning();
+    }
+  } catch (accountingError) {
+    console.error('Erreur création de l’écriture de facture fournisseur:', accountingError.message);
+    throw accountingError;
+  }
+  if (!accountingEntry) throw Object.assign(new Error('Écriture comptable de la facture fournisseur impossible.'), { status: 409 });
+
+  await logAudit({
+    ...auditInfo,
+    action: 'UPDATE',
+    table: 'factures_achat',
+    recordId: updated.id,
+    ancienneValeur: facture,
+    nouvelleValeur: { facture: updated, items: factureItems, mouvementsStock: movements, accountingEntry },
+    description: `Facture fournisseur validée: ${updated.numeroFacture}`,
+    executor: tx,
+    required: true
+  });
+  return {
+    status: 200,
+    updated,
+    accountingEntry,
+    isReceiptMatchedInvoice,
+    movementsCount: movements.length,
+    montantStockDirect,
+    fraisLogistiquesAlloues: directLogisticsAllocation.allocations.reduce((sum, amount) => sum + amount, 0),
+    fraisLogistiquesNonAlloues: directLogisticsAllocation.unallocated,
+    poidsTotalKg: directLogisticsAllocation.totalWeightKg,
+  };
+}
+
+// PUT /api/achats/factures/:id/valider - Reprise d'une ancienne facture fournisseur
 router.put('/factures/:id/valider', async (req, res) => {
   try {
     const { id } = req.params;
     const { automaticCosting } = await getPlanCapabilities(db, req.entrepriseId, { cache: false });
-    const result = await db.transaction(async (tx) => {
-      const [facture] = await tx.select().from(facturesAchat).where(and(
-        eq(facturesAchat.id, parseInt(id)),
-        eq(facturesAchat.entrepriseId, req.entrepriseId)
-      )).for('update').limit(1);
-      if (!facture) return { status: 404, error: 'Facture non trouvée' };
-      if (facture.statut !== 'brouillon') {
-        return { status: 400, error: 'Seules les factures en brouillon peuvent être validées' };
-      }
-
-      const [fournisseur] = await tx.select().from(fournisseurs).where(and(
-        eq(fournisseurs.id, facture.fournisseurId),
-        eq(fournisseurs.entrepriseId, req.entrepriseId)
-      )).for('update').limit(1);
-      if (!fournisseur) return { status: 409, error: 'Fournisseur de la facture introuvable.' };
-
-      const factureItems = await tx.select().from(factureAchatItems).where(and(
-        eq(factureAchatItems.factureId, facture.id),
-        eq(factureAchatItems.entrepriseId, req.entrepriseId)
-      ));
-      const linkedReceiptsResult = await tx.execute(sql`
-        SELECT id
-        FROM bons_reception
-        WHERE entreprise_id = ${req.entrepriseId}
-          AND facture_achat_id = ${facture.id}
-        LIMIT 1
-      `);
-      const isReceiptMatchedInvoice = (linkedReceiptsResult.rows || []).length > 0;
-      if (isReceiptMatchedInvoice && !facture.ecritureComptableId) {
-        throw Object.assign(
-          new Error('La facture rapprochée doit d’abord avoir son écriture comptable. Utilisez « Reprendre l’écriture ».'),
-          { status: 409 },
-        );
-      }
-      const stockItems = factureItems.filter((item) => Number(item.produitId) > 0);
-      const logisticsItems = factureItems.filter((item) =>
-        !item.produitId && /frais|transport|douane|manutention|assurance|logistique/i.test(item.description || '')
-      );
-      const directLogisticsTotal = logisticsItems.reduce(
-        (sum, item) => sum + Math.max(0, Number(item.totalLigne) || 0),
-        0
-      );
-      const weightProducts = stockItems.length
-        ? await tx.select({
-          id: produits.id,
-          uniteMesure: produits.uniteMesure,
-          poidsParUnite: produits.poidsParUnite,
-          unitePoids: produits.unitePoids,
-        }).from(produits).where(and(
-          eq(produits.entrepriseId, req.entrepriseId),
-          inArray(produits.id, stockItems.map((item) => item.produitId))
-        ))
-        : [];
-      const weightsByProduct = new Map(weightProducts.map((product) => [product.id, product]));
-      const directLogisticsAllocation = automaticCosting
-        ? allocateLogisticsByWeight(
-          stockItems.map((item) => ({
-            ...item,
-            uniteMesure: weightsByProduct.get(item.produitId)?.uniteMesure,
-            poidsParUnite: weightsByProduct.get(item.produitId)?.poidsParUnite,
-            unitePoids: weightsByProduct.get(item.produitId)?.unitePoids,
-          })),
-          directLogisticsTotal
-        )
-        : { allocations: stockItems.map(() => 0), unallocated: directLogisticsTotal, totalWeightKg: 0, missingWeightIndexes: [] };
-      const logisticsByItemId = new Map(stockItems.map((item, index) => [
-        item.id,
-        directLogisticsAllocation.allocations[index] || 0,
-      ]));
-      const montantStockDirect = stockItems.reduce(
-        (sum, item) => sum + Math.max(0, Number(item.totalLigne) || 0) + (logisticsByItemId.get(item.id) || 0),
-        0
-      );
-      let [updated] = await tx.update(facturesAchat).set({
-        statut: 'validee',
-        updatedAt: new Date()
-      }).where(and(
-        eq(facturesAchat.id, facture.id),
-        eq(facturesAchat.entrepriseId, req.entrepriseId)
-      )).returning();
-      await tx.update(fournisseurs).set({
-        soldeDu: sql`${fournisseurs.soldeDu} + ${updated.totalTTC}`,
-        updatedAt: new Date()
-      }).where(and(
-        eq(fournisseurs.id, fournisseur.id),
-        eq(fournisseurs.entrepriseId, req.entrepriseId)
-      ));
-
-      // Lot du 4 déc. 2026 : une entrée de stock est toujours adossée à un
-      // bon de réception. Quand la facture n'est rapprochée d'aucune
-      // réception, on crée le bon ici (statut « facturee » : déjà facturé,
-      // il n'apparaît donc pas dans le rapport du stock non facturé) pour
-      // que le mouvement référence son numéro, pas celui de la facture
-      // fournisseur. Sans entrepôt dans l'entreprise, le bon et le
-      // mouvement restent sans entrepôt (colonne nullable).
-      let receptionId = null;
-      let receptionNumero = null;
-      let receptionEntrepotId = null;
-      if (!isReceiptMatchedInvoice) {
-        const [firstEntrepot] = await tx.select({ id: entrepots.id }).from(entrepots)
-          .where(eq(entrepots.entrepriseId, req.entrepriseId))
-          .orderBy(entrepots.id)
-          .limit(1);
-        receptionEntrepotId = firstEntrepot ? firstEntrepot.id : null;
-        const [reception] = await tx.insert(bonsReception).values({
-          entrepriseId: req.entrepriseId,
-          fournisseurId: fournisseur.id,
-          dateReception: facture.dateFacture || new Date().toISOString().slice(0, 10),
-          statut: 'facturee',
-          entrepotId: receptionEntrepotId,
-          factureAchatId: facture.id,
-          totalHT: updated.totalHT,
-          notes: `Réception créée à la validation de la facture ${updated.numeroFacture}`,
-          userId: req.user.id,
-        }).returning();
-        receptionId = reception.id;
-        receptionNumero = `BR-${new Date(facture.dateFacture || Date.now()).getFullYear()}-${String(reception.id).padStart(6, '0')}`;
-        await tx.update(bonsReception).set({ numero: receptionNumero }).where(eq(bonsReception.id, reception.id));
-      }
-
-      const movements = [];
-      if (!isReceiptMatchedInvoice) {
-        for (const item of factureItems) {
-          if (!item.produitId) continue;
-          const [product] = await tx.select().from(produits).where(and(
-            eq(produits.id, item.produitId),
-            eq(produits.entrepriseId, req.entrepriseId)
-          )).for('update').limit(1);
-          if (!product) throw Object.assign(new Error(`Produit ${item.produitId} introuvable ou non autorisé.`), { status: 409 });
-          await ensureOpeningValuationLayer(tx, {
-            entrepriseId: req.entrepriseId,
-            produitId: product.id,
-            productSnapshot: product,
-          });
-          const [movement] = await tx.insert(mouvementsStock).values({
-            entrepriseId: req.entrepriseId,
-            produitId: product.id,
-            type: 'entree',
-            quantite: item.quantite,
-            prixUnitaire: item.prixUnitaire,
-            reference: receptionNumero || `Facture ${updated.numeroFacture}`,
-            entrepotId: receptionEntrepotId,
-            notes: receptionNumero
-              ? `Réception ${receptionNumero} — facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`
-              : `Réception depuis facture fournisseur ${updated.numeroFactureFournisseur || updated.numeroFacture}`,
-            userId: req.user.id
-          }).returning();
-          movements.push(movement);
-          if (receptionId) {
-            await tx.insert(lignesReception).values({
-              entrepriseId: req.entrepriseId,
-              bonReceptionId: receptionId,
-              produitId: product.id,
-              quantiteCommandee: item.quantite,
-              quantiteRecue: item.quantite,
-              quantiteSaisie: item.quantite,
-              uniteSaisie: product.uniteMesure || 'pièce',
-              prixUnitaireEstime: item.prixUnitaire,
-              prixUnitaireSaisi: item.prixUnitaire,
-              mouvementStockId: movement.id,
-            });
-          }
-          const itemCost = Math.max(0, Number(item.totalLigne) || Number(item.quantite) * Number(item.prixUnitaire));
-          const landedCost = itemCost + (logisticsByItemId.get(item.id) || 0);
-          if (automaticCosting) {
-            await createStockValuationLayer(tx, {
-              entrepriseId: req.entrepriseId,
-              produitId: product.id,
-              mouvementId: movement.id,
-              quantity: item.quantite,
-              totalCost: landedCost,
-              unitCost: Number(item.quantite) > 0 ? landedCost / Number(item.quantite) : Number(item.prixUnitaire),
-              productSnapshot: product,
-              ensureOpening: false,
-            });
-          }
-          await tx.update(factureAchatItems).set({
-            ...(automaticCosting
-              ? { coutUnitaireFinal: Number(item.quantite) > 0 ? (landedCost / Number(item.quantite)).toFixed(4) : '0.0000' }
-              : {}),
-            mouvementStockId: movement.id,
-          }).where(and(
-            eq(factureAchatItems.id, item.id),
-            eq(factureAchatItems.entrepriseId, req.entrepriseId)
-          ));
-          await tx.update(produits).set({
-            quantite: sql`${produits.quantite} + ${item.quantite}`,
-            updatedAt: new Date()
-          }).where(and(
-            eq(produits.id, product.id),
-            eq(produits.entrepriseId, req.entrepriseId)
-          ));
-        }
-      }
-
-      let accountingEntry = null;
-      try {
-        if (facture.ecritureComptableId) {
-          const [existingEntry] = await tx.select().from(ecritures).where(and(
-            eq(ecritures.id, facture.ecritureComptableId),
-            eq(ecritures.entrepriseId, req.entrepriseId),
-          )).for('update').limit(1);
-          if (!existingEntry) {
-            throw Object.assign(new Error('L’écriture comptable liée à cette facture est introuvable.'), { status: 409 });
-          }
-          const entryLines = await tx.select().from(lignesEcritures).where(and(
-            eq(lignesEcritures.ecritureId, existingEntry.id),
-            eq(lignesEcritures.entrepriseId, req.entrepriseId),
-          ));
-          const debitCentimes = entryLines.reduce((sum, line) => sum + Math.round(Number(line.debit || 0) * 100), 0);
-          const creditCentimes = entryLines.reduce((sum, line) => sum + Math.round(Number(line.credit || 0) * 100), 0);
-          if (entryLines.length < 2 || debitCentimes !== creditCentimes) {
-            throw Object.assign(new Error('L’écriture comptable liée à cette facture est déséquilibrée et ne peut pas être validée.'), { status: 409 });
-          }
-          if (!existingEntry.valide) {
-            const [validatedEntry] = await tx.update(ecritures).set({
-              valide: true,
-              updatedAt: new Date(),
-            }).where(and(
-              eq(ecritures.id, existingEntry.id),
-              eq(ecritures.entrepriseId, req.entrepriseId),
-            )).returning();
-            await logAudit({
-              ...extractAuditInfo(req),
-              action: 'UPDATE',
-              table: 'ecritures',
-              recordId: existingEntry.id,
-              ancienneValeur: { ecriture: existingEntry, lignes: entryLines },
-              nouvelleValeur: { ecriture: validatedEntry, lignes: entryLines, totalDebit: debitCentimes / 100, totalCredit: creditCentimes / 100 },
-              description: `Écriture fournisseur validée avec la facture ${updated.numeroFacture}`,
-              executor: tx,
-              required: true,
-            });
-            accountingEntry = validatedEntry;
-          } else {
-            accountingEntry = existingEntry;
-          }
-        } else {
-          accountingEntry = await createEcritureFactureAchat({
-            entrepriseId: req.entrepriseId,
-            numeroFacture: updated.numeroFacture,
-            dateFacture: updated.dateFacture,
-            fournisseurNom: fournisseur.raisonSociale || fournisseur.nom || 'Fournisseur',
-            totalHT: updated.totalHT,
-            totalTVA: updated.totalTVA,
-            totalTTC: updated.totalTTC,
-            montantStockDirect,
-            valide: true,
-            executor: tx
-          });
-          if (!accountingEntry) {
-            throw Object.assign(new Error('Écriture comptable de la facture fournisseur impossible.'), { status: 409 });
-          }
-          [updated] = await tx.update(facturesAchat).set({
-            ecritureComptableId: accountingEntry.id,
-            updatedAt: new Date(),
-          }).where(and(
-            eq(facturesAchat.id, updated.id),
-            eq(facturesAchat.entrepriseId, req.entrepriseId),
-          )).returning();
-        }
-      } catch (accountingError) {
-        console.error('Erreur création de l’écriture de facture fournisseur:', accountingError.message);
-        throw accountingError;
-      }
-      if (!accountingEntry) throw Object.assign(new Error('Écriture comptable de la facture fournisseur impossible.'), { status: 409 });
-
-      await logAudit({
-        ...extractAuditInfo(req),
-        action: 'UPDATE',
-        table: 'factures_achat',
-        recordId: updated.id,
-        ancienneValeur: facture,
-        nouvelleValeur: { facture: updated, items: factureItems, mouvementsStock: movements, accountingEntry },
-        description: `Facture fournisseur validée: ${updated.numeroFacture}`,
-        executor: tx,
-        required: true
-      });
-      return {
-        status: 200,
-        updated,
-        accountingEntry,
-        isReceiptMatchedInvoice,
-        movementsCount: movements.length,
-        montantStockDirect,
-        fraisLogistiquesAlloues: directLogisticsAllocation.allocations.reduce((sum, amount) => sum + amount, 0),
-        fraisLogistiquesNonAlloues: directLogisticsAllocation.unallocated,
-        poidsTotalKg: directLogisticsAllocation.totalWeightKg,
-      };
-    });
+    const result = await db.transaction(async (tx) => validateSupplierInvoice(tx, {
+      entrepriseId: req.entrepriseId,
+      userId: req.user.id,
+      factureId: parseInt(id),
+      automaticCosting,
+      auditInfo: extractAuditInfo(req),
+    }));
     if (result.status !== 200) {
       return res.status(result.status).json({ success: false, message: result.error });
     }
     const updated = result.updated;
-    console.log(`✅ Facture ${updated.numeroFacture} validée - ${result.movementsCount} mouvements de stock créés`);
-
     return res.json({
       success: true,
       message: result.isReceiptMatchedInvoice
-        ? 'Facture validée; les réceptions déjà enregistrées n’ont pas été ajoutées une seconde fois.'
+        ? 'Facture enregistrée; les réceptions déjà enregistrées n’ont pas été ajoutées une seconde fois.'
         : result.movementsCount > 0
-          ? 'Facture validée avec succès et stock mis à jour'
-          : 'Facture validée et écriture comptable enregistrée.',
+          ? 'Facture enregistrée avec succès et stock mis à jour'
+          : 'Facture enregistrée et écriture comptable enregistrée.',
       data: { ...updated, ecritureComptableId: result.accountingEntry.id },
       coutRevient: {
         valeurStockCapitalisee: result.montantStockDirect,
@@ -910,10 +939,10 @@ router.put('/factures/:id/valider', async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('Erreur lors de la validation de la facture:', error);
+    console.error('Erreur lors de l’enregistrement de la facture:', error);
     return res.status(error.status || 500).json({
       success: false,
-      message: error.status ? error.message : 'Erreur lors de la validation de la facture',
+      message: error.status ? error.message : 'Erreur lors de l’enregistrement de la facture',
       error: error.message
     });
   }
@@ -1443,241 +1472,232 @@ router.post('/factures-avec-rapprochement', async (req, res) => {
       invoiceCostsByProduct.set(produitId, current);
     }
 
-    // Créer la facture
-    const effectiveDateFacture = dateFacture || new Date().toISOString().split('T')[0];
-    const dateEcheanceCalculee = addDaysToIsoDate(effectiveDateFacture, fournisseur.delai_paiement ?? 30);
-    const factureResult = await db.execute(sql`
-      INSERT INTO factures_achat (entreprise_id, numero_facture, numero_facture_fournisseur, fournisseur_id, statut, date_facture, date_echeance, total_ht, total_tva, total_ttc, montant_paye, solde_restant, notes, user_id)
-      VALUES (${req.entrepriseId}, ${numeroFacture}, ${numeroFactureFournisseur || null}, ${parseInt(fournisseurId)}, 'brouillon', ${effectiveDateFacture}, ${dateEcheanceCalculee}, ${totalHT.toFixed(2)}, ${totalTVA.toFixed(2)}, ${totalTTC.toFixed(2)}, '0', ${totalTTC.toFixed(2)}, ${notes || null}, ${req.user?.id || null})
-      RETURNING *
-    `);
-    const newFacture = factureResult.rows[0];
-
-    // Créer les lignes de facture
-    for (const ligne of lignesProcessed) {
-      await db.execute(sql`
-        INSERT INTO facture_achat_items (
-          entreprise_id, facture_id, produit_id, description, quantite,
-          quantite_saisie, unite_saisie, prix_unitaire, prix_unitaire_saisi, total_ligne
-        )
-        VALUES (
-          ${req.entrepriseId}, ${newFacture.id}, ${ligne.produitId ? parseInt(ligne.produitId) : null},
-          ${ligne.description}, ${ligne.quantite}, ${ligne.quantiteSaisie}, ${ligne.uniteSaisie},
-          ${ligne.prixUnitaireReel}, ${ligne.prixUnitaireSaisi}, ${ligne.totalLigne.toFixed(2)}
-        )
+    // Enregistrement atomique (17 déc. 2026) : facture, lignes, liens
+    // réceptions, valorisation et écriture dans UNE transaction. Si la
+    // comptabilisation échoue, rien n'est conservé et les réceptions
+    // restent en attente de facturation.
+    let newFacture;
+    let coutRevient;
+    let ecritureComptableId;
+    const rapprochement = await db.transaction(async (tx) => {
+      // Créer la facture
+      const effectiveDateFacture = dateFacture || new Date().toISOString().split('T')[0];
+      const dateEcheanceCalculee = addDaysToIsoDate(effectiveDateFacture, fournisseur.delai_paiement ?? 30);
+      const factureResult = await tx.execute(sql`
+        INSERT INTO factures_achat (entreprise_id, numero_facture, numero_facture_fournisseur, fournisseur_id, statut, date_facture, date_echeance, total_ht, total_tva, total_ttc, montant_paye, solde_restant, notes, user_id)
+        VALUES (${req.entrepriseId}, ${numeroFacture}, ${numeroFactureFournisseur || null}, ${parseInt(fournisseurId)}, 'validee', ${effectiveDateFacture}, ${dateEcheanceCalculee}, ${totalHT.toFixed(2)}, ${totalTVA.toFixed(2)}, ${totalTTC.toFixed(2)}, '0', ${totalTTC.toFixed(2)}, ${notes || null}, ${req.user?.id || null})
+        RETURNING *
       `);
-    }
+      newFacture = factureResult.rows[0];
 
-    // Créer les lignes de coûts logistiques dans la facture
-    for (const cout of coutsProcessed) {
-      await db.execute(sql`
-        INSERT INTO facture_achat_items (entreprise_id, facture_id, produit_id, description, quantite, prix_unitaire, total_ligne)
-        VALUES (${req.entrepriseId}, ${newFacture.id}, ${null}, ${`Frais ${cout.type}: ${cout.description || ''}`}, ${1}, ${cout.montant.toFixed(2)}, ${cout.montant.toFixed(2)})
-      `);
-    }
-
-    // Lier les réceptions à la facture et mettre à jour les stock_pending
-    for (const recId of receptionsIds) {
-      // Mettre à jour le bon de réception
-      await db.execute(sql`
-        UPDATE bons_reception
-        SET facture_achat_id = ${newFacture.id}, updated_at = NOW()
-        WHERE id = ${parseInt(recId)} AND entreprise_id = ${req.entrepriseId}
-      `);
-
-      // Mettre à jour les stock_pending -> invoiced
-      await db.execute(sql`
-        UPDATE stock_pending 
-        SET statut = 'invoiced', facture_achat_id = ${newFacture.id}, date_facturation = NOW(), updated_at = NOW()
-        WHERE entreprise_id = ${req.entrepriseId}
-          AND bon_reception_id = ${parseInt(recId)}
-          AND statut = 'pending'
-      `);
-
-      // Mettre à jour les logistique_pending -> invoiced
-      await db.execute(sql`
-        UPDATE logistique_pending 
-        SET statut = 'invoiced', facture_achat_id = ${newFacture.id}, date_facturation = NOW(), updated_at = NOW()
-        WHERE entreprise_id = ${req.entrepriseId}
-          AND bon_reception_id = ${parseInt(recId)}
-          AND statut = 'pending'
-      `);
-    }
-
-    // Mettre à jour les coûts réels dans stock_pending (prix réel vs estimé)
-    for (const ligne of lignesProcessed) {
-      if (ligne.produitId) {
-        await db.execute(sql`
-          UPDATE stock_pending 
-          SET prix_reel = ${ligne.prixUnitaireReel}, ecart_prix = ${ligne.prixUnitaireReel} - prix_estime
-          WHERE entreprise_id = ${req.entrepriseId}
-            AND facture_achat_id = ${newFacture.id}
-            AND produit_id = ${parseInt(ligne.produitId)}
+      // Créer les lignes de facture
+      for (const ligne of lignesProcessed) {
+        await tx.execute(sql`
+          INSERT INTO facture_achat_items (
+            entreprise_id, facture_id, produit_id, description, quantite,
+            quantite_saisie, unite_saisie, prix_unitaire, prix_unitaire_saisi, total_ligne
+          )
+          VALUES (
+            ${req.entrepriseId}, ${newFacture.id}, ${ligne.produitId ? parseInt(ligne.produitId) : null},
+            ${ligne.description}, ${ligne.quantite}, ${ligne.quantiteSaisie}, ${ligne.uniteSaisie},
+            ${ligne.prixUnitaireReel}, ${ligne.prixUnitaireSaisi}, ${ligne.totalLigne.toFixed(2)}
+          )
         `);
       }
-    }
 
-    // Mettre à jour les coûts réels dans logistique_pending
-    for (const cout of coutsProcessed) {
-      await db.execute(sql`
-        UPDATE logistique_pending 
-        SET montant_reel = ${cout.montant.toFixed(2)}, ecart_montant = ${cout.montant} - montant_estime
-        WHERE entreprise_id = ${req.entrepriseId}
-          AND facture_achat_id = ${newFacture.id}
-          AND type = ${cout.type}
-      `);
-    }
-
-    // *** INTÉGRATION COMPTABLE AUTOMATIQUE ***
-    // Calculer le montant pending (estimé à la réception) pour régulariser le compte 408
-    const pendingResult = await db.execute(sql`
-      SELECT 
-        COALESCE(SUM(sp.valeur_estimee), 0) as total_stock_pending,
-        COALESCE(SUM(lp.montant_estime), 0) as total_logistique_pending
-      FROM (
-        SELECT COALESCE(SUM(valeur_estimee), 0) as valeur_estimee 
-        FROM stock_pending WHERE facture_achat_id = ${newFacture.id}
-      ) sp,
-      (
-        SELECT COALESCE(SUM(montant_estime), 0) as montant_estime 
-        FROM logistique_pending WHERE facture_achat_id = ${newFacture.id}
-      ) lp
-    `);
-    
-    const totalPending = parseFloat(pendingResult.rows?.[0]?.total_stock_pending || 0) + parseFloat(pendingResult.rows?.[0]?.total_logistique_pending || 0);
-    const ecartPrix = totalHT - totalPending;
-
-    let coutRevient = {
-      ajustementStock: 0,
-      produitsRevalorises: [],
-      avertissements: [],
-    };
-    let comptabiliteAvertissement = null;
-    let ecritureComptableId = newFacture.ecritureComptableId ?? null;
-    let factureComptabilisee = false;
-    try {
-      const result = await db.transaction(async (tx) => {
-        const pendingRowsResult = await tx.execute(sql`
-          SELECT sp.produit_id, sp.quantite_pending, lr.mouvement_stock_id
-          FROM stock_pending sp
-          JOIN lignes_reception lr
-            ON lr.id = sp.ligne_reception_id
-           AND lr.entreprise_id = sp.entreprise_id
-          WHERE sp.entreprise_id = ${req.entrepriseId}
-            AND sp.facture_achat_id = ${newFacture.id}
-          ORDER BY sp.id
+      // Créer les lignes de coûts logistiques dans la facture
+      for (const cout of coutsProcessed) {
+        await tx.execute(sql`
+          INSERT INTO facture_achat_items (entreprise_id, facture_id, produit_id, description, quantite, prix_unitaire, total_ligne)
+          VALUES (${req.entrepriseId}, ${newFacture.id}, ${null}, ${`Frais ${cout.type}: ${cout.description || ''}`}, ${1}, ${cout.montant.toFixed(2)}, ${cout.montant.toFixed(2)})
         `);
-        const valuation = await applySupplierInvoiceCostsToRemainingLayers(tx, {
-          entrepriseId: req.entrepriseId,
-          receiptRows: pendingRowsResult.rows || [],
-          invoiceCostsByProduct,
-        });
-        const variance = splitCostVariance(ecartPrix, valuation.ajustementStock);
-        const ecriture = await createEcritureFactureAchat({
-          entrepriseId: req.entrepriseId,
-          numeroFacture,
-          dateFacture: dateFacture || new Date().toISOString().split('T')[0],
-          fournisseurNom: fournisseur.raison_sociale || fournisseur.nom,
-          totalHT,
-          totalTVA,
-          totalTTC,
-          montantPending: totalPending,
-          ecartPrix: variance.expenseVariance,
-          montantValorisationStock: variance.inventoryAdjustment,
-          compteEcartId: varianceAccountId,
-          executor: tx,
-        });
+      }
 
-        if (!ecriture) {
-          throw new Error('L’écriture comptable n’a pas pu être enregistrée; le rapprochement est annulé.');
+      // Lier les réceptions à la facture et mettre à jour les stock_pending
+      for (const recId of receptionsIds) {
+        // Mettre à jour le bon de réception
+        await tx.execute(sql`
+          UPDATE bons_reception
+          SET facture_achat_id = ${newFacture.id}, updated_at = NOW()
+          WHERE id = ${parseInt(recId)} AND entreprise_id = ${req.entrepriseId}
+        `);
+
+        // Mettre à jour les stock_pending -> invoiced
+        await tx.execute(sql`
+          UPDATE stock_pending 
+          SET statut = 'invoiced', facture_achat_id = ${newFacture.id}, date_facturation = NOW(), updated_at = NOW()
+          WHERE entreprise_id = ${req.entrepriseId}
+            AND bon_reception_id = ${parseInt(recId)}
+            AND statut = 'pending'
+        `);
+
+        // Mettre à jour les logistique_pending -> invoiced
+        await tx.execute(sql`
+          UPDATE logistique_pending 
+          SET statut = 'invoiced', facture_achat_id = ${newFacture.id}, date_facturation = NOW(), updated_at = NOW()
+          WHERE entreprise_id = ${req.entrepriseId}
+            AND bon_reception_id = ${parseInt(recId)}
+            AND statut = 'pending'
+        `);
+      }
+
+      // Mettre à jour les coûts réels dans stock_pending (prix réel vs estimé)
+      for (const ligne of lignesProcessed) {
+        if (ligne.produitId) {
+          await tx.execute(sql`
+            UPDATE stock_pending 
+            SET prix_reel = ${ligne.prixUnitaireReel}, ecart_prix = ${ligne.prixUnitaireReel} - prix_estime
+            WHERE entreprise_id = ${req.entrepriseId}
+              AND facture_achat_id = ${newFacture.id}
+              AND produit_id = ${parseInt(ligne.produitId)}
+          `);
         }
-        if (ecriture) {
-          const [updatedInvoice] = await tx.update(facturesAchat).set({
-            ecritureComptableId: ecriture.id,
-            statut: 'validee',
-            updatedAt: new Date(),
-          }).where(and(
-            eq(facturesAchat.id, newFacture.id),
-            eq(facturesAchat.entrepriseId, req.entrepriseId),
-          )).returning();
-          if (!updatedInvoice) {
-            throw new Error('La facture rapprochée n’a pas pu être finalisée.');
-          }
-          const [updatedSupplier] = await tx.update(fournisseurs).set({
-            soldeDu: sql`COALESCE(${fournisseurs.soldeDu}, 0) + ${Number(totalTTC).toFixed(2)}`,
-            updatedAt: new Date(),
-          }).where(and(
-            eq(fournisseurs.id, parseInt(fournisseurId, 10)),
-            eq(fournisseurs.entrepriseId, req.entrepriseId),
-          )).returning({ id: fournisseurs.id });
-          if (!updatedSupplier) {
-            throw new Error('Le solde du fournisseur n’a pas pu être mis à jour.');
-          }
-          await logAudit({
-            ...extractAuditInfo(req),
-            action: 'UPDATE',
-            table: 'factures_achat',
-            recordId: updatedInvoice.id,
-            ancienneValeur: { statut: 'brouillon', ecritureComptableId: null },
-            nouvelleValeur: {
-              statut: updatedInvoice.statut,
-              ecritureComptableId: updatedInvoice.ecritureComptableId,
-            },
-            description: `Facture fournisseur comptabilisée au rapprochement: ${numeroFacture}`,
-            executor: tx,
-            required: true,
+      }
+
+      // Mettre à jour les coûts réels dans logistique_pending
+      for (const cout of coutsProcessed) {
+        await tx.execute(sql`
+          UPDATE logistique_pending 
+          SET montant_reel = ${cout.montant.toFixed(2)}, ecart_montant = ${cout.montant} - montant_estime
+          WHERE entreprise_id = ${req.entrepriseId}
+            AND facture_achat_id = ${newFacture.id}
+            AND type = ${cout.type}
+        `);
+      }
+
+      // *** INTÉGRATION COMPTABLE AUTOMATIQUE ***
+      // Calculer le montant pending (estimé à la réception) pour régulariser le compte 408
+      const pendingResult = await tx.execute(sql`
+        SELECT 
+          COALESCE(SUM(sp.valeur_estimee), 0) as total_stock_pending,
+          COALESCE(SUM(lp.montant_estime), 0) as total_logistique_pending
+        FROM (
+          SELECT COALESCE(SUM(valeur_estimee), 0) as valeur_estimee 
+          FROM stock_pending WHERE facture_achat_id = ${newFacture.id}
+        ) sp,
+        (
+          SELECT COALESCE(SUM(montant_estime), 0) as montant_estime 
+          FROM logistique_pending WHERE facture_achat_id = ${newFacture.id}
+        ) lp
+      `);
+    
+      const totalPending = parseFloat(pendingResult.rows?.[0]?.total_stock_pending || 0) + parseFloat(pendingResult.rows?.[0]?.total_logistique_pending || 0);
+      const ecartPrix = totalHT - totalPending;
+
+      coutRevient = {
+        ajustementStock: 0,
+        produitsRevalorises: [],
+        avertissements: [],
+      };
+          const pendingRowsResult = await tx.execute(sql`
+            SELECT sp.produit_id, sp.quantite_pending, lr.mouvement_stock_id
+            FROM stock_pending sp
+            JOIN lignes_reception lr
+              ON lr.id = sp.ligne_reception_id
+             AND lr.entreprise_id = sp.entreprise_id
+            WHERE sp.entreprise_id = ${req.entrepriseId}
+              AND sp.facture_achat_id = ${newFacture.id}
+            ORDER BY sp.id
+          `);
+          const valuation = await applySupplierInvoiceCostsToRemainingLayers(tx, {
+            entrepriseId: req.entrepriseId,
+            receiptRows: pendingRowsResult.rows || [],
+            invoiceCostsByProduct,
           });
-        }
-        for (const layer of valuation.couchesRevalorisees) {
-          await logAudit({
-            ...extractAuditInfo(req),
-            action: 'UPDATE',
-            table: 'valorisations_stock',
-            recordId: layer.layerId,
-            ancienneValeur: {
-              produitId: layer.produitId,
-              mouvementId: layer.mouvementId,
-              quantiteRestante: layer.quantiteRestante,
-              coutTotal: layer.ancienCoutTotal,
-            },
-            nouvelleValeur: {
-              produitId: layer.produitId,
-              mouvementId: layer.mouvementId,
-              quantiteRestante: layer.quantiteRestante,
-              coutTotal: layer.nouveauCoutTotal,
-              factureFournisseurId: newFacture.id,
-            },
-            description: `Correction du coût de revient du stock restant pour la facture ${numeroFacture}`,
+          const variance = splitCostVariance(ecartPrix, valuation.ajustementStock);
+          const ecriture = await createEcritureFactureAchat({
+            entrepriseId: req.entrepriseId,
+            numeroFacture,
+            dateFacture: dateFacture || new Date().toISOString().split('T')[0],
+            fournisseurNom: fournisseur.raison_sociale || fournisseur.nom,
+            totalHT,
+            totalTVA,
+            totalTTC,
+            montantPending: totalPending,
+            ecartPrix: variance.expenseVariance,
+            montantValorisationStock: variance.inventoryAdjustment,
+            compteEcartId: varianceAccountId,
             executor: tx,
-            required: true,
           });
-        }
-        return { valuation, ecriture };
-      });
-      coutRevient = result.valuation;
-      ecritureComptableId = result.ecriture?.id ?? null;
-      factureComptabilisee = Boolean(result.ecriture);
-      if (!result.ecriture) comptabiliteAvertissement = 'L’écriture comptable n’a pas été créée : vérifiez les comptes configurés.';
-    } catch (comptaError) {
-      comptabiliteAvertissement = 'La facture est créée, mais sa comptabilisation reste à reprendre. Ouvrez « Factures fournisseurs » et utilisez « Reprendre l’écriture ».';
-      coutRevient.avertissements.push(
-        'La correction de valorisation et l’écriture comptable ont été annulées ensemble. Aucune écriture partielle n’a été conservée.'
-      );
-      console.error('Avertissement: valorisation ou écriture comptable non générée:', {
-        message: comptaError.message,
-        cause: comptaError.cause?.message,
-        code: comptaError.code,
-      });
-    }
+
+          if (!ecriture) {
+            throw new Error('L’écriture comptable n’a pas pu être enregistrée; le rapprochement est annulé.');
+          }
+          if (ecriture) {
+            const [updatedInvoice] = await tx.update(facturesAchat).set({
+              ecritureComptableId: ecriture.id,
+              statut: 'validee',
+              updatedAt: new Date(),
+            }).where(and(
+              eq(facturesAchat.id, newFacture.id),
+              eq(facturesAchat.entrepriseId, req.entrepriseId),
+            )).returning();
+            if (!updatedInvoice) {
+              throw new Error('La facture rapprochée n’a pas pu être finalisée.');
+            }
+            const [updatedSupplier] = await tx.update(fournisseurs).set({
+              soldeDu: sql`COALESCE(${fournisseurs.soldeDu}, 0) + ${Number(totalTTC).toFixed(2)}`,
+              updatedAt: new Date(),
+            }).where(and(
+              eq(fournisseurs.id, parseInt(fournisseurId, 10)),
+              eq(fournisseurs.entrepriseId, req.entrepriseId),
+            )).returning({ id: fournisseurs.id });
+            if (!updatedSupplier) {
+              throw new Error('Le solde du fournisseur n’a pas pu être mis à jour.');
+            }
+            await logAudit({
+              ...extractAuditInfo(req),
+              action: 'UPDATE',
+              table: 'factures_achat',
+              recordId: updatedInvoice.id,
+              ancienneValeur: { statut: 'validee', ecritureComptableId: null },
+              nouvelleValeur: {
+                statut: updatedInvoice.statut,
+                ecritureComptableId: updatedInvoice.ecritureComptableId,
+              },
+              description: `Facture fournisseur comptabilisée au rapprochement: ${numeroFacture}`,
+              executor: tx,
+              required: true,
+            });
+          }
+          for (const layer of valuation.couchesRevalorisees) {
+            await logAudit({
+              ...extractAuditInfo(req),
+              action: 'UPDATE',
+              table: 'valorisations_stock',
+              recordId: layer.layerId,
+              ancienneValeur: {
+                produitId: layer.produitId,
+                mouvementId: layer.mouvementId,
+                quantiteRestante: layer.quantiteRestante,
+                coutTotal: layer.ancienCoutTotal,
+              },
+              nouvelleValeur: {
+                produitId: layer.produitId,
+                mouvementId: layer.mouvementId,
+                quantiteRestante: layer.quantiteRestante,
+                coutTotal: layer.nouveauCoutTotal,
+                factureFournisseurId: newFacture.id,
+              },
+              description: `Correction du coût de revient du stock restant pour la facture ${numeroFacture}`,
+              executor: tx,
+              required: true,
+            });
+          }
+          coutRevient = valuation;
+          ecritureComptableId = ecriture.id;
+      return { newFacture, coutRevient, ecritureComptableId };
+    });
+    newFacture = rapprochement.newFacture;
+    coutRevient = rapprochement.coutRevient;
+    ecritureComptableId = rapprochement.ecritureComptableId;
 
     res.status(201).json({
       success: true,
-      message: comptabiliteAvertissement
-        ? 'Facture créée, mais comptabilisation à reprendre'
-        : 'Facture rapprochée et comptabilisée',
+      message: 'Facture rapprochée et comptabilisée',
       data: {
         ...newFacture,
-        statut: factureComptabilisee ? 'validee' : newFacture.statut,
+        statut: 'validee',
         ecritureComptableId,
         totalArticles: totalArticlesHT,
         totalLogistique,
@@ -1692,7 +1712,6 @@ router.post('/factures-avec-rapprochement', async (req, res) => {
             ...(repartitionLogistique.unallocated > 0
               ? [`${repartitionLogistique.unallocated.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA de frais restent non répartis : renseignez le poids par unité de stock${produitsSansPoids.length ? ` pour ${[...new Set(produitsSansPoids)].join(', ')}` : ''}.`]
               : []),
-            ...(comptabiliteAvertissement ? [comptabiliteAvertissement] : []),
           ],
         }
       }
@@ -1706,9 +1725,9 @@ router.post('/factures-avec-rapprochement', async (req, res) => {
         message: 'Le numéro interne de facture existe déjà. Réessayez : la séquence suivante sera utilisée.',
       });
     }
-    res.status(500).json({
+    res.status(error.status || 500).json({
       success: false,
-      message: 'La facture rapprochée n’a pas pu être enregistrée. Vérifiez les données et réessayez.',
+      message: error.message || 'La facture rapprochée n’a pas pu être enregistrée. Vérifiez les données et réessayez.',
     });
   }
 });
@@ -2059,7 +2078,7 @@ router.post('/factures/:id/avoir-qualite', async (req, res) => {
         eq(facturesAchat.id, factureId),
         eq(facturesAchat.entrepriseId, req.entrepriseId)
       )).for('update').limit(1);
-      if (!invoice || ['brouillon', 'annulee'].includes(String(invoice.statut).toLowerCase())) {
+      if (!invoice || String(invoice.statut).toLowerCase() === 'annulee') {
         throw Object.assign(new Error('Facture fournisseur validée introuvable.'), { status: 404 });
       }
       const invoiceLines = await tx.select().from(factureAchatItems).where(and(
@@ -2235,7 +2254,7 @@ router.post('/factures/:id/avoir', async (req, res) => {
         eq(facturesAchat.entrepriseId, req.entrepriseId)
       )).for('update').limit(1);
       if (!facture) throw Object.assign(new Error('Facture fournisseur introuvable.'), { status: 404 });
-      if (['brouillon', 'annulee'].includes(String(facture.statut).toLowerCase())) {
+      if (String(facture.statut).toLowerCase() === 'annulee') {
         throw Object.assign(new Error('Validez la facture fournisseur avant de créer un avoir.'), { status: 409 });
       }
 

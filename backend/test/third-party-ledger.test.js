@@ -10,7 +10,7 @@ test('état client inclut les règlements de la période pour une facture antér
     openingBalance: 25,
     invoices: [
       { id: 1, statut: 'envoyee', dateFacture: '2026-01-10', totalTTC: '100.00', numeroFacture: 'V-001' },
-      { id: 2, statut: 'brouillon', dateFacture: '2026-02-05', totalTTC: '500.00', numeroFacture: 'V-002' },
+      { id: 2, statut: 'annulee', dateFacture: '2026-02-05', totalTTC: '500.00', numeroFacture: 'V-002' },
       { id: 3, statut: 'envoyee', dateFacture: '2026-02-10', totalTTC: '40.00', numeroFacture: 'V-003' },
     ],
     payments: [

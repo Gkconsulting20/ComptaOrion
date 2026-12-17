@@ -4,7 +4,9 @@ import { devis, devisItems, factures, factureItems, clients } from '../schema.js
 import { eq, and, desc, sql } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { nextDevisNumber } from '../services/documentNumbering.js';
-import { genererNumeroFacture } from './factures.js';
+import { genererNumeroFacture, fulfillSalesInvoice } from './factures.js';
+import { createEcritureFactureVente } from '../services/comptabiliteService.js';
+import { addDaysToIsoDate } from '../services/paymentTerms.js';
 
 const router = express.Router();
 
@@ -405,14 +407,26 @@ router.post('/:id/transformer-facture', async (req, res) => {
         eq(devisItems.entrepriseId, req.entrepriseId)
       ));
       const numeroFacture = await genererNumeroFacture(req.entrepriseId, tx);
+      const [client] = await tx.select().from(clients).where(and(
+        eq(clients.id, devisData.clientId),
+        eq(clients.entrepriseId, req.entrepriseId)
+      )).limit(1);
+      if (!client) return { status: 409 };
+      const dateFacture = new Date().toISOString().split('T')[0];
 
+      // Conversion = enregistrement définitif (17 déc. 2026) : écriture
+      // de vente, sortie de stock et CMV dans la même transaction.
       const [newFacture] = await tx.insert(factures).values({
         entrepriseId: req.entrepriseId,
         numeroFacture,
         clientId: devisData.clientId,
-        statut: 'brouillon',
-        dateFacture: new Date().toISOString().split('T')[0],
-        dateEcheance: null,
+        statut: 'envoyee',
+        dateFacture,
+        dateEcheance: addDaysToIsoDate(dateFacture, client.delaiPaiement ?? 30),
+        escomptePourcentage: String(client.escomptePourcentage || 0),
+        dateLimiteEscompte: Number(client.escomptePourcentage || 0) > 0
+          ? addDaysToIsoDate(dateFacture, client.delaiEscompte || 0)
+          : null,
         totalHT: devisData.totalHT,
         totalTVA: devisData.totalTVA,
         totalTTC: devisData.totalTTC,
@@ -434,12 +448,30 @@ router.post('/:id/transformer-facture', async (req, res) => {
       const insertedItems = factureItemsData.length
         ? await tx.insert(factureItems).values(factureItemsData).returning()
         : [];
+      const ecriture = await createEcritureFactureVente({
+        entrepriseId: req.entrepriseId,
+        clientId: devisData.clientId,
+        numeroFacture,
+        dateFacture,
+        clientNom: client.nom || 'Client',
+        totalHT: Number(devisData.totalHT),
+        totalTVA: Number(devisData.totalTVA),
+        totalTTC: Number(devisData.totalTTC),
+        executor: tx,
+      });
+      if (!ecriture) throw new Error('Configurez le compte collectif client 4111/4112, les ventes et la TVA avant de facturer.');
+      const montantCMV = await fulfillSalesInvoice(tx, {
+        entrepriseId: req.entrepriseId,
+        userId: req.user.id,
+        facture: newFacture,
+        items: insertedItems,
+      });
       await logAudit({
         ...extractAuditInfo(req),
         action: 'CREATE',
         table: 'factures',
         recordId: newFacture.id,
-        nouvelleValeur: { facture: newFacture, items: insertedItems, devisSource: devisData.id },
+        nouvelleValeur: { facture: newFacture, items: insertedItems, devisSource: devisData.id, ecritureId: ecriture.id, montantCMV },
         description: `Facture ${newFacture.numeroFacture} créée depuis le devis ${devisData.numeroDevis}`,
         executor: tx,
         required: true
@@ -449,7 +481,7 @@ router.post('/:id/transformer-facture', async (req, res) => {
     if (result.status !== 201) {
       return res.status(result.status).json({
         success: false,
-        message: result.status === 404 ? 'Devis non trouvé' : 'Seuls les devis acceptés peuvent être transformés en facture'
+        message: result.status === 404 ? 'Devis non trouvé' : result.status === 409 ? 'Client du devis introuvable' : 'Seuls les devis acceptés peuvent être transformés en facture'
       });
     }
 

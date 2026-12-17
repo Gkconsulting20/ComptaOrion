@@ -81,11 +81,10 @@ test('les opérations principales sur les factures enregistrent leur trace', asy
 
   assert.match(update, /action: 'UPDATE'/);
   assert.match(update, /table: 'factures'/);
-  assert.match(deletion, /db\.transaction/);
-  assert.match(deletion, /action: 'DELETE'/);
-  assert.match(deletion, /ancienneValeur: \{ facture: existingFacture, items \}/);
-  assert.match(deletion, /executor: tx/);
-  assert.match(deletion, /required: true/);
+  // Depuis le 17 déc. 2026, une facture enregistrée ne se supprime
+  // plus : refus 409, correction par avoir (trace dans l'avoir).
+  assert.match(deletion, /status\(409\)/);
+  assert.match(deletion, /ne peut pas être supprimée; passez par un avoir/);
 });
 
 test('les nouveaux forfaits ont une limite par défaut de trois utilisateurs', async () => {

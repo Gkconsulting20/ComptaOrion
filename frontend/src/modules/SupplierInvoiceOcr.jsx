@@ -59,7 +59,7 @@ export default function SupplierInvoiceOcr({ onExtract }) {
       const result = await worker.recognize(file);
       const extracted = parseSupplierInvoiceText(result.data.text);
       onExtract(extracted);
-      setStatus('Lecture terminée. Vérifiez chaque champ avant d’enregistrer.');
+      setStatus('Lecture terminée. Vérifiez chaque champ avant d’enregistrer et de comptabiliser.');
     } catch (error) {
       console.error('Erreur OCR facture fournisseur:', error);
       setStatus('La lecture a échoué. Vous pouvez saisir les champs manuellement.');

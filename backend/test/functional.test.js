@@ -464,7 +464,8 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
       dateFacture: `${testYear}-01-16`,
       items: [{ produitId: openingProduct.data.id, quantite: 10, prixUnitaire: 7000 }],
     }, 201);
-    await api(`/factures/${openingInvoice.data.id}`, 'PUT', { statut: 'envoyee' }, 200);
+    assert.equal(openingInvoice.data.statut, 'envoyee',
+      'Une facture enregistrée est finalisée immédiatement (stock sorti, CMV comptabilisé)');
     const stockBalanceAfterSale = await adminSchemaPool.query(
       `SELECT COALESCE(SUM(l.debit - l.credit), 0) AS solde
        FROM "${schema}".lignes_ecriture l
@@ -784,10 +785,11 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
     await api('/clients/prix-produits','POST',{
       produitId:productId,margeBruteCible:30,
     },409);
-    const uncostedDraft=await api('/factures','POST',{
+    // Sans coût de stock établissable, l'enregistrement lui-même est
+    // refusé et rien n'est conservé (17 déc. 2026).
+    await api('/factures','POST',{
       clientId,items:[{produitId:productId,quantite:1,prixUnitaire:1000}],
-    },201);
-    await api(`/factures/${uncostedDraft.data.id}`,'PUT',{statut:'envoyee'},409);
+    },409);
 
     const purchaseOrder = await api('/commandes-achat','POST',{
       fournisseurId:supplierRecord.data.id,
@@ -1180,6 +1182,7 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
     const f=invoice.data;
     assert.equal(Number(f.totalHT),1317.34);
     assert.equal(Number(f.totalTTC),1554.46);
+    assert.equal(f.statut,'envoyee','La facture est payable dès l’enregistrement');
     const clientTerms = await admin.query(
       `SELECT delai_paiement FROM "${schema}".clients WHERE entreprise_id = $1 AND id = $2`,
       [signup.user.entrepriseId, clientId],
@@ -1244,12 +1247,16 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
     const finMoisEnCours = new Date(testYear, new Date().getMonth() + 1, 0).toISOString().slice(0, 10);
     const monthlySales=await api(`/dashboard/ventes-mensuelles?dateDebut=${testYear}-01-01&dateFin=${finMoisEnCours}`);
     assert.equal(monthlySales.length,new Date().getMonth()+1,'Une entrée doit exister pour chaque mois écoulé');
-    assert.equal(monthlySales.reduce((total,row)=>total+Number(row.ventes),0),84154.46,
-      'La série mensuelle doit inclure les ventes valides et exclure le brouillon (janv. : ouverture de stock 82 600 + première facture 1 554,46)');
-    assert.equal(Number(monthlySales[0].ventes),84154.46,
-      'Les factures de janvier (ouverture de stock 82 600 + première facture 1 554,46) doivent rester comptées dans le bon mois');
+    // La seconde facture, enregistrée aujourd'hui, est comptabilisée
+    // immédiatement : elle entre dans les ventes du mois courant
+    // (658,67 HT × 1,18 = 777,23 TTC).
+    assert.equal(another.data.statut,'envoyee');
+    assert.equal(monthlySales.reduce((total,row)=>total+Number(row.ventes),0),84931.69,
+      'La série mensuelle inclut toutes les factures enregistrées (janv. : ouverture de stock 82 600 + première facture 1 554,46 ; mois courant : 777,23)');
+    assert.equal(Number(monthlySales[0].ventes),new Date().getMonth()===0 ? 84931.69 : 84154.46,
+      'Les factures de janvier doivent rester comptées dans le bon mois');
     if(new Date().getMonth()>0) {
-      assert.equal(Number(monthlySales.at(-1).ventes),0,'La facture brouillon ne doit pas apparaître dans les ventes');
+      assert.equal(Number(monthlySales.at(-1).ventes),777.23,'La facture du mois courant apparaît dans les ventes dès l’enregistrement');
     }
     const paymentCookie = requestCookieHeader(`/factures/${another.data.id}/paiement`);
     const paymentRequest={method:'POST',headers:{'Content-Type':'application/json',Cookie:paymentCookie},
@@ -1416,7 +1423,10 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
       'La réception de reprise doit être retrouvée dans la liste des réceptions à rapprocher');
     const recoveryReceiptId = Number(recoveryPendingReceipts.data[0].id);
     await admin.query(`DROP TABLE "${schema}".ecriture_sequences`);
-    const incompleteInvoice = await api('/achats/factures-avec-rapprochement', 'POST', {
+    // Échec comptable pendant le rapprochement : depuis le 17 déc.
+    // 2026, rien n'est conservé — ni facture, ni lien réception — et
+    // la réception reste en attente de facturation pour réessayer.
+    const recoveryPayload = {
       fournisseurId: supplierRecord.data.id,
       numeroFactureFournisseur: 'FACT-FOURN-REPRISE-SEQUENCE',
       dateFacture: new Date().toISOString().slice(0, 10),
@@ -1429,42 +1439,28 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
         description: 'Produit reprise écriture',
       }],
       coutsLogistiques: [{ type: 'transport', montantReel: 10, description: 'Transport reprise' }],
-    }, 201);
-    assert.equal(incompleteInvoice.data.ecritureComptableId, null,
-      'Une panne comptable ne doit pas prétendre avoir créé une écriture');
-    assert.match(incompleteInvoice.message, /comptabilisation à reprendre/i);
-    const invoicesAfterAccountingFailure = await api('/achats/factures?statut=brouillon');
-    const visibleIncompleteInvoice = invoicesAfterAccountingFailure.data.find(
-      invoice => Number(invoice.id) === Number(incompleteInvoice.data.id),
-    );
-    assert.ok(visibleIncompleteInvoice,
-      'La facture doit rester visible en brouillon après l’échec comptable');
-    assert.equal(visibleIncompleteInvoice.hasStockPending, true,
-      'La facture visible doit proposer la reprise de comptabilisation');
-    const receiptHistoryAfterMatch = await api('/stock/receptions');
-    const preservedReceipt = receiptHistoryAfterMatch.find(
-      receipt => Number(receipt.id) === recoveryReceiptId,
-    );
-    assert.ok(preservedReceipt,
-      'La réception rapprochée doit rester dans l’historique, pas être supprimée');
-    assert.equal(Number(preservedReceipt.facture_achat_id), Number(incompleteInvoice.data.id),
-      'La réception doit conserver le lien vers la facture brouillon');
+    };
+    await api('/achats/factures-avec-rapprochement', 'POST', recoveryPayload, 500);
+    const invoicesAfterAccountingFailure = await api('/achats/factures');
+    assert.ok(!invoicesAfterAccountingFailure.data.some(
+      invoice => invoice.numeroFactureFournisseur === 'FACT-FOURN-REPRISE-SEQUENCE',
+    ), 'Aucune facture ne doit être conservée après un échec comptable');
     const receiptsStillAwaitingInvoice = await api(
       `/achats/receptions-en-attente?fournisseurId=${supplierRecord.data.id}`,
     );
-    assert.equal(receiptsStillAwaitingInvoice.data.length, 0,
-      'Une réception rapprochée ne doit plus apparaître dans les réceptions en attente');
+    assert.equal(receiptsStillAwaitingInvoice.data.length, 1,
+      'La réception doit rester en attente de facturation après l’échec');
     const pendingLinesAfterAccountingFailure = await admin.query(
-      `SELECT COUNT(*) FILTER (WHERE statut = 'invoiced')::int AS invoiced_count,
-              COUNT(*) FILTER (WHERE facture_achat_id = $3)::int AS linked_count
+      `SELECT COUNT(*) FILTER (WHERE statut = 'pending')::int AS pending_count,
+              COUNT(*) FILTER (WHERE facture_achat_id IS NOT NULL)::int AS linked_count
        FROM "${schema}".stock_pending
        WHERE entreprise_id = $1 AND bon_reception_id = $2`,
-      [signup.user.entrepriseId, recoveryReceiptId, incompleteInvoice.data.id],
+      [signup.user.entrepriseId, recoveryReceiptId],
     );
-    assert.ok(pendingLinesAfterAccountingFailure.rows[0].invoiced_count > 0,
-      'Les lignes de stock doivent être liées à la facture même si l’écriture est à reprendre');
-    assert.ok(pendingLinesAfterAccountingFailure.rows[0].linked_count > 0,
-      'Le lien de stock non facturé vers la facture doit être conservé');
+    assert.ok(pendingLinesAfterAccountingFailure.rows[0].pending_count > 0,
+      'Les lignes de stock restent en attente après l’échec');
+    assert.equal(pendingLinesAfterAccountingFailure.rows[0].linked_count, 0,
+      'Aucun lien vers une facture ne doit subsister après l’échec');
 
     await admin.query(`
       CREATE TABLE "${schema}".ecriture_sequences (
@@ -1480,19 +1476,17 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
     `);
     await admin.query(`GRANT ALL PRIVILEGES ON TABLE "${schema}".ecriture_sequences TO ${quotedRole}`);
     await admin.query(`GRANT USAGE, SELECT ON SEQUENCE "${schema}".ecriture_sequences_id_seq TO ${quotedRole}`);
-    const resumedInvoice = await api(
-      `/achats/factures/${incompleteInvoice.data.id}/reprendre-comptabilisation`,
-      'POST',
-      { compteEcartId: varianceAccount.rows[0].id },
-    );
+    // Après réparation, on refait le rapprochement : une seule facture
+    // comptabilisée, dette fournisseur ajoutée une seule fois.
+    const resumedInvoice = await api('/achats/factures-avec-rapprochement', 'POST', recoveryPayload, 201);
     assert.ok(resumedInvoice.data.ecritureComptableId,
-      'La facture déjà créée doit pouvoir reprendre sa comptabilisation après correction du schéma');
+      'Le rapprochement refait doit créer son écriture comptable');
     assert.equal(resumedInvoice.data.statut, 'validee',
-      'La reprise doit comptabiliser la facture sans seconde validation manuelle');
+      'La facture rapprochée est comptabilisée dès l’enregistrement');
     const resumedInvoiceLink = await admin.query(
       `SELECT ecriture_comptable_id, statut FROM "${schema}".factures_achat
        WHERE entreprise_id = $1 AND id = $2`,
-      [signup.user.entrepriseId, incompleteInvoice.data.id],
+      [signup.user.entrepriseId, resumedInvoice.data.id],
     );
     assert.equal(Number(resumedInvoiceLink.rows[0]?.ecriture_comptable_id), Number(resumedInvoice.data.ecritureComptableId));
     assert.equal(resumedInvoiceLink.rows[0]?.statut, 'validee');
@@ -1502,7 +1496,7 @@ test('parcours ERP dans un schéma jetable sans accès aux données existantes',
       [signup.user.entrepriseId, supplierRecord.data.id],
     );
     assert.ok(Number(supplierBalanceAfterRecovery.rows[0]?.solde_du) > Number(supplierBalanceAfterMatch.rows[0]?.solde_du),
-      'La reprise doit ajouter la dette fournisseur une seule fois');
+      'Le rapprochement refait doit ajouter la dette fournisseur une seule fois');
 
     // Reproduce upgrading an existing database, not just a fresh Drizzle schema.
     const numberingClient = await admin.connect();

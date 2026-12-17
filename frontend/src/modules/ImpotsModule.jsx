@@ -133,11 +133,11 @@ export function ImpotsModule() {
         dateDebut: periodeTVA.dateDebut,
         dateFin: periodeTVA.dateFin
       });
-      setTaxFeedback({ type: 'success', message: response.message || 'Brouillon TVA enregistré.' });
+      setTaxFeedback({ type: 'success', message: response.message || 'Déclaration TVA indicative enregistrée.' });
       const declarationsRes = await api.get('/impots/declarations');
       setDeclarations(declarationsRes.data || []);
     } catch (error) {
-      setTaxFeedback({ type: 'error', message: error.message || 'Impossible de créer le brouillon TVA.' });
+      setTaxFeedback({ type: 'error', message: error.message || 'Impossible d’enregistrer la déclaration TVA indicative.' });
     } finally {
       setLoading(false);
     }
@@ -263,7 +263,7 @@ export function ImpotsModule() {
                   ? `Crédit ${Math.abs(Number(declaration.montant)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`
                   : `${Number(declaration.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`}
               </td>
-              <td style={{ padding: '12px' }}>{declaration.statut || '—'}</td>
+              <td style={{ padding: '12px' }}>{({ brouillon: 'Indicative — non déposée', deposee: 'Déposée', payee: 'Payée' })[declaration.statut] || declaration.statut || '—'}</td>
               <td style={{ padding: '12px' }}>{declaration.numeroDeclaration || '—'}</td>
               <td style={{ padding: '12px' }}>
                 {declaration.createdAt ? new Date(declaration.createdAt).toLocaleDateString('fr-FR') : '—'}
@@ -308,7 +308,7 @@ export function ImpotsModule() {
             disabled={loading}
             style={{ padding: '8px 16px', backgroundColor: loading ? '#95a5a6' : '#6c5ce7', color: 'white', border: 'none', borderRadius: '4px', cursor: loading ? 'not-allowed' : 'pointer' }}
           >
-            {loading ? 'Enregistrement…' : 'Créer un brouillon TVA'}
+            {loading ? 'Enregistrement…' : 'Enregistrer une déclaration indicative'}
           </button>
           <button 
             onClick={async () => {

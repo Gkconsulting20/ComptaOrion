@@ -168,13 +168,13 @@ function DevisTab() {
   };
 
   const handleConvertToFacture = async (devis) => {
-    if (!confirm(`Convertir le devis ${devis.numeroDevis} en facture ?`)) return;
+    if (!confirm(`Convertir le devis ${devis.numeroDevis} en facture enregistrée ? La facture sera comptabilisée immédiatement et le stock sortira.`)) return;
     try {
-      if (devis.statut !== 'accepte') {
-        await api.put(`/devis/${devis.id}`, { statut: 'accepte' });
+      if (devis.statut !== 'acceptee') {
+        await api.put(`/devis/${devis.id}`, { statut: 'acceptee' });
       }
       await api.post(`/devis/${devis.id}/transformer-facture`);
-      alert('✅ Devis converti en facture avec succès!');
+      alert('✅ Facture enregistrée et comptabilisée depuis le devis.');
       loadData();
     } catch (error) {
       alert('Erreur lors de la conversion: ' + error.message);
@@ -226,10 +226,10 @@ function DevisTab() {
       render: (val) => {
         const colors = {
           brouillon: '#95a5a6',
-          envoye: '#3498db',
-          accepte: '#27ae60',
-          refuse: '#e74c3c',
-          converti: '#9b59b6'
+          envoyee: '#3498db',
+          acceptee: '#27ae60',
+          refusee: '#e74c3c',
+          expiree: '#95a5a6'
         };
         return <span style={{ 
           padding: '4px 8px', 
@@ -238,7 +238,7 @@ function DevisTab() {
           color: 'white',
           fontSize: '11px',
           fontWeight: '600'
-        }}>{val}</span>;
+        }}>{({ brouillon: 'En préparation', envoyee: 'Envoyé', acceptee: 'Accepté', refusee: 'Refusé', expiree: 'Expiré' })[val] || val}</span>;
       }
     },
   ];
@@ -267,11 +267,11 @@ function DevisTab() {
               size="small" 
               variant="success" 
               onClick={() => handleConvertToFacture(devis)}
-              disabled={devis.statut === 'converti'}
+              disabled={devis.statut === 'refusee' || devis.statut === 'expiree'}
             >
-              {devis.statut === 'converti' ? '✓ Converti' : '📄 Convertir en Facture'}
+              {'📄 Convertir en Facture'}
             </Button>
-            {devis.statut !== 'converti' && (
+            {true && (
               <Button size="small" variant="danger" onClick={() => handleDeleteDevis(devis)}>
                 ❌
               </Button>
@@ -506,7 +506,7 @@ function DevisTab() {
                 { label: 'Client', value: selectedDevis.client?.nom || '-' },
                 { label: 'Date', value: selectedDevis.dateDevis?.split('T')[0] },
                 { label: 'Validité', value: selectedDevis.dateValidite?.split('T')[0] || '-' },
-                { label: 'Statut', value: selectedDevis.statut }
+                { label: 'Statut', value: ({ brouillon: 'En préparation', envoyee: 'Envoyé', acceptee: 'Accepté', refusee: 'Refusé', expiree: 'Expiré' })[selectedDevis.statut] || selectedDevis.statut }
               ]
             },
             {
@@ -533,7 +533,7 @@ function DevisTab() {
             ],
             data: selectedDevis.items
           }] : []}
-          actions={selectedDevis.statut !== 'converti' ? [
+          actions={true ? [
             {
               label: '📄 Convertir en Facture',
               variant: 'success',
@@ -682,7 +682,7 @@ function BonsLivraisonTab() {
             >
               <option value="">-- Sélectionner une facture --</option>
               {facturesList
-                .filter(f => f.statut === 'validee' || f.statut === 'en_attente')
+                .filter(f => ['envoyee', 'payee', 'retard'].includes(f.statut))
                 .map(facture => (
                   <option key={facture.id} value={facture.id}>
                     {facture.numeroFacture} - {facture.client?.nom} - {Number(facture.totalTTC || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
@@ -778,7 +778,6 @@ function FacturesClientTab() {
     tauxTVA: 18,
     notesInternes: '',
     conditionsPaiement: '',
-    statut: 'brouillon',
   });
   // Taux de TVA de l'entreprise (paramètres) : taux initial des factures,
   // au lieu du 18 % en dur (même raison que pour les devis ci-dessus).
@@ -822,27 +821,6 @@ function FacturesClientTab() {
     }
   };
 
-  const handleAnnulerFacture = async (id) => {
-    if (!confirm('Voulez-vous vraiment annuler cette facture?')) return;
-    try {
-      await api.put(`/factures/${id}`, { statut: 'annulee' });
-      alert('Facture annulée');
-      loadData();
-    } catch (error) {
-      alert('Erreur: ' + error.message);
-    }
-  };
-
-  const handleValiderFacture = async (facture) => {
-    if (!confirm(`Valider la facture ${facture.numeroFacture} ? Le stock sortira et le coût des marchandises vendues sera comptabilisé.`)) return;
-    try {
-      await api.put(`/factures/${facture.id}`, { statut: 'envoyee' });
-      alert('Facture validée : elle peut maintenant être encaissée.');
-      loadData();
-    } catch (error) {
-      alert('Erreur: ' + error.message);
-    }
-  };
 
   // Envoi de la facture par e-mail (28 nov. 2026) : le webhook Make ne
   // transporte pas de pièce jointe — l'e-mail contient un lien sécurisé
@@ -934,8 +912,7 @@ function FacturesClientTab() {
       tauxTVA: tauxTvaEntreprise,
       notesInternes: '',
       conditionsPaiement: '',
-      statut: 'brouillon',
-    });
+      });
     setWizardStep(1);
     setShowWizard(true);
   };
@@ -957,7 +934,7 @@ function FacturesClientTab() {
         items: factureData.items,
       });
 
-      alert('Facture créée avec succès!');
+      alert('Facture enregistrée et comptabilisée. Le stock a été mis à jour.');
       setShowWizard(false);
       loadData();
     } catch (error) {
@@ -1001,7 +978,7 @@ function FacturesClientTab() {
       </div>
 
       <div style={{ marginBottom: '20px', display: 'flex', gap: '10px' }}>
-        {['toutes', 'brouillon', 'envoyee', 'payee', 'en_retard', 'annulee'].map(statut => (
+        {['toutes', 'envoyee', 'payee', 'retard', 'annulee'].map(statut => (
           <Button
             key={statut}
             size="small"
@@ -1037,7 +1014,7 @@ function FacturesClientTab() {
                 ✉️ Envoyer par e-mail
               </Button>
             )}
-            {!['brouillon', 'annulee'].includes(facture.statut) && (
+            {facture.statut !== 'annulee' && (
               <>
                 <Button size="small" variant="secondary" onClick={() => handleOpenAvoir(facture)}>
                   ↩ Avoir / retour
@@ -1046,16 +1023,6 @@ function FacturesClientTab() {
                   open: true, invoice: facture, montantHT: '', motif: '', saving: false,
                 })}>
                   + Note de débit
-                </Button>
-              </>
-            )}
-            {facture.statut === 'brouillon' && (
-              <>
-                <Button size="small" variant="success" onClick={() => handleValiderFacture(facture)}>
-                  ✅ Valider / envoyer
-                </Button>
-                <Button size="small" variant="danger" onClick={() => handleAnnulerFacture(facture.id)}>
-                  ❌ Annuler
                 </Button>
               </>
             )}
@@ -1257,7 +1224,7 @@ function FacturesClientTab() {
                 &lt; Précédent
               </Button>
               <Button variant="success" onClick={handleSubmitFacture}>
-                ✓ Créer la Facture
+                ✓ Enregistrer et comptabiliser
               </Button>
             </div>
           </div>
@@ -1286,7 +1253,7 @@ function FacturesClientTab() {
                 { label: 'Numéro', value: selectedFacture.numeroFacture || '-' },
                 { label: 'Date Émission', value: selectedFacture.dateFacture ? new Date(selectedFacture.dateFacture).toLocaleDateString('fr-FR') : '-' },
                 { label: 'Date Échéance', value: selectedFacture.dateEcheance ? new Date(selectedFacture.dateEcheance).toLocaleDateString('fr-FR') : '-' },
-                { label: 'Statut', value: selectedFacture.statut || '-' },
+                { label: 'Statut', value: ({ envoyee: 'Envoyée', payee: 'Payée', retard: 'En retard', annulee: 'Annulée' })[selectedFacture.statut] || 'En préparation — à finaliser' },
               ]
             },
             {
@@ -1993,7 +1960,7 @@ function RapportsTab() {
                                 padding: '4px 8px', borderRadius: '4px', fontSize: '12px',
                                 backgroundColor: item.statut === 'payee' ? '#d4edda' : item.statut === 'envoyee' ? '#fff3cd' : '#f8d7da',
                                 color: item.statut === 'payee' ? '#155724' : item.statut === 'envoyee' ? '#856404' : '#721c24'
-                              }}>{item.statut}</span>
+                              }}>{({ envoyee: 'Envoyée', payee: 'Payée', retard: 'En retard', annulee: 'Annulée' })[item.statut] || 'En préparation — à finaliser'}</span>
                             </td>
                           </>
                         ) : drillModal.type === 'paiements' ? (
@@ -2182,7 +2149,7 @@ function PaiementsTab() {
   ];
 
   const facturesImpayees = facturesList
-    .filter(f => !['brouillon', 'payee', 'annulee'].includes(f.facture?.statut))
+    .filter(f => !['payee', 'annulee'].includes(f.facture?.statut))
     .map(f => ({ ...f.facture, client: f.client }));
 
   if (loading) return <p>Chargement...</p>;

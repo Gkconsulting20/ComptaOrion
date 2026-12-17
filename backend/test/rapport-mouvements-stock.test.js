@@ -63,11 +63,11 @@ test('la réception de stock enregistre son entrepôt (plus de champ mort dateMo
   assert.doesNotMatch(routes, /dateMouvement: date,/);
 });
 
-test('la validation d’une facture fournisseur crée un bon de réception et référence son numéro', async () => {
+test('l’enregistrement d’une facture fournisseur crée un bon de réception et référence son numéro', async () => {
   const routes = await read('../src/routes/achats.js');
   const validation = routes.slice(
-    routes.indexOf("router.put('/factures/:id/valider'"),
-    routes.indexOf("router.put('/factures/:id/annuler-validation'")
+    routes.indexOf("export async function validateSupplierInvoice"),
+    routes.indexOf("router.put('/factures/:id/valider'")
   );
   assert.match(validation, /statut: 'facturee'/);
   assert.match(validation, /factureAchatId: facture\.id/);
@@ -82,7 +82,7 @@ test('les sorties ventes et les retours portent l’entrepôt résolu', async ()
   const factures = await read('../src/routes/factures.js');
   // Entrepôt résolu une fois, porté par le mouvement ET ajusté dans
   // stock_par_entrepot (vente : delta négatif, retour : delta positif).
-  assert.match(factures, /const entrepotVenteId = await resolveEntrepotId\(tx, req\.entrepriseId, item\.produitId\)/);
+  assert.match(factures, /const entrepotVenteId = await resolveEntrepotId\(tx, entrepriseId, item\.produitId\)/);
   assert.match(factures, /entrepotId: entrepotVenteId/);
   assert.match(factures, /const entrepotRetourId = await resolveEntrepotId\(tx, req\.entrepriseId, product\.id\)/);
   assert.match(factures, /entrepotId: entrepotRetourId/);

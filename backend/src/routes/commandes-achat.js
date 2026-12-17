@@ -520,7 +520,7 @@ router.put('/:id/confirmer', async (req, res) => {
     if (result.status !== 200) {
       return res.status(result.status).json({
         success: false,
-        message: result.status === 404 ? 'Commande non trouvée' : 'Seules les commandes en brouillon peuvent être confirmées'
+        message: result.status === 404 ? 'Commande non trouvée' : 'Seules les commandes en préparation peuvent être confirmées'
       });
     }
 

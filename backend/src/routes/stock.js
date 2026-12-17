@@ -1073,7 +1073,7 @@ router.delete('/receptions/:id', async (req, res) => {
     }
     
     if (bonResult.rows[0].statut !== 'brouillon') {
-      return res.status(400).json({ error: 'Seuls les bons en brouillon peuvent être supprimés' });
+      return res.status(400).json({ error: 'Seuls les bons en préparation peuvent être supprimés' });
     }
 
     // Supprimer les lignes puis le bon

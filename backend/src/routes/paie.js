@@ -594,7 +594,7 @@ router.put('/periodes/:id/bulletins/:bulletinId/ajustements', async (req, res) =
         .for('update').limit(1);
       if (!periode) throw Object.assign(new Error('Période de paie introuvable.'), { status: 404 });
       if (periode.statut !== 'brouillon') {
-        throw Object.assign(new Error('Période verrouillée : les ajustements ne sont possibles qu’en brouillon.'), { status: 409 });
+        throw Object.assign(new Error('Période verrouillée : les ajustements ne sont possibles qu’en préparation.'), { status: 409 });
       }
       const [bulletin] = await tx.select().from(bulletinsPaie)
         .where(and(

@@ -18,7 +18,7 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
 }[c]));
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet',
   'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-const STATUTS = { brouillon: 'Brouillon', validee: 'Validée', payee: 'Payée', annulee: 'Annulée' };
+const STATUTS = { brouillon: 'En préparation', validee: 'Validée', payee: 'Payée', annulee: 'Annulée' };
 const BADGE_COLORS = {
   brouillon: ['#fff3cd', '#856404'], validee: ['#d4edda', '#155724'],
   payee: ['#cce5ff', '#004085'], annulee: ['#f8d7da', '#721c24'],
@@ -638,7 +638,7 @@ export function PaieModule() {
               { key: 'motif', label: 'Motif', render: (_v, c) => c.motif || '—' },
             ]}
             data={data.conges || []}
-            onDelete={(c) => window.confirm('Supprimer ce congé ? Le solde et les bulletins en brouillon seront recalculés.')
+            onDelete={(c) => window.confirm('Supprimer ce congé ? Le solde et les bulletins en préparation seront recalculés.')
               && act(() => api.delete(`/paie/conges/${c.id}`), 'Congé supprimé.')} />
         </section>
       )}

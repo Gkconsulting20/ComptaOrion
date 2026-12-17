@@ -2269,7 +2269,7 @@ export function ModuleComptabilite() {
                     <strong>Statut:</strong> <span style={{ 
                       color: modal.item.statut === 'validée' ? '#4caf50' : '#ff9800', 
                       fontWeight: 'bold' 
-                    }}>{modal.item.statut?.toUpperCase() || '-'}</span>
+                    }}>{modal.item.statut === 'validée' ? 'VALIDÉE' : 'À VALIDER'}</span>
                   </div>
                 </div>
 

@@ -4,13 +4,13 @@ import React from 'react';
  * Utilitaire centralisé pour gérer l'affichage des statuts de factures
  * 
  * Statuts possibles (backend/src/schema.js):
- * - invoiceStatusEnum: ['brouillon', 'envoyee', 'payee', 'annulee', 'retard']
+ * - invoiceStatusEnum: ['envoyee', 'payee', 'annulee', 'retard']
  * - Statut spécifique fournisseurs: 'partiellement_payee'
  */
 
 export const INVOICE_STATUS_CONFIG = {
   brouillon: {
-    label: '📝 Brouillon',
+    label: '⏳ En préparation — à finaliser',
     bg: '#e9ecef',
     color: '#495057'
   },

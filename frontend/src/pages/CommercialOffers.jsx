@@ -3,7 +3,7 @@ import './commercial-offers.css';
 
 const CORE_FEATURES = [
   'Clients et fournisseurs avec identifiant unique et état de compte',
-  'Devis, factures, règlements, échéances et escompte de règlement',
+  'Devis, factures comptabilisées à l’enregistrement, règlements, échéances et escompte de règlement',
   'Relances clients automatiques par courriel : factures échues relancées selon le retard (J+3, J+7, J+14, J+30, ton adapté), envoi quotidien automatique ou manuel, journal des relances, désactivation par client',
   'Retours et avoirs, notes de débit client et avoirs qualité fournisseur',
   'Commandes fournisseur, réceptions de stock et factures directes pour les services sans stock',
@@ -17,7 +17,7 @@ const CORE_FEATURES = [
   'Import de fichiers compatibles',
   'Comptabilité générale, journaux, balance, grand livre et états financiers',
   'SYSCOHADA par défaut, avec plan comptable personnalisé facultatif',
-  'Impôts : relevés TVA et brouillons de déclarations indicatifs, sans dépôt auprès de l’OTR ; aucun paiement d’impôt depuis le logiciel',
+  'Impôts : relevés TVA et déclarations indicatives, sans dépôt auprès de l’OTR ; aucun paiement d’impôt depuis le logiciel',
   'Gestion des utilisateurs et des droits par module',
   'Tableau de bord de suivi'
 ];
@@ -109,7 +109,7 @@ export default function CommercialOffers() {
           Un utilisateur supplémentaire est proposé à 2 500,00 FCFA par mois.
           Le calcul automatique du coût, la lecture OCR des factures fournisseurs et la
           comptabilité associative et la paie togolaise sont contrôlés côté serveur pour Premium et l’essai. TVA : taux de l’entreprise
-          choisi à l’inscription, aperçu sur les ventes, déclarations (brouillons) fonctionnelles. L’accès gratuit d’un
+          choisi à l’inscription, aperçu sur les ventes, déclarations indicatives fonctionnelles. L’accès gratuit d’un
           comptable invité reste un avantage prévu, mais son parcours de connexion, notamment le lien WhatsApp,
           doit être validé avant de le présenter comme opérationnel. Ne pas présenter la préparation fiscale comme un dépôt officiel.
         </span>

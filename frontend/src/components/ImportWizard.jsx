@@ -565,7 +565,7 @@ export default function ImportWizard({ onClose }) {
                       color: b.statut === 'termine' ? '#27ae60' : 
                              b.statut === 'echec' ? '#e74c3c' : '#f39c12'
                     }}>
-                      {b.statut}
+                      {({ brouillon: 'En préparation', validation: 'Validation', en_cours: 'En cours', termine: 'Terminé', echec: 'Échec' })[b.statut] || b.statut}
                     </span>
                   </td>
                   <td style={{ padding: '10px', borderBottom: '1px solid #eee', textAlign: 'center' }}>

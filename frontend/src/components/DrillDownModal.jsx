@@ -48,7 +48,7 @@ const DrillDownModal = ({
         <span style={{
           padding: '4px 8px', borderRadius: '4px', fontSize: '12px',
           backgroundColor: colors.bg, color: colors.text
-        }}>{value}</span>
+        }}>{({ envoyee: 'Envoyée', payee: 'Payée', partielle: 'Partiellement payée', validee: 'Validée', annulee: 'Annulée', actif: 'Actif', inactif: 'Inactif', en_cours: 'En cours' })[value] || 'En préparation — à finaliser'}</span>
       );
     }
     if (column.render) {
