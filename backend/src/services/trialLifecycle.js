@@ -272,6 +272,8 @@ export const DELETE_STEPS = [
   { table: 'stock_pending', where: byEntrepriseId },
   { table: 'logistique_pending', where: byEntrepriseId },
   { table: 'historique_emails', where: byEntrepriseId },
+  // Relances clients (lot 6) : avant factures/clients/users (FK).
+  { table: 'relances_clients', where: byEntrepriseId },
   { table: 'lignes_reception', where: byEntrepriseId },
   { table: 'lignes_ecriture', where: byEntrepriseId },
   { table: 'notes_credit_items', where: byEntrepriseId },

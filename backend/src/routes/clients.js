@@ -1,6 +1,6 @@
 import express from 'express';
 import { db } from '../db.js';
-import { clients, comptesComptables, entreprises, factures, paiements, produitPrix, produits, notesCredit } from '../schema.js';
+import { clients, comptesComptables, entreprises, factures, paiements, produitPrix, produits, notesCredit, relancesClients } from '../schema.js';
 import { eq, and, desc, sql, gte, lte, between, gt, isNull, or, inArray } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import emailService from '../services/emailService.js';
@@ -13,6 +13,12 @@ import { buildThirdPartyStatement } from '../services/thirdPartyLedger.js';
 import { formatClientNumberFromId } from '../services/clientIdentity.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { getMappedAutomaticAccount } from '../services/comptabiliteService.js';
+import {
+  NIVEAUX_RELANCE,
+  dateDuJour,
+  executerRelancesEntreprise,
+  listerFacturesEchues,
+} from '../services/relancesClients.js';
 
 const router = express.Router();
 
@@ -951,6 +957,117 @@ router.delete('/prix-produits/:id', async (req, res) => {
 });
 
 /**
+ * GET /api/clients/relances
+ * Relances clients automatiques (lot 6, 16 déc. 2026) : factures échues
+ * avec niveau de relance, journal des relances, paliers. Inclus Base et
+ * Premium (socle facturation/clients).
+ */
+router.get('/relances', async (req, res) => {
+  try {
+    const jourReference = dateDuJour();
+    const [echues, journal] = await Promise.all([
+      listerFacturesEchues(req.entrepriseId, jourReference),
+      db.select({
+        id: relancesClients.id,
+        factureId: relancesClients.factureId,
+        numeroFacture: factures.numeroFacture,
+        clientId: relancesClients.clientId,
+        clientNom: clients.nom,
+        niveau: relancesClients.niveau,
+        joursRetard: relancesClients.joursRetard,
+        destinataire: relancesClients.destinataire,
+        statut: relancesClients.statut,
+        raison: relancesClients.raison,
+        montantRestant: relancesClients.montantRestant,
+        dateEcheance: relancesClients.dateEcheance,
+        declencheur: relancesClients.declencheur,
+        createdAt: relancesClients.createdAt,
+      }).from(relancesClients)
+        .leftJoin(factures, and(
+          eq(relancesClients.factureId, factures.id),
+          eq(factures.entrepriseId, relancesClients.entrepriseId),
+        ))
+        .leftJoin(clients, and(
+          eq(relancesClients.clientId, clients.id),
+          eq(clients.entrepriseId, relancesClients.entrepriseId),
+        ))
+        .where(eq(relancesClients.entrepriseId, req.entrepriseId))
+        .orderBy(desc(relancesClients.createdAt))
+        .limit(100),
+    ]);
+    res.json({
+      success: true,
+      data: {
+        jourReference,
+        niveaux: NIVEAUX_RELANCE,
+        facturesEchues: echues.map(({ ignoresExistants, ...row }) => row),
+        journal,
+      },
+    });
+  } catch (error) {
+    console.error('Erreur GET /api/clients/relances:', error);
+    res.status(500).json({ success: false, message: 'Erreur lors de la récupération des relances', error: error.message });
+  }
+});
+
+/**
+ * POST /api/clients/relances/executer
+ * Déclenchement manuel des relances pour l'entreprise connectée (même
+ * moteur que le cron quotidien ; anti-doublon par niveau). La démo en
+ * lecture seule est bloquée par demoReadOnlyGuard (403) avant d'arriver ici.
+ */
+router.post('/relances/executer', async (req, res) => {
+  try {
+    const bilan = await executerRelancesEntreprise(req.entrepriseId, {
+      declencheur: 'manuel',
+      userId: req.userId ?? null,
+    });
+    res.json({ success: true, data: bilan });
+  } catch (error) {
+    console.error('Erreur POST /api/clients/relances/executer:', error);
+    res.status(error.status || 500).json({ success: false, message: error.message });
+  }
+});
+
+/**
+ * PUT /api/clients/relances/clients/:clientId
+ * Active/désactive les relances automatiques pour un client.
+ */
+router.put('/relances/clients/:clientId', async (req, res) => {
+  try {
+    const clientId = parseInt(req.params.clientId, 10);
+    const { relancesActives } = req.body || {};
+    if (!Number.isSafeInteger(clientId) || typeof relancesActives !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'relancesActives (booléen) est requis.' });
+    }
+    const [existing] = await db.select().from(clients).where(and(
+      eq(clients.id, clientId),
+      eq(clients.entrepriseId, req.entrepriseId),
+    )).limit(1);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Client non trouvé ou accès non autorisé' });
+    }
+    const [updated] = await db.update(clients)
+      .set({ relancesActives, updatedAt: new Date() })
+      .where(and(eq(clients.id, clientId), eq(clients.entrepriseId, req.entrepriseId)))
+      .returning();
+    await logAudit({
+      ...extractAuditInfo(req),
+      action: 'UPDATE',
+      table: 'clients',
+      recordId: clientId,
+      ancienneValeur: { relancesActives: existing.relancesActives },
+      nouvelleValeur: { relancesActives },
+      description: `Relances automatiques ${relancesActives ? 'activées' : 'désactivées'} pour le client ${existing.nom}`,
+    });
+    res.json({ success: true, data: updated });
+  } catch (error) {
+    console.error('Erreur PUT /api/clients/relances/clients/:clientId:', error);
+    res.status(500).json({ success: false, message: 'Erreur lors de la mise à jour des relances du client', error: error.message });
+  }
+});
+
+/**
  * GET /api/clients/:id
  * Récupère un client spécifique
  */
@@ -1010,6 +1127,7 @@ router.post('/', async (req, res) => {
       remise,
       soldeDu,
       actif,
+      relancesActives,
       echeancesPersonnalisees,
       modesPaiementPreferes,
       compteClientNumero = '4111',
@@ -1132,6 +1250,7 @@ router.post('/', async (req, res) => {
           remise: remise || '0',
           soldeDu: soldeDu || '0',
           actif: actif !== undefined ? actif : true,
+          relancesActives: typeof relancesActives === 'boolean' ? relancesActives : true,
           compteComptableId: collectiveAccount.id,
           echeancesPersonnalisees: echeancesPersonnalisees || null,
           modesPaiementPreferes: modesPaiementPreferes || null,
@@ -1224,6 +1343,7 @@ router.put('/:id', async (req, res) => {
       remise,
       soldeDu,
       actif,
+      relancesActives,
       echeancesPersonnalisees,
       modesPaiementPreferes,
       compteClientNumero,
@@ -1388,6 +1508,7 @@ router.put('/:id', async (req, res) => {
     if (remise !== undefined) updateData.remise = remise;
     if (soldeDu !== undefined) updateData.soldeDu = soldeDu;
     if (actif !== undefined) updateData.actif = actif;
+    if (typeof relancesActives === 'boolean') updateData.relancesActives = relancesActives;
     if (echeancesPersonnalisees !== undefined) updateData.echeancesPersonnalisees = echeancesPersonnalisees;
     if (modesPaiementPreferes !== undefined) updateData.modesPaiementPreferes = modesPaiementPreferes;
     if (collectiveAccount) updateData.compteComptableId = collectiveAccount.id;

@@ -132,3 +132,12 @@ test('la paie togolaise est Premium dans le guide et l’offre, prix inchangés'
   assert.match(offer, /9 900,00 FCFA/);
   assert.match(offer, /29 900,00 FCFA/);
 });
+
+test('les relances clients automatiques sont dans le socle Base et Premium, guide et offre', () => {
+  assert.match(guide, /Relances clients automatiques, incluses dans les forfaits Base et Premium/);
+  assert.match(guide, /niveau 1 à J\+3, niveau 2 à J\+7, niveau 3 à J\+14, niveau 4 à J\+30/);
+  assert.match(guide, /Un même niveau n’est jamais envoyé deux fois pour une facture/);
+  assert.match(guide, /désactivées client par client/);
+  assert.match(offer, /Relances clients automatiques par courriel/);
+  assert.match(offer, /J\+3, J\+7, J\+14, J\+30/);
+});

@@ -232,6 +232,9 @@ export const clients = pgTable('clients', {
   echeancesPersonnalisees: jsonb('echeances_personnalisees'), // [{jours: 30, pourcentage: 100}]
   modesPaiementPreferes: jsonb('modes_paiement_preferes'), // ['mobile_money', 'carte_bancaire']
   actif: boolean('actif').default(true),
+  // Relances clients automatiques (lot 6, 16 déc. 2026) : activées par
+  // défaut, désactivables client par client depuis l'onglet Relances.
+  relancesActives: boolean('relances_actives').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
@@ -789,6 +792,42 @@ export const paiements = pgTable('paiements', {
   userId: integer('user_id').references(() => users.id),
   createdAt: timestamp('created_at').defaultNow(),
 });
+
+// Journal des relances clients automatiques (lot 6, 16 déc. 2026) :
+// chaque tentative est journalisée (envoyée, échec ou ignorée + raison).
+// Niveaux selon le retard : 1 à J+3, 2 à J+7, 3 à J+14, 4 à J+30 ; une
+// relance n'est envoyée que si son niveau dépasse la dernière relance
+// envoyée pour la facture (anti-doublon). L'index unique partiel sur
+// (facture_id, niveau) pour les statuts en_cours/envoye sert de verrou :
+// la ligne « en_cours » est insérée AVANT l'envoi du courriel, puis
+// finalisée en envoye/echec — deux exécutions simultanées (cron +
+// déclenchement manuel) ne peuvent pas envoyer deux fois le même niveau.
+export const relancesClients = pgTable('relances_clients', {
+  id: serial('id').primaryKey(),
+  entrepriseId: integer('entreprise_id').references(() => entreprises.id).notNull(),
+  factureId: integer('facture_id').references(() => factures.id).notNull(),
+  clientId: integer('client_id').references(() => clients.id).notNull(),
+  niveau: integer('niveau').notNull(),
+  joursRetard: integer('jours_retard'),
+  destinataire: varchar('destinataire', { length: 255 }),
+  // en_cours (transitoire, verrou) | envoye | echec | ignore
+  statut: varchar('statut', { length: 20 }).notNull(),
+  raison: text('raison'),
+  montantRestant: decimal('montant_restant', { precision: 15, scale: 2 }),
+  dateEcheance: date('date_echeance'),
+  // automatique (cron quotidien) | manuel (bouton dans l'interface)
+  declencheur: varchar('declencheur', { length: 20 }).notNull().default('automatique'),
+  userId: integer('user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+}, (table) => ({
+  entrepriseDateIdx: index('relances_clients_entreprise_date_idx')
+    .on(table.entrepriseId, table.createdAt),
+  factureIdx: index('relances_clients_facture_idx').on(table.factureId),
+  niveauVerrouUnique: uniqueIndex('relances_clients_facture_niveau_verrou')
+    .on(table.factureId, table.niveau)
+    .where(sql`${table.statut} IN ('en_cours', 'envoye')`),
+}));
 
 export const notesCredit = pgTable('notes_credit', {
   id: serial('id').primaryKey(),

@@ -26,6 +26,7 @@ export function ClientsModule() {
     { id: 'paiements', label: '💳 Paiements', icon: '💳' },
     { id: 'table-prix', label: '💰 Table de Prix', icon: '💰' },
     { id: 'etats-compte', label: '📋 États de Compte', icon: '📋' },
+    { id: 'relances', label: '🔔 Relances', icon: '🔔' },
     { id: 'rapports', label: '📊 Rapports', icon: '📊' },
     { id: 'parametres', label: '⚙️ Paramètres Client', icon: '⚙️' },
   ];
@@ -2527,44 +2528,173 @@ function PaiementsTab() {
 }
 
 // ==========================================
-// ONGLET 5: RELANCES AUTOMATIQUES
+// ONGLET 5: RELANCES AUTOMATIQUES (lot 6, 16 déc. 2026)
+// Factures échues, niveaux J+3/J+7/J+14/J+30, envoi automatique
+// quotidien + déclenchement manuel, journal, activation par client.
+// Inclus Base et Premium (socle facturation/clients).
 // ==========================================
 function RelancesTab() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const load = async () => {
+    try {
+      const res = await api.get('/clients/relances');
+      setData(res.data);
+    } catch (err) {
+      setError(err.message || 'Erreur lors du chargement des relances.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const lancerRelances = async () => {
+    setRunning(true);
+    setMessage('');
+    setError('');
+    try {
+      const res = await api.post('/clients/relances/executer', {});
+      const bilan = res.data;
+      setMessage(`Relances exécutées : ${bilan.envoyees} envoyée(s), ${bilan.ignorees} ignorée(s), ${bilan.echecs} échec(s), ${bilan.sansAction} sans action (niveau déjà relancé ou palier non atteint).`);
+      await load();
+    } catch (err) {
+      setError(err.message || 'Erreur lors de l’exécution des relances.');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const basculerClient = async (clientId, relancesActives) => {
+    setError('');
+    try {
+      await api.put(`/clients/relances/clients/${clientId}`, { relancesActives });
+      await load();
+    } catch (err) {
+      setError(err.message || 'Erreur lors de la mise à jour du client.');
+    }
+  };
+
+  const formatMontant = (montant) => `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(Number(montant || 0))} FCFA`;
+  const formatDate = (valeur) => (valeur ? new Date(valeur).toLocaleDateString('fr-FR') : '—');
+  const statutLabel = { envoye: '✅ Envoyée', echec: '❌ Échec', ignore: '⏭️ Ignorée', en_cours: '⏳ En cours' };
+  const actionLabel = (facture) => {
+    if (facture.actionPrevue === 'envoyer') return `Relance niveau ${facture.niveau} à envoyer`;
+    if (facture.actionPrevue === 'ignorer') return facture.raison;
+    return facture.raison || 'Aucune action';
+  };
+
+  if (loading) return <div>Chargement des relances…</div>;
+
+  const facturesEchues = data?.facturesEchues || [];
+  const journal = data?.journal || [];
+  const totalEchu = facturesEchues.reduce((sum, f) => sum + Number(f.soldeRestant || 0), 0);
+
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
         <h3>🔔 Relances Automatiques</h3>
+        <Button variant="primary" onClick={lancerRelances} disabled={running}>
+          {running ? 'Envoi en cours…' : '▶️ Lancer les relances maintenant'}
+        </Button>
       </div>
 
-      <div style={{ 
-        padding: '40px', 
-        textAlign: 'center',
-        backgroundColor: '#f8f9fa',
-        borderRadius: '8px',
-        border: '2px dashed #dee2e6'
-      }}>
-        <div style={{ fontSize: '64px', marginBottom: '20px' }}>🚧</div>
-        <h3 style={{ color: '#666', marginBottom: '10px' }}>Fonctionnalité à venir</h3>
-        <p style={{ color: '#999', fontSize: '16px' }}>
-          Les relances automatiques par email et SMS seront disponibles prochainement.
-        </p>
-        <p style={{ color: '#999', fontSize: '14px', marginTop: '15px' }}>
-          Cette fonctionnalité permettra:
-        </p>
-        <ul style={{ 
-          color: '#999', 
-          fontSize: '14px', 
-          textAlign: 'left', 
-          maxWidth: '600px', 
-          margin: '10px auto',
-          lineHeight: '1.8'
-        }}>
-          <li>Configuration des délais de relance (J+7, J+14, J+21)</li>
-          <li>Envoi automatique d'emails et SMS</li>
-          <li>Modèles personnalisables</li>
-          <li>Historique des relances envoyées</li>
-        </ul>
-      </div>
+      <p style={{ color: '#555', lineHeight: 1.6 }}>
+        Les factures échues non réglées sont relancées automatiquement par courriel chaque jour,
+        selon le retard : <strong>niveau 1 à J+3, niveau 2 à J+7, niveau 3 à J+14, niveau 4 à J+30</strong>,
+        avec un ton de plus en plus ferme. Un même niveau n’est jamais envoyé deux fois pour une facture.
+        Les clients sans courriel, inactifs ou dont les relances sont désactivées sont ignorés (raison journalisée).
+      </p>
+
+      {message && <div style={{ backgroundColor: '#e8f8f0', border: '1px solid #2ecc71', borderRadius: '6px', padding: '12px', marginBottom: '15px' }}>{message}</div>}
+      {error && <div style={{ backgroundColor: '#fdecea', border: '1px solid #e74c3c', borderRadius: '6px', padding: '12px', marginBottom: '15px' }}>{error}</div>}
+
+      <h4>Factures échues ({facturesEchues.length}) — solde total {formatMontant(totalEchu)}</h4>
+      {facturesEchues.length === 0 ? (
+        <p style={{ color: '#999' }}>Aucune facture échue non réglée. 🎉</p>
+      ) : (
+        <div style={{ overflowX: 'auto', marginBottom: '30px' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+            <thead>
+              <tr style={{ backgroundColor: '#f1f3f5', textAlign: 'left' }}>
+                <th style={{ padding: '8px' }}>Facture</th>
+                <th style={{ padding: '8px' }}>Client</th>
+                <th style={{ padding: '8px' }}>Échéance</th>
+                <th style={{ padding: '8px' }}>Retard</th>
+                <th style={{ padding: '8px' }}>Niveau</th>
+                <th style={{ padding: '8px', textAlign: 'right' }}>Solde restant</th>
+                <th style={{ padding: '8px' }}>Dernière relance</th>
+                <th style={{ padding: '8px' }}>Prochaine action</th>
+                <th style={{ padding: '8px' }}>Relances du client</th>
+              </tr>
+            </thead>
+            <tbody>
+              {facturesEchues.map((facture) => (
+                <tr key={facture.factureId} style={{ borderBottom: '1px solid #e9ecef' }}>
+                  <td style={{ padding: '8px' }}>{facture.numeroFacture || `#${facture.factureId}`}</td>
+                  <td style={{ padding: '8px' }}>{facture.clientNom}{facture.clientEmail ? <div style={{ color: '#888', fontSize: '12px' }}>{facture.clientEmail}</div> : <div style={{ color: '#c0392b', fontSize: '12px' }}>sans courriel</div>}</td>
+                  <td style={{ padding: '8px' }}>{formatDate(facture.dateEcheance)}</td>
+                  <td style={{ padding: '8px' }}>{facture.joursRetard} j</td>
+                  <td style={{ padding: '8px' }}>{facture.niveau > 0 ? `Niveau ${facture.niveau}` : '— (avant J+3)'}</td>
+                  <td style={{ padding: '8px', textAlign: 'right' }}>{formatMontant(facture.soldeRestant)}</td>
+                  <td style={{ padding: '8px' }}>{facture.derniereRelance ? `${statutLabel[facture.derniereRelance.statut] || facture.derniereRelance.statut} (niveau ${facture.derniereRelance.niveau}, ${formatDate(facture.derniereRelance.date)})` : 'Aucune'}</td>
+                  <td style={{ padding: '8px' }}>{actionLabel(facture)}</td>
+                  <td style={{ padding: '8px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={facture.relancesActives !== false}
+                        onChange={(e) => basculerClient(facture.clientId, e.target.checked)}
+                      />
+                      {facture.relancesActives !== false ? 'Activées' : 'Désactivées'}
+                    </label>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h4>Journal des relances</h4>
+      {journal.length === 0 ? (
+        <p style={{ color: '#999' }}>Aucune relance journalisée pour le moment.</p>
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+            <thead>
+              <tr style={{ backgroundColor: '#f1f3f5', textAlign: 'left' }}>
+                <th style={{ padding: '8px' }}>Date</th>
+                <th style={{ padding: '8px' }}>Facture</th>
+                <th style={{ padding: '8px' }}>Client</th>
+                <th style={{ padding: '8px' }}>Niveau</th>
+                <th style={{ padding: '8px' }}>Destinataire</th>
+                <th style={{ padding: '8px', textAlign: 'right' }}>Solde relancé</th>
+                <th style={{ padding: '8px' }}>Statut</th>
+                <th style={{ padding: '8px' }}>Raison / déclencheur</th>
+              </tr>
+            </thead>
+            <tbody>
+              {journal.map((ligne) => (
+                <tr key={ligne.id} style={{ borderBottom: '1px solid #e9ecef' }}>
+                  <td style={{ padding: '8px' }}>{ligne.createdAt ? new Date(ligne.createdAt).toLocaleString('fr-FR') : '—'}</td>
+                  <td style={{ padding: '8px' }}>{ligne.numeroFacture || `#${ligne.factureId}`}</td>
+                  <td style={{ padding: '8px' }}>{ligne.clientNom || '—'}</td>
+                  <td style={{ padding: '8px' }}>Niveau {ligne.niveau}</td>
+                  <td style={{ padding: '8px' }}>{ligne.destinataire || '—'}</td>
+                  <td style={{ padding: '8px', textAlign: 'right' }}>{formatMontant(ligne.montantRestant)}</td>
+                  <td style={{ padding: '8px' }}>{statutLabel[ligne.statut] || ligne.statut}</td>
+                  <td style={{ padding: '8px' }}>{ligne.raison || (ligne.declencheur === 'manuel' ? 'Déclenchement manuel' : 'Automatique quotidien')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

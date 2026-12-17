@@ -3,6 +3,7 @@ import app from '../backend/src/app.js';
 import { createRequestDatabase } from '../backend/src/db.js';
 import { runtimeContext } from '../backend/src/runtime-context.js';
 import { purgeExpiredTrials } from '../backend/src/services/trialLifecycle.js';
+import { executerRelancesQuotidiennes } from '../backend/src/services/relancesClients.js';
 
 // Pool Neon PAR REQUÊTE (corrigé le 12 déc. 2026). La réutilisation
 // du pool entre requêtes (28 nov.) est interdite par Cloudflare
@@ -32,6 +33,11 @@ export default {
       console.error('Purge cron impossible : DATABASE_URL absente.');
       return;
     }
+    // Le service courriel lit MAKE_WEBHOOK_URL dans process.env : en cron,
+    // le secret arrive par env (pas de requête HTTP pour l'injecter).
+    if (env.MAKE_WEBHOOK_URL && !process.env.MAKE_WEBHOOK_URL) {
+      process.env.MAKE_WEBHOOK_URL = env.MAKE_WEBHOOK_URL;
+    }
     const database = createRequestDatabase(connectionString);
     ctx.waitUntil((async () => {
       try {
@@ -41,6 +47,15 @@ export default {
             uploads: env.UPLOADS || null,
           });
           console.log('Purge quotidienne terminée:', JSON.stringify(summary));
+          // Relances clients automatiques (lot 6, 16 déc. 2026) : après la
+          // purge, toutes entreprises actives hors démos, échec d'une
+          // entreprise sans bloquer les autres (géré dans le service).
+          try {
+            const relances = await executerRelancesQuotidiennes();
+            console.log('Relances clients quotidiennes terminées:', JSON.stringify(relances));
+          } catch (error) {
+            console.error('Relances clients quotidiennes échouées:', error);
+          }
         });
       } catch (error) {
         console.error('Purge quotidienne échouée:', error);
