@@ -88,9 +88,9 @@ test('le guide décrit la comptabilité SYSCOHADA, les journaux et le parcours v
   assert.doesNotMatch(guide, /\d+\s+comptes/, 'Le guide ne doit pas annoncer de nombre de comptes (Cap, 18 déc. 2026)');
   assert.doesNotMatch(offer, /\d+\s+comptes/, 'Les offres ne doivent pas annoncer de nombre de comptes (Cap, 18 déc. 2026)');
   assert.match(guide, /Journaux, écritures, grand livre, balance, états financiers/);
-  assert.match(guide, /Devis, factures, bons de livraison, règlements/);
+  assert.match(guide, /Devis transformables en facture, factures envoyables au client par courriel, bons de livraison, règlements/);
   assert.match(guide, /TVA : taux de l’entreprise choisi à l’inscription/);
-  assert.match(guide, /Écritures récurrentes, historique d’audit, exports de données/);
+  assert.match(guide, /Écritures récurrentes, historique d’audit et contrôle d’intégrité des écritures/);
 });
 
 test('toutes les entrées du sommaire du guide pointent vers une section existante', () => {
@@ -156,4 +156,26 @@ test('aucune commission ni utilisateur supplémentaire dans le guide et les offr
   assert.match(offer, /showInternalNote = false/, 'La note interne commerciale ne doit pas être publique par défaut');
   assert.match(guide, /9 900 XOF \/ mois/);
   assert.match(guide, /29 900 XOF \/ mois/);
+});
+
+test('audit 18 déc. 2026 : aucune sauvegarde programmée promise, exports et import réels décrits', () => {
+  // Les configurations de sauvegarde existent en base mais aucune exécution
+  // programmée ne les lance : le guide ne doit pas les promettre.
+  assert.doesNotMatch(guide, /sauvegardes programmées/i);
+  assert.doesNotMatch(offer, /sauvegardes programmées/i);
+  assert.match(guide, /import CSV\/Excel des clients, fournisseurs, produits et du plan comptable/);
+  assert.match(guide, /export complet téléchargeable/);
+  assert.match(offer, /Import CSV\/Excel des clients, fournisseurs, produits et du plan comptable/);
+  assert.match(guide, /contrôle d’intégrité des écritures/);
+  assert.match(offer, /contrôle d’intégrité des écritures/);
+  assert.match(guide, /Devis transformables en facture, factures envoyables au client par courriel/);
+  assert.match(guide, /en lecture par défaut et sans consommer d’utilisateur du forfait/);
+  assert.match(offer, /Accès nominatif gratuit pour le cabinet comptable, en lecture par défaut/);
+  // Support : aligné sur les descriptions publiques des plans.
+  assert.match(guide, /3 utilisateurs inclus, support par courriel/);
+  assert.match(guide, /10 utilisateurs inclus, support prioritaire/);
+  assert.match(offer, /Support par courriel/);
+  assert.match(offer, /Support prioritaire/);
+  // Annuel : 2 mois offerts inclus dans le prix annuel, pas en plus.
+  assert.match(offer, /10 mois payés sur 12 \(2 mois offerts inclus\)/);
 });

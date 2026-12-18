@@ -102,8 +102,8 @@
         <table>
           <thead><tr><th>Forfait</th><th>Prix</th><th>Fonctions</th></tr></thead>
           <tbody>
-            <tr><td><strong>Base</strong></td><td>9 900 XOF / mois<br>99 000 XOF / an</td><td>Socle complet : ventes avec relances clients automatiques par courriel (J+3, J+7, J+14, J+30), achats, trésorerie prévisionnelle 30 jours au tableau de bord et rapprochement bancaire assisté (import du relevé CSV et propositions automatiques de pointage), stock, comptabilité, rapports, module Dépenses, TVA, clôture d&#8217;exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus.</td></tr>
-            <tr><td><strong>Premium</strong></td><td>29 900 XOF / mois<br>299 000 XOF / an</td><td>Fonctions Base, plus la lecture OCR des factures fournisseurs par photo (français), le calcul automatique du coût réel et du prix de vente, la comptabilité associative, la paie togolaise (CNSS, AMU, IRPP, bulletins et livre de paie) et le détail des montants des états financiers. 10 utilisateurs inclus.</td></tr>
+            <tr><td><strong>Base</strong></td><td>9 900 XOF / mois<br>99 000 XOF / an</td><td>Socle complet : ventes avec relances clients automatiques par courriel (J+3, J+7, J+14, J+30), achats, trésorerie prévisionnelle 30 jours au tableau de bord et rapprochement bancaire assisté (import du relevé CSV et propositions automatiques de pointage), stock, comptabilité, rapports, module Dépenses, TVA, clôture d&#8217;exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.</td></tr>
+            <tr><td><strong>Premium</strong></td><td>29 900 XOF / mois<br>299 000 XOF / an</td><td>Fonctions Base, plus la lecture OCR des factures fournisseurs par photo (français), le calcul automatique du coût réel et du prix de vente, la comptabilité associative, la paie togolaise (CNSS, AMU, IRPP, bulletins et livre de paie) et le détail des montants des états financiers. 10 utilisateurs inclus, support prioritaire.</td></tr>
           </tbody>
         </table>
       </div>
@@ -139,7 +139,7 @@
       <h2>Ventes et clients</h2>
       <ul>
         <li>Fiches clients avec identifiant unique et état de compte.</li>
-        <li>Devis, factures, bons de livraison, règlements (partiels ou totaux), échéances et escompte de règlement. Une facture client enregistrée est comptabilisée immédiatement, avec sortie de stock le cas échéant, et peut être encaissée aussitôt ; une facture non enregistrée n&#8217;est pas conservée.</li>
+        <li>Devis transformables en facture, factures envoyables au client par courriel, bons de livraison, règlements (partiels ou totaux), échéances et escompte de règlement. Une facture client enregistrée est comptabilisée immédiatement, avec sortie de stock le cas échéant, et peut être encaissée aussitôt ; une facture non enregistrée n&#8217;est pas conservée.</li>
         <li>Relances clients automatiques, incluses dans les forfaits Base et Premium : les factures échues non réglées sont relancées par courriel chaque jour selon le retard (niveau 1 à J+3, niveau 2 à J+7, niveau 3 à J+14, niveau 4 à J+30, avec un ton de plus en plus ferme), ou à la demande depuis l&#8217;onglet Relances du module Clients. Le courriel indique le nom de l&#8217;entreprise, le numéro de facture, le solde restant en XOF et la date d&#8217;échéance. Un même niveau n&#8217;est jamais envoyé deux fois pour une facture ; chaque tentative est journalisée (envoyée, échec ou ignorée avec la raison) et les relances peuvent être désactivées client par client.</li>
         <li>Retours et avoirs, notes de débit client.</li>
         <li>TVA : taux de l&#8217;entreprise choisi à l&#8217;inscription (0 %, 18 % ou taux personnalisé), appliqué aux devis, factures et achats, avec aperçu TVA sur les ventes.</li>
@@ -197,7 +197,7 @@
         <li>Journaux, écritures, grand livre, balance, états financiers (bilan, compte de résultat), avec détail des montants en Premium.</li>
         <li>Bilan présenté en montants signés qui s&#8217;additionnent aux totaux actif et passif : perte reportée et dépréciations en négatif, soldes créditeurs de tiers (par exemple 422 personnel) en dettes, découvert bancaire et caisse créditrice (571) en trésorerie passif. Tous les montants du logiciel et des documents sont libellés en XOF.</li>
         <li>Clôture et réouverture d&#8217;exercice, avec protection des périodes clôturées.</li>
-        <li>Écritures récurrentes, historique d&#8217;audit, exports de données.</li>
+        <li>Écritures récurrentes, historique d&#8217;audit et contrôle d&#8217;intégrité des écritures (écritures non équilibrées, sans lignes, doublons et lacunes de numérotation signalés), exports de données.</li>
       </ul>
     </section>
 
@@ -235,9 +235,9 @@
     <section id="autres">
       <h2>Autres fonctionnalités</h2>
       <ul>
-        <li>Utilisateurs et droits par module ; accès nominatif gratuit pour le cabinet comptable de l&#8217;entreprise. Un utilisateur créé par l&#8217;administrateur de l&#8217;entreprise peut se connecter immédiatement avec son adresse e-mail et le mot de passe initial transmis par l&#8217;administrateur par un canal privé, sans code de vérification ; le code par e-mail ne concerne que l&#8217;inscription publique de l&#8217;entreprise. Si l&#8217;administrateur change l&#8217;adresse e-mail d&#8217;un utilisateur, la nouvelle adresse doit être vérifiée par code avant la prochaine connexion.</li>
+        <li>Utilisateurs et droits par module ; accès nominatif gratuit pour le cabinet comptable de l&#8217;entreprise, en lecture par défaut et sans consommer d&#8217;utilisateur du forfait. Un utilisateur créé par l&#8217;administrateur de l&#8217;entreprise peut se connecter immédiatement avec son adresse e-mail et le mot de passe initial transmis par l&#8217;administrateur par un canal privé, sans code de vérification ; le code par e-mail ne concerne que l&#8217;inscription publique de l&#8217;entreprise. Si l&#8217;administrateur change l&#8217;adresse e-mail d&#8217;un utilisateur, la nouvelle adresse doit être vérifiée par code avant la prochaine connexion.</li>
         <li>Lecture OCR des factures fournisseurs par photo (Premium).</li>
-        <li>Tableau de bord de suivi, import de fichiers compatibles, sauvegardes programmées.</li>
+        <li>Tableau de bord de suivi, import CSV/Excel des clients, fournisseurs, produits et du plan comptable, exports de données par domaine (CSV/JSON) et export complet téléchargeable de l&#8217;entreprise.</li>
       </ul>
     </section>
 
@@ -251,7 +251,7 @@
     </section>
 
     <div class="footer">
-      Guide de présentation rédigé à partir des fonctionnalités présentes dans l&#8217;application au 16 décembre 2026. Les droits de l&#8217;utilisateur et le forfait activé peuvent masquer certaines fonctions. Pour les décisions fiscales ou comptables, faites valider les règles et les écritures par un professionnel compétent.
+      Guide de présentation rédigé à partir des fonctionnalités présentes dans l&#8217;application au 18 décembre 2026. Les droits de l&#8217;utilisateur et le forfait activé peuvent masquer certaines fonctions. Pour les décisions fiscales ou comptables, faites valider les règles et les écritures par un professionnel compétent.
     </div>
   </main>
 

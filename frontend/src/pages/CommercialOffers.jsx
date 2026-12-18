@@ -3,7 +3,7 @@ import './commercial-offers.css';
 
 const CORE_FEATURES = [
   'Clients et fournisseurs avec identifiant unique et état de compte',
-  'Devis, factures comptabilisées à l’enregistrement, règlements, échéances et escompte de règlement',
+  'Devis transformables en facture, factures comptabilisées à l’enregistrement et envoyables au client par courriel, règlements, échéances et escompte de règlement',
   'Relances clients automatiques par courriel : factures échues relancées selon le retard (J+3, J+7, J+14, J+30, ton adapté), envoi quotidien automatique ou manuel, journal des relances, désactivation par client',
   'Retours et avoirs, notes de débit client et avoirs qualité fournisseur',
   'Commandes fournisseur, réceptions de stock et factures directes pour les services sans stock',
@@ -14,8 +14,9 @@ const CORE_FEATURES = [
   'Dépenses : création, approbations manager puis comptable, remboursement sur le compte bancaire exact (521 virement / 571 espèces) ; aucune TVA déductible automatique',
   'TVA au taux de l’entreprise choisi à l’inscription (0 %, 18 % ou personnalisé), avec aperçu TVA sur les ventes',
   'Clôture et réouverture d’exercice, avec protection des périodes clôturées',
-  'Import de fichiers compatibles',
-  'Comptabilité générale, journaux, balance, grand livre et états financiers',
+  'Import CSV/Excel des clients, fournisseurs, produits et du plan comptable ; exports par domaine (CSV/JSON) et export complet téléchargeable',
+  'Comptabilité générale, journaux, balance, grand livre et états financiers ; contrôle d’intégrité des écritures (équilibres, doublons, lacunes de numérotation)',
+  'Accès nominatif gratuit pour le cabinet comptable, en lecture par défaut, sans consommer d’utilisateur du forfait',
   'SYSCOHADA par défaut, avec plan comptable personnalisé facultatif',
   'Impôts : relevés TVA et déclarations indicatives, sans dépôt auprès de l’OTR ; aucun paiement d’impôt depuis le logiciel',
   'Gestion des utilisateurs et des droits par module',
@@ -29,7 +30,8 @@ const OFFERS = [
     description: 'Les fonctions essentielles pour suivre l’activité et tenir les comptes.',
     features: [
       ...CORE_FEATURES,
-      'Coût de revient et prix de vente définis manuellement'
+      'Coût de revient et prix de vente définis manuellement',
+      'Support par courriel'
     ],
     usersIncluded: 3,
     monthlyPrice: '9 900,00 XOF',
@@ -48,7 +50,8 @@ const OFFERS = [
       'Comptabilité associative : budgets, financements et dépenses par projet',
       'Suivi des paiements partiels et du solde des projets',
       'Paie togolaise : CNSS, AMU, IRPP, prime d’ancienneté et congés automatiques, bulletins, livre de paie, états DRC/IRPP, remboursement de notes de frais sur le bulletin et export CSV des écritures pour les auditeurs (taux modifiables)',
-      'Détail des montants des états financiers et accès aux opérations'
+      'Détail des montants des états financiers et accès aux opérations',
+      'Support prioritaire'
     ],
     usersIncluded: 10,
     monthlyPrice: '29 900,00 XOF',
@@ -89,7 +92,7 @@ export default function CommercialOffers({ showInternalNote = false }) {
               </div>
               <small>Par entreprise · {offer.usersIncluded} utilisateurs inclus</small>
               <div className="commercial-offer-card__annual">
-                {offer.annualPrice} / an · 2 mois offerts
+                {offer.annualPrice} / an, soit 10 mois payés sur 12 (2 mois offerts inclus)
               </div>
             </div>
             <h4>Fonctionnalités incluses</h4>
