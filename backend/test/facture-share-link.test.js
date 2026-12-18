@@ -80,7 +80,7 @@ test('page imprimable : échappe les données utilisateur (XSS) et affiche les t
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /Prestation &lt;b&gt;test&lt;\/b&gt;/);
   assert.match(html, /Client &quot;Test&quot; &amp; Cie/);
-  assert.match(html, /118\s?000,00 FCFA/);
+  assert.match(html, /118\s?000,00 XOF/);
   assert.match(html, /window\.print\(\)/);
   assert.match(html, /FACT-2026-3-0001/);
 });

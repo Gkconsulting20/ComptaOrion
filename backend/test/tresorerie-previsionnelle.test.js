@@ -90,7 +90,7 @@ test('alerte solde négatif : première date, montant et minimum', () => {
   assert.equal(alerte.montant, -50000);
   assert.equal(alerte.minimum, -60000);
   assert.equal(alerte.dateMinimum, '2026-12-25');
-  assert.match(alerte.message, /FCFA/);
+  assert.match(alerte.message, /XOF/);
 });
 
 test('alerte chute forte sans négatif : minimum perd au moins la moitié du départ', () => {
@@ -171,6 +171,6 @@ test('branchements : overview en un appel, prévisions trésorerie même service
   assert.match(guide, /Trésorerie prévisionnelle 30 jours/);
   const offres = readFileSync(new URL('../../frontend/src/pages/CommercialOffers.jsx', import.meta.url), 'utf8');
   assert.match(offres, /Trésorerie prévisionnelle 30 jours/);
-  assert.match(offres, /9 900,00 FCFA/);
-  assert.match(offres, /29 900,00 FCFA/);
+  assert.match(offres, /9 900,00 XOF/);
+  assert.match(offres, /29 900,00 XOF/);
 });

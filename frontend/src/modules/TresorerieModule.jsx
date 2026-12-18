@@ -270,19 +270,19 @@ export function TresorerieModule() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', marginBottom: '30px' }}>
           <div style={{ padding: '20px', backgroundColor: '#667eea', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Solde Total</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(dashboardStats.solde_total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(dashboardStats.solde_total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>{dashboardStats.nb_comptes_actifs || 0} comptes actifs</div>
           </div>
 
           <div style={{ padding: '20px', backgroundColor: '#27ae60', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Solde Banques</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(dashboardStats.solde_banques || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(dashboardStats.solde_banques || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>Comptes bancaires</div>
           </div>
 
           <div style={{ padding: '20px', backgroundColor: '#f39c12', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Solde Caisses</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(dashboardStats.solde_caisses || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(dashboardStats.solde_caisses || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>Liquidités</div>
           </div>
         </div>
@@ -315,7 +315,7 @@ export function TresorerieModule() {
                   </span>
                 </td>
                 <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: parseFloat(compte.soldeActuel) >= 0 ? '#27ae60' : '#e74c3c' }}>
-                  {Number(compte.soldeActuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  {Number(compte.soldeActuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
               </tr>
             ))}
@@ -378,9 +378,9 @@ export function TresorerieModule() {
                     {compte.type || 'banque'}
                   </span>
                 </td>
-                <td style={{ padding: '12px', textAlign: 'right' }}>{Number(compte.soldeInitial || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                <td style={{ padding: '12px', textAlign: 'right' }}>{Number(compte.soldeInitial || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
                 <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: parseFloat(compte.soldeActuel) >= 0 ? '#27ae60' : '#e74c3c' }}>
-                  {Number(compte.soldeActuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  {Number(compte.soldeActuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
                 <td style={{ padding: '12px', textAlign: 'center' }}>
                   <span style={{
@@ -489,7 +489,7 @@ export function TresorerieModule() {
                 <td style={{ padding: '12px' }}>{transaction.description || '-'}</td>
                 <td style={{ padding: '12px' }}>{transaction.categorie || '-'}</td>
                 <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: transaction.type === 'encaissement' ? '#27ae60' : '#e74c3c' }}>
-                  {transaction.type === 'encaissement' ? '+' : '-'}{Number(transaction.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  {transaction.type === 'encaissement' ? '+' : '-'}{Number(transaction.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
               </tr>
             ))}
@@ -572,27 +572,27 @@ export function TresorerieModule() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '30px' }}>
           <div style={{ padding: '20px', backgroundColor: '#667eea', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Solde Actuel</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(previsions.soldeActuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(previsions.soldeActuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>Tous comptes confondus</div>
           </div>
 
           <div style={{ padding: '20px', backgroundColor: '#27ae60', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Créances à Recevoir</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>+{Number(previsions.creances?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>+{Number(previsions.creances?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>{previsions.creances?.count || 0} facture(s) client</div>
           </div>
 
           <div style={{ padding: '20px', backgroundColor: '#e74c3c', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Dettes à Payer</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>-{Number(previsions.dettes?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>-{Number(previsions.dettes?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>{previsions.dettes?.count || 0} facture(s) fournisseur</div>
           </div>
 
           <div style={{ padding: '20px', backgroundColor: variationColor, color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Solde Prévu</div>
-            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(previsions.soldePrevu || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+            <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{Number(previsions.soldePrevu || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
             <div style={{ fontSize: '12px', opacity: 0.8 }}>
-              {variation >= 0 ? '↗' : '↘'} {Math.abs(variation).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+              {variation >= 0 ? '↗' : '↘'} {Math.abs(variation).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
             </div>
           </div>
         </div>
@@ -612,13 +612,13 @@ export function TresorerieModule() {
               <tr key={index} style={{ borderBottom: '1px solid #dee2e6' }}>
                 <td style={{ padding: '12px', fontWeight: 'bold' }}>{proj.periode}</td>
                 <td style={{ padding: '12px', textAlign: 'right', color: '#27ae60' }}>
-                  +{Number(proj.encaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  +{Number(proj.encaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
                 <td style={{ padding: '12px', textAlign: 'right', color: '#e74c3c' }}>
-                  -{Number(proj.decaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  -{Number(proj.decaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
                 <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: parseFloat(proj.soldePrevu) >= 0 ? '#27ae60' : '#e74c3c' }}>
-                  {Number(proj.soldePrevu || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  {Number(proj.soldePrevu || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
               </tr>
             ))}
@@ -640,7 +640,7 @@ export function TresorerieModule() {
                   <tr key={facture.id} style={{ borderBottom: '1px solid #dee2e6' }}>
                     <td style={{ padding: '12px' }}>{facture.numero || `#${facture.id}`}</td>
                     <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: '#27ae60' }}>
-                      {Number(facture.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                      {Number(facture.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                     </td>
                   </tr>
                 ))}
@@ -669,7 +669,7 @@ export function TresorerieModule() {
                   <tr key={facture.id} style={{ borderBottom: '1px solid #dee2e6' }}>
                     <td style={{ padding: '12px' }}>{facture.numero || `#${facture.id}`}</td>
                     <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: '#e74c3c' }}>
-                      {Number(facture.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                      {Number(facture.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                     </td>
                   </tr>
                 ))}
@@ -755,7 +755,7 @@ export function TresorerieModule() {
                   {compteComptable ? `${compteComptable.numero} - ${compteComptable.nom}` : '-'}
                 </td>
                 <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>
-                  {Number(compte.soldeInitial || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  {Number(compte.soldeInitial || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
                 <td style={{ padding: '12px', textAlign: 'center' }}>
                   <span style={{
@@ -1103,7 +1103,7 @@ export function TresorerieModule() {
     }
   };
 
-  const fmtFCFA = (valeur) => `${Number(valeur || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`;
+  const fmtXOF = (valeur) => `${Number(valeur || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`;
 
   // Détail d'un relevé importé : lignes, propositions automatiques avec
   // score, validation manuelle ligne par ligne, solde rapproché et écart.
@@ -1132,18 +1132,18 @@ export function TresorerieModule() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '15px', marginBottom: '20px' }}>
           <div style={{ padding: '15px', backgroundColor: '#e3f2fd', borderRadius: '8px' }}>
             <div style={{ fontSize: '12px', color: '#1565c0', marginBottom: '5px' }}>Solde rapproché (pointé)</div>
-            <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#1565c0' }}>{fmtFCFA(soldeRapproche)}</div>
+            <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#1565c0' }}>{fmtXOF(soldeRapproche)}</div>
           </div>
           <div style={{ padding: '15px', backgroundColor: '#f3e5f5', borderRadius: '8px' }}>
             <div style={{ fontSize: '12px', color: '#6a1b9a', marginBottom: '5px' }}>Solde final du relevé</div>
             <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#6a1b9a' }}>
-              {importReleve.soldeFinalReleve === null ? 'Non renseigné' : fmtFCFA(importReleve.soldeFinalReleve)}
+              {importReleve.soldeFinalReleve === null ? 'Non renseigné' : fmtXOF(importReleve.soldeFinalReleve)}
             </div>
           </div>
           <div style={{ padding: '15px', backgroundColor: ecart === 0 ? '#e8f5e9' : '#fff3e0', borderRadius: '8px' }}>
             <div style={{ fontSize: '12px', color: ecart === 0 ? '#388e3c' : '#f57c00', marginBottom: '5px' }}>Écart</div>
             <div style={{ fontSize: '20px', fontWeight: 'bold', color: ecart === 0 ? '#388e3c' : '#f57c00' }}>
-              {ecart === null ? '—' : fmtFCFA(ecart)}
+              {ecart === null ? '—' : fmtXOF(ecart)}
             </div>
           </div>
           <div style={{ padding: '15px', backgroundColor: '#fafafa', borderRadius: '8px' }}>
@@ -1182,7 +1182,7 @@ export function TresorerieModule() {
                     {ligne.reference ? <div style={{ fontSize: '12px', color: '#95a5a6' }}>Réf. {ligne.reference}</div> : null}
                   </td>
                   <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: ligne.montantSigne >= 0 ? '#27ae60' : '#e74c3c' }}>
-                    {fmtFCFA(ligne.montantSigne)}
+                    {fmtXOF(ligne.montantSigne)}
                   </td>
                   <td style={{ padding: '12px', textAlign: 'center' }}>
                     <span style={{ padding: '4px 8px', borderRadius: '4px', backgroundColor: fond, color: couleur, fontSize: '12px', fontWeight: 'bold' }}>{label}</span>
@@ -1202,7 +1202,7 @@ export function TresorerieModule() {
                       >
                         {ligne.propositions.map(p => (
                           <option key={p.transactionId} value={p.transactionId}>
-                            {p.score}/100 — {new Date(p.dateTransaction).toLocaleDateString('fr-FR')} · {p.description || p.tiersNom || `Transaction n° ${p.transactionId}`} · {fmtFCFA(p.montantSigne)}
+                            {p.score}/100 — {new Date(p.dateTransaction).toLocaleDateString('fr-FR')} · {p.description || p.tiersNom || `Transaction n° ${p.transactionId}`} · {fmtXOF(p.montantSigne)}
                           </option>
                         ))}
                       </select>
@@ -1264,19 +1264,19 @@ export function TresorerieModule() {
             <div style={{ padding: '15px', backgroundColor: '#e3f2fd', borderRadius: '8px' }}>
               <div style={{ fontSize: '12px', color: '#1976d2', marginBottom: '5px' }}>Solde Relevé</div>
               <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#1976d2' }}>
-                {Number(rapprochement.soldeReleve || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                {Number(rapprochement.soldeReleve || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
               </div>
             </div>
             <div style={{ padding: '15px', backgroundColor: '#f3e5f5', borderRadius: '8px' }}>
               <div style={{ fontSize: '12px', color: '#7b1fa2', marginBottom: '5px' }}>Solde Comptable</div>
               <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#7b1fa2' }}>
-                {Number(rapprochement.soldeComptable || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                {Number(rapprochement.soldeComptable || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
               </div>
             </div>
             <div style={{ padding: '15px', backgroundColor: parseFloat(rapprochement.ecart) === 0 ? '#e8f5e9' : '#fff3e0', borderRadius: '8px' }}>
               <div style={{ fontSize: '12px', color: parseFloat(rapprochement.ecart) === 0 ? '#388e3c' : '#f57c00', marginBottom: '5px' }}>Écart</div>
               <div style={{ fontSize: '20px', fontWeight: 'bold', color: parseFloat(rapprochement.ecart) === 0 ? '#388e3c' : '#f57c00' }}>
-                {Number(rapprochement.ecart || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                {Number(rapprochement.ecart || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
               </div>
             </div>
             <div style={{ padding: '15px', backgroundColor: '#fce4ec', borderRadius: '8px' }}>
@@ -1365,7 +1365,7 @@ export function TresorerieModule() {
                   </td>
                   <td style={{ padding: '12px' }}>{t.description || '-'}</td>
                   <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>
-                    {t.type === 'encaissement' ? '+' : '-'}{Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                    {t.type === 'encaissement' ? '+' : '-'}{Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                   </td>
                 </tr>
               ))}
@@ -1461,7 +1461,7 @@ export function TresorerieModule() {
                   </td>
                   <td style={{ padding: '12px' }}>{t.description || '-'}</td>
                   <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>
-                    {t.type === 'encaissement' ? '+' : '-'}{Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                    {t.type === 'encaissement' ? '+' : '-'}{Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                   </td>
                 </tr>
               ))}
@@ -1547,7 +1547,7 @@ export function TresorerieModule() {
             <input
               type="text"
               inputMode="decimal"
-              placeholder="Solde final du relevé (FCFA, facultatif)"
+              placeholder="Solde final du relevé (XOF, facultatif)"
               value={importSoldeFinal}
               onChange={(e) => setImportSoldeFinal(e.target.value)}
               style={{ padding: '8px', borderRadius: '4px', border: '1px solid #dee2e6', width: '260px' }}
@@ -1626,10 +1626,10 @@ export function TresorerieModule() {
                 <td style={{ padding: '12px' }}>
                   {new Date(r.dateDebut).toLocaleDateString('fr-FR')} - {new Date(r.dateFin).toLocaleDateString('fr-FR')}
                 </td>
-                <td style={{ padding: '12px', textAlign: 'right' }}>{Number(r.soldeReleve || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
-                <td style={{ padding: '12px', textAlign: 'right' }}>{Number(r.soldeComptable || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                <td style={{ padding: '12px', textAlign: 'right' }}>{Number(r.soldeReleve || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                <td style={{ padding: '12px', textAlign: 'right' }}>{Number(r.soldeComptable || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
                 <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold', color: parseFloat(r.ecart) === 0 ? '#27ae60' : '#e74c3c' }}>
-                  {Number(r.ecart || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                  {Number(r.ecart || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                 </td>
                 <td style={{ padding: '12px', textAlign: 'center' }}>
                   <span style={{
@@ -1772,7 +1772,7 @@ export function TresorerieModule() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}>
                     <strong>Solde comptable calculé:</strong>
                     <span style={{ fontWeight: 'bold', color: '#2c3e50' }}>
-                      {Number(rapprochementPreview.soldeComptable || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                      {Number(rapprochementPreview.soldeComptable || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                     </span>
                   </div>
                   <div style={{ marginBottom: '10px' }}>
@@ -1794,7 +1794,7 @@ export function TresorerieModule() {
                               <td style={{ padding: '6px' }}>{t.dateTransaction ? new Date(t.dateTransaction).toLocaleDateString('fr-FR') : '-'}</td>
                               <td style={{ padding: '6px' }}>{t.libelle || t.description || '-'}</td>
                               <td style={{ padding: '6px', textAlign: 'right', color: t.type === 'encaissement' ? '#27ae60' : '#e74c3c' }}>
-                                {t.type === 'encaissement' ? '+' : '-'}{Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                                {t.type === 'encaissement' ? '+' : '-'}{Number(t.montant || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                               </td>
                             </tr>
                           ))}

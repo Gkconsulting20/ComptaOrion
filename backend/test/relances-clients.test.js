@@ -81,14 +81,14 @@ test('désactivation par client, client inactif, courriel manquant/invalide = ig
   assert.match(emailInvalide.raison, /invalide/);
 });
 
-test('courriel de relance : entreprise, facture, solde FCFA, échéance, ton par niveau', () => {
+test('courriel de relance : entreprise, facture, solde XOF, échéance, ton par niveau', () => {
   const niveau1 = construireCourrielRelance({ entreprise, client: clientOk, facture: facture('2026-12-13'), niveau: 1, joursRetard: 3 });
   assert.match(niveau1.subject, /Rappel amical/);
   assert.match(niveau1.subject, /FACT-2026-0042/);
   assert.match(niveau1.html, /Entreprise Test/);
-  assert.match(niveau1.html, /150[\s\u202f]000 FCFA/);
+  assert.match(niveau1.html, /150[\s\u202f]000 XOF/);
   assert.match(niveau1.html, /13\/12\/2026/);
-  assert.doesNotMatch(niveau1.html, /XOF/);
+  assert.doesNotMatch(niveau1.html, /FCFA/);
   const niveau4 = construireCourrielRelance({ entreprise, client: clientOk, facture: facture('2026-11-16'), niveau: 4, joursRetard: 30 });
   assert.match(niveau4.subject, /Dernière relance/);
   assert.match(niveau4.html, /recouvrement/);

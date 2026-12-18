@@ -17,10 +17,10 @@
 //   Revenu net : brut − pension obligatoire (≤ 6 % du brut) − cotisations
 //   salariales maladie obligatoires (AMU) − retenues d'avantages en
 //   nature, puis abattement forfaitaire 28 % sur la fraction ≤ 10 M
-//   FCFA/an, puis charges de famille 10 000 FCFA/mois/personne (max 6).
+//   XOF/an, puis charges de famille 10 000 XOF/mois/personne (max 6).
 //   Méthode mensuelle par défaut : cumulative sur l'année (impôt sur le
 //   cumul annualisé − retenues déjà opérées), paramétrable en « simple ».
-// - SMIG 52 500 FCFA/mois depuis le 1er janv. 2023.
+// - SMIG 52 500 XOF/mois depuis le 1er janv. 2023.
 // - Taxe sur les salaires supprimée en 2019 (défaut 0) ; formation
 //   professionnelle : ligne libre, défaut 0.
 // - Heures supplémentaires (majorations par défaut, paramétrables) :

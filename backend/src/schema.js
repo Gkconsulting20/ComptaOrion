@@ -33,8 +33,8 @@ export const entreprises = pgTable('entreprises', {
   email: varchar('email', { length: 255 }),
   
   // Paramètres financiers et comptables
-  devise: varchar('devise', { length: 10 }).default('FCFA'), // FCFA, EUR, USD, GBP, CAD, etc.
-  symboleDevise: varchar('symbole_devise', { length: 10 }).default('FCFA'),
+  devise: varchar('devise', { length: 10 }).default('XOF'), // XOF, EUR, USD, GBP, CAD, etc.
+  symboleDevise: varchar('symbole_devise', { length: 10 }).default('XOF'),
   tauxTva: decimal('taux_tva', { precision: 5, scale: 2 }).default('18.00'),
   systemeComptable: systemeComptableEnum('systeme_comptable').default('SYSCOHADA'), // SYSCOHADA, IFRS, PCG
   
@@ -119,7 +119,7 @@ export const projetsAssociatifs = pgTable('projets_associatifs', {
   dateDebut: date('date_debut').notNull(),
   dateFin: date('date_fin'),
   budgetTotal: decimal('budget_total', { precision: 15, scale: 2 }).notNull(),
-  devise: varchar('devise', { length: 10 }).notNull().default('FCFA'),
+  devise: varchar('devise', { length: 10 }).notNull().default('XOF'),
   statut: varchar('statut', { length: 20 }).notNull().default('actif'),
   userId: integer('user_id').references(() => users.id),
   createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -2098,7 +2098,7 @@ export const produitPrix = pgTable('produit_prix', {
   dateExpiration: date('date_expiration'),
   
   // Devise
-  devise: varchar('devise', { length: 10 }).default('FCFA'),
+  devise: varchar('devise', { length: 10 }).default('XOF'),
   
   // Statut
   actif: boolean('actif').default(true),
@@ -2138,9 +2138,9 @@ export const tauxChange = pgTable('taux_change', {
 // Liste des devises supportées
 export const devises = pgTable('devises', {
   id: serial('id').primaryKey(),
-  code: varchar('code', { length: 10 }).notNull().unique(), // EUR, USD, FCFA, etc.
+  code: varchar('code', { length: 10 }).notNull().unique(), // EUR, USD, XOF, etc.
   nom: varchar('nom', { length: 100 }).notNull(), // Euro, Dollar US, Franc CFA, etc.
-  symbole: varchar('symbole', { length: 10 }).notNull(), // €, $, FCFA, etc.
+  symbole: varchar('symbole', { length: 10 }).notNull(), // €, $, XOF, etc.
   decimales: integer('decimales').default(2),
   actif: boolean('actif').default(true),
   createdAt: timestamp('created_at').defaultNow(),

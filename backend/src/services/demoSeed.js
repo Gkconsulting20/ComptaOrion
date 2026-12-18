@@ -11,7 +11,7 @@
 //
 // Règles :
 // - dates fixes en 2025, jamais de dates relatives ;
-// - montants FCFA réalistes, noms fictifs togolais, adresses marquées « (démo) » ;
+// - montants XOF réalistes, noms fictifs togolais, adresses marquées « (démo) » ;
 // - tous les numéros via documentNumbering.js / les helpers du projet ;
 // - identifiants globalement uniques préfixés DEMO-<entrepriseId>-… ;
 // - chaque document passe par les services métier (écritures automatiques),
@@ -1115,7 +1115,7 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
         margeBruteCible: (((m.prix - m.cout) / m.cout) * 100).toFixed(2),
         prixVenteCalcule: fmt2(m.prix), prixVenteManuel: null,
         categorieClient: 'standard', canalVente: 'tous',
-        dateEffet: '2025-01-01', devise: 'FCFA', actif: true,
+        dateEffet: '2025-01-01', devise: 'XOF', actif: true,
       };
     }));
 
@@ -1615,7 +1615,7 @@ export async function seedDemoEnterpriseTx(tx, eid, demoUserId) {
       entrepriseId: eid, code: 'PROJ-2025-001', nom: 'Programme d’appui aux coopératives agricoles — Kpalimé',
       description: 'Appui aux coopératives agricoles de Kpalimé : intrants, formation et logistique (démo).',
       dateDebut: '2025-03-01', dateFin: '2025-12-31', budgetTotal: fmt2(1000000),
-      devise: 'FCFA', statut: 'actif', userId: demoUserId,
+      devise: 'XOF', statut: 'actif', userId: demoUserId,
     }).returning();
     await tx.insert(budgetsProjetsAssociatifs).values([
       { entrepriseId: eid, projetId: projetDemo.id, poste: 'Intrants agricoles', montantAlloue: fmt2(500000), compteComptableId: null },
@@ -1988,6 +1988,7 @@ export async function createDemoEnterprise({ ipAddress = null, userAgent = null 
     ville: 'Lomé',
     pays: 'Togo',
     devise: 'XOF',
+    symboleDevise: 'XOF',
     tauxTva: '18.00',
     systemeComptable: 'SYSCOHADA',
     debutAnneeFiscale: `${DEMO_FISCAL_YEAR}-01-01`,

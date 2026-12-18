@@ -103,12 +103,12 @@ function escapeHtml(value) {
     .replaceAll('"', '&quot;');
 }
 
-export function formaterMontantFCFA(montant) {
+export function formaterMontantXOF(montant) {
   const valeur = Number(montant || 0);
   return `${new Intl.NumberFormat('fr-FR', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
-  }).format(valeur)} FCFA`;
+  }).format(valeur)} XOF`;
 }
 
 const TONS = {
@@ -134,11 +134,11 @@ const TONS = {
   },
 };
 
-/** Courriel de relance : entreprise, facture, solde restant FCFA, échéance. */
+/** Courriel de relance : entreprise, facture, solde restant XOF, échéance. */
 export function construireCourrielRelance({ entreprise, client, facture, niveau, joursRetard }) {
   const ton = TONS[niveau] || TONS[1];
   const numero = facture.numeroFacture || `n° ${facture.id}`;
-  const montant = formaterMontantFCFA(facture.soldeRestant);
+  const montant = formaterMontantXOF(facture.soldeRestant);
   const echeance = toDateOnly(facture.dateEcheance);
   const echeanceFr = echeance
     ? new Date(`${echeance}T00:00:00Z`).toLocaleDateString('fr-FR', { timeZone: 'UTC' })

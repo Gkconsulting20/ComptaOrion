@@ -13,7 +13,7 @@ const offer = readFileSync(new URL('../src/pages/CommercialOffers.jsx', import.m
 // sur ce que le guide énonce réellement, et sur son alignement avec l'offre à
 // deux forfaits (Base 9 900 / Premium 29 900, fusion validée le 27 nov. 2026).
 // Les prix sont comparés en montants numériques : l'offre les affiche
-// « 9 900,00 FCFA », le guide « 9 900 FCFA / mois ».
+// « 9 900,00 XOF », le guide « 9 900 XOF / mois ».
 
 const parseAmount = (text) => Number(text.replace(/\s/g, '').replace(',', '.'));
 
@@ -57,7 +57,7 @@ test('l’offre distingue la saisie manuelle, l’OCR et le calcul Premium', () 
   assert.match(offer, /Coût de revient et prix de vente définis manuellement/);
   assert.match(offer, /Lecture OCR des factures fournisseurs par photo/);
   assert.match(offer, /Coût moyen pondéré calculé depuis les réceptions/);
-  assert.match(offer, /29 900,00 FCFA/);
+  assert.match(offer, /29 900,00 XOF/);
   assert.match(offer, /lien WhatsApp/);
 });
 
@@ -65,9 +65,9 @@ test('les prix du guide restent alignés sur les deux forfaits de l’offre', ()
   const offerPrices = [...offer.matchAll(/(?:monthlyPrice|annualPrice): '([^']+)'/g)].map((match) => match[1]);
   assert.equal(offerPrices.length, 4, 'Deux prix mensuels et deux prix annuels doivent être documentés');
   const offerAmounts = offerPrices
-    .map((price) => parseAmount(price.replace(' FCFA', '')))
+    .map((price) => parseAmount(price.replace(' XOF', '')))
     .sort((a, b) => a - b);
-  const guidePrices = [...guide.matchAll(/([\d\s]+) FCFA \/ (?:mois|an)/g)].map((match) => parseAmount(match[1]));
+  const guidePrices = [...guide.matchAll(/([\d\s]+) XOF \/ (?:mois|an)/g)].map((match) => parseAmount(match[1]));
   assert.equal(guidePrices.length, 4, 'Le guide doit afficher les quatre prix des deux forfaits');
   assert.deepEqual(
     guidePrices.sort((a, b) => a - b),
@@ -112,13 +112,13 @@ test('le guide distingue les possibilités fiscales des démarches officielles n
   assert.match(guide, /Aucun dépôt de déclaration auprès de l’OTR, aucune validation fiscale automatique, aucun paiement d’impôt depuis le logiciel/);
 });
 
-test('le guide décrit le bilan signé, le libellé FCFA et l’utilisateur créé par l’admin', () => {
+test('le guide décrit le bilan signé, le libellé XOF et l’utilisateur créé par l’admin', () => {
   assert.match(guide, /Bilan présenté en montants signés qui s’additionnent aux totaux actif et passif/);
   assert.match(guide, /422 personnel\) en dettes, découvert bancaire et caisse créditrice \(571\) en trésorerie passif/);
-  assert.match(guide, /Tous les montants du logiciel et des documents sont libellés en FCFA/);
+  assert.match(guide, /Tous les montants du logiciel et des documents sont libellés en XOF/);
   assert.match(guide, /Un utilisateur créé par l’administrateur de l’entreprise peut se connecter immédiatement/);
   assert.match(guide, /sans code de vérification/);
-  assert.doesNotMatch(guide, /XOF/);
+  assert.doesNotMatch(guide, /FCFA/);
 });
 
 test('la paie togolaise est Premium dans le guide et l’offre, prix inchangés', () => {
@@ -129,8 +129,8 @@ test('la paie togolaise est Premium dans le guide et l’offre, prix inchangés'
   assert.match(guide, /Aucune télédéclaration/);
   assert.doesNotMatch(guide, /Paie & RH et Immobilisations : modules supprimés/);
   assert.match(offer, /Paie togolaise : CNSS, AMU, IRPP, prime d’ancienneté et congés automatiques, bulletins, livre de paie/);
-  assert.match(offer, /9 900,00 FCFA/);
-  assert.match(offer, /29 900,00 FCFA/);
+  assert.match(offer, /9 900,00 XOF/);
+  assert.match(offer, /29 900,00 XOF/);
 });
 
 test('les relances clients automatiques sont dans le socle Base et Premium, guide et offre', () => {

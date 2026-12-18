@@ -12,7 +12,7 @@ import { Table } from '../components/Table';
 import ReportPageHeader from '../components/ReportPageHeader';
 import { entrepriseHeaderHtml } from '../utils/printHeader';
 
-const fmt = (value) => `${Math.round(Number(value) || 0).toLocaleString('fr-FR')} FCFA`;
+const fmt = (value) => `${Math.round(Number(value) || 0).toLocaleString('fr-FR')} XOF`;
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
@@ -193,7 +193,7 @@ export function PaieModule() {
           description="CNSS · AMU · IRPP — forfait Premium" />
         <p>{error}</p>
         {premium && <p>Le module Paie (CNSS, AMU, IRPP, bulletins, livre de paie, états DRC/IRPP)
-          est inclus dans le forfait <strong>Premium à 29 900 FCFA/mois</strong> et pendant
+          est inclus dans le forfait <strong>Premium à 29 900 XOF/mois</strong> et pendant
           l'essai gratuit de 30 jours. Passez en Premium depuis vos paramètres d'abonnement
           pour l'activer — vos données restent inchangées.</p>}
       </div>
@@ -541,7 +541,7 @@ export function PaieModule() {
                                   </select>)}
                                 {draft.type !== 'heures_sup' && draft.type !== 'absence'
                                   && draft.type !== 'remboursement_depense' && (
-                                  <NumberInput placeholder="Montant FCFA" value={draft.amount}
+                                  <NumberInput placeholder="Montant XOF" value={draft.amount}
                                     style={{ ...inputStyle, width: 140 }}
                                     onChange={(e) => setDraft({ amount: e.target.value })} />)}
                                 <input placeholder="Libellé" value={draft.label}
@@ -648,12 +648,12 @@ export function PaieModule() {
           <p style={{ fontSize: 14 }}>Tous les taux sont modifiables par entreprise.
             Défauts officiels Togo : CNSS pension 12,5 %/4 %, prestations familiales 3 %,
             risques professionnels 2 % ; AMU 10 % (5 %/5 %) ; IRPP barème LF 2023,
-            abattement 28 % ; SMIG 52 500 FCFA ; prime d’ancienneté CCIT art. 40
+            abattement 28 % ; SMIG 52 500 XOF ; prime d’ancienneté CCIT art. 40
             (2 % après 2 ans, +1 % par an dès la 4e année, plafond 35 %) ;
             congés 2,5 jours par mois, allocation 1/12. Échéances le 15 du mois suivant.</p>
           <div style={grid}>
             {field('N° CNSS de l’employeur', numeroCnss, setNumeroCnss)}
-            {field('SMIG (FCFA)', paramsForm.smig, (v) => setParamsForm({ ...paramsForm, smig: Number(v) }), 'number')}
+            {field('SMIG (XOF)', paramsForm.smig, (v) => setParamsForm({ ...paramsForm, smig: Number(v) }), 'number')}
             {field('CNSS pension employeur %', paramsForm.cnss.pensionEmployer, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, pensionEmployer: Number(v) } }), 'number')}
             {field('CNSS pension salarié %', paramsForm.cnss.pensionEmployee, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, pensionEmployee: Number(v) } }), 'number')}
             {field('CNSS prestations familiales %', paramsForm.cnss.family, (v) => setParamsForm({ ...paramsForm, cnss: { ...paramsForm.cnss, family: Number(v) } }), 'number')}
@@ -696,7 +696,7 @@ export function PaieModule() {
             {field('Contrat (CDI, CDD…)', employeeForm.typeContrat, (v) => setEmployeeForm({ ...employeeForm, typeContrat: v }))}
             {field('Date d’embauche', employeeForm.dateEmbauche, (v) => setEmployeeForm({ ...employeeForm, dateEmbauche: v }), 'date')}
             {field('Date de départ (si parti)', employeeForm.dateDepart, (v) => setEmployeeForm({ ...employeeForm, dateDepart: v }), 'date')}
-            {field('Salaire de base (FCFA)', employeeForm.salaireBase, (v) => setEmployeeForm({ ...employeeForm, salaireBase: v }), 'number')}
+            {field('Salaire de base (XOF)', employeeForm.salaireBase, (v) => setEmployeeForm({ ...employeeForm, salaireBase: v }), 'number')}
             {field('Salaire minimum de la catégorie (prime d’ancienneté)', employeeForm.salaireMinimumCategorie, (v) => setEmployeeForm({ ...employeeForm, salaireMinimumCategorie: v }), 'number')}
             {field('Indemnité transport', employeeForm.indemnitesRegulieresTransport, (v) => setEmployeeForm({ ...employeeForm, indemnitesRegulieresTransport: v }), 'number')}
             {field('Indemnité logement (espèces)', employeeForm.indemnitesRegulieresLogement, (v) => setEmployeeForm({ ...employeeForm, indemnitesRegulieresLogement: v }), 'number')}

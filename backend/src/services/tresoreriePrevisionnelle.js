@@ -150,7 +150,7 @@ export function calculerPrevisionTresorerie({
       montant: premierNegatif.soldeProjete,
       minimum: minimum.montant,
       dateMinimum: minimum.date,
-      message: `Solde projeté négatif dès le ${premierNegatif.date} (${premierNegatif.soldeProjete} FCFA), minimum ${minimum.montant} FCFA le ${minimum.date}.`,
+      message: `Solde projeté négatif dès le ${premierNegatif.date} (${premierNegatif.soldeProjete} XOF), minimum ${minimum.montant} XOF le ${minimum.date}.`,
     });
   }
   if (depart > 0 && minimum.montant <= depart * (1 - SEUIL_CHUTE_FORTE)) {
@@ -162,7 +162,7 @@ export function calculerPrevisionTresorerie({
       montant: chute,
       soldeMinimum: minimum.montant,
       pourcentage: Math.round((chute / depart) * 100),
-      message: `Chute forte : le solde projeté perd ${chute} FCFA (${Math.round((chute / depart) * 100)} % du solde actuel) au ${minimum.date}, minimum ${minimum.montant} FCFA.`,
+      message: `Chute forte : le solde projeté perd ${chute} XOF (${Math.round((chute / depart) * 100)} % du solde actuel) au ${minimum.date}, minimum ${minimum.montant} XOF.`,
     });
   }
 

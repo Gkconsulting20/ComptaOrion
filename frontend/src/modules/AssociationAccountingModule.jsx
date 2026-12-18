@@ -18,7 +18,7 @@ const emptyProject = () => ({
 });
 const libelleDevise = (currency) => {
   const code = String(currency || 'XOF').trim().toUpperCase();
-  return code === 'XOF' ? 'FCFA' : code;
+  return code === 'FCFA' ? 'XOF' : code;
 };
 const cash = (value, currency = 'XOF') => `${amount(value)} ${libelleDevise(currency)}`;
 const newPaymentRequestKey = () => `asso-payment-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -524,7 +524,7 @@ export function AssociationAccountingModule() {
             <Field label="Bailleur principal"><input style={styles.input} value={projectForm.bailleur} maxLength={255} onChange={(event) => setProjectForm({ ...projectForm, bailleur: event.target.value })} /></Field>
             <Field label="Convention"><input style={styles.input} value={projectForm.referenceConvention} maxLength={120} onChange={(event) => setProjectForm({ ...projectForm, referenceConvention: event.target.value })} /></Field>
             <Field label="Budget total approuvé"><NumberInput style={styles.input} min="0.01" step="0.01" value={projectForm.budgetTotal} onChange={(event) => setProjectForm({ ...projectForm, budgetTotal: event.target.value })} required /></Field>
-            <Field label="Devise"><select style={styles.input} value={projectForm.devise} onChange={(event) => setProjectForm({ ...projectForm, devise: event.target.value })}>{[['XOF','FCFA'],['XAF','XAF'],['EUR','EUR'],['USD','USD'],['CDF','CDF'],['GNF','GNF'],['NGN','NGN'],['GHS','GHS']].map(([value,label]) => <option value={value} key={value}>{label}</option>)}</select></Field>
+            <Field label="Devise"><select style={styles.input} value={projectForm.devise} onChange={(event) => setProjectForm({ ...projectForm, devise: event.target.value })}>{[['XOF','XOF'],['XAF','XAF'],['EUR','EUR'],['USD','USD'],['CDF','CDF'],['GNF','GNF'],['NGN','NGN'],['GHS','GHS']].map(([value,label]) => <option value={value} key={value}>{label}</option>)}</select></Field>
             <Field label="Date de début"><input style={styles.input} type="date" value={projectForm.dateDebut} onChange={(event) => setProjectForm({ ...projectForm, dateDebut: event.target.value })} required /></Field>
             <Field label="Date de fin"><input style={styles.input} type="date" value={projectForm.dateFin} onChange={(event) => setProjectForm({ ...projectForm, dateFin: event.target.value })} /></Field>
             <div style={{ gridColumn: '1/-1' }}><Field label="Description / objectifs"><textarea style={{ ...styles.input, minHeight: 85, resize: 'vertical' }} value={projectForm.description} maxLength={4000} onChange={(event) => setProjectForm({ ...projectForm, description: event.target.value })} /></Field></div>

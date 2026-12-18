@@ -297,7 +297,7 @@ function PlanComptableTab({ data, loadAllData, openModal, api }) {
                               <td style={{ padding: '10px' }}>{compte.nom}</td>
                               <td style={{ padding: '10px', color: '#666' }}>{compte.categorie || '-'}</td>
                               <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>
-                                {parseFloat(compte.solde || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {!compte.devise || compte.devise === 'XOF' ? 'FCFA' : compte.devise}
+                                {parseFloat(compte.solde || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {!compte.devise || compte.devise === 'XOF' || compte.devise === 'FCFA' ? 'XOF' : compte.devise}
                               </td>
                             </tr>
                           ))}
@@ -486,7 +486,7 @@ function ClotureExerciceTab({ api }) {
   };
 
   const formatMontant = (val) => {
-    return Math.abs(parseFloat(val || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' FCFA';
+    return Math.abs(parseFloat(val || 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' XOF';
   };
 
   return (
@@ -1000,7 +1000,7 @@ export function ModuleComptabilite() {
     <button
       type="button"
       onClick={() => openReportDrillDown(accounts, title, { ...options, reportAmount: amount })}
-      aria-label={`Afficher les transactions composant ${title}: ${Number(amount || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA`}
+      aria-label={`Afficher les transactions composant ${title}: ${Number(amount || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`}
       title="Cliquer pour afficher les transactions"
       style={{
         padding: 0,
@@ -1015,7 +1015,7 @@ export function ModuleComptabilite() {
         cursor: 'pointer'
       }}
     >
-      {Number(amount || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+      {Number(amount || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
     </button>
   );
 
@@ -1228,8 +1228,8 @@ export function ModuleComptabilite() {
                 { key: 'dateEcriture', label: 'Date', render: (val) => new Date(val).toLocaleDateString('fr-FR') },
                 { key: 'reference', label: 'Référence' },
                 { key: 'description', label: 'Description' },
-                { key: 'totalDebit', label: 'Débit', render: (val) => `${parseFloat(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
-                { key: 'totalCredit', label: 'Crédit', render: (val) => `${parseFloat(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` },
+                { key: 'totalDebit', label: 'Débit', render: (val) => `${parseFloat(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { key: 'totalCredit', label: 'Crédit', render: (val) => `${parseFloat(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
                 { key: 'valide', label: 'Statut', render: (val) => {
                   const status = val ? 'validée' : 'à reprendre';
                   const colors = { 'à reprendre': '#d97706', validée: '#4caf50' };
@@ -1415,7 +1415,7 @@ export function ModuleComptabilite() {
                   <div style={{ padding: '12px 15px', background: '#f5f5f5', borderBottom: '1px solid #e0e0e0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <strong style={{ fontSize: '15px' }}>{compte.numero} - {compte.nom}</strong>
                     <span style={{ color: compte.solde >= 0 ? '#388e3c' : '#d32f2f', fontWeight: 'bold' }}>
-                      Solde: {compte.solde.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                      Solde: {compte.solde.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                     </span>
                   </div>
                   <Table
@@ -1424,15 +1424,15 @@ export function ModuleComptabilite() {
                       { key: 'journal', label: 'Journal' },
                       { key: 'reference', label: 'Référence' },
                       { key: 'libelle', label: 'Libellé' },
-                      { key: 'debit', label: 'Débit', render: (val) => val > 0 ? `${parseFloat(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : '-' },
-                      { key: 'credit', label: 'Crédit', render: (val) => val > 0 ? `${parseFloat(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : '-' }
+                      { key: 'debit', label: 'Débit', render: (val) => val > 0 ? `${parseFloat(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '-' },
+                      { key: 'credit', label: 'Crédit', render: (val) => val > 0 ? `${parseFloat(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '-' }
                     ]}
                     data={compte.lignes}
                     actions={false}
                   />
                   <div style={{ padding: '10px 15px', background: '#fafafa', borderTop: '1px solid #e0e0e0', display: 'flex', justifyContent: 'flex-end', gap: '30px' }}>
-                    <span>Total Débit: <strong>{compte.totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></span>
-                    <span>Total Crédit: <strong>{compte.totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></span>
+                    <span>Total Débit: <strong>{compte.totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></span>
+                    <span>Total Crédit: <strong>{compte.totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></span>
                   </div>
                 </div>
               ))}
@@ -1440,8 +1440,8 @@ export function ModuleComptabilite() {
                 <div style={{ padding: '15px', background: '#e3f2fd', borderRadius: '8px', display: 'flex', justifyContent: 'space-between' }}>
                   <strong>TOTAUX GÉNÉRAUX</strong>
                   <div>
-                    <span style={{ marginRight: '30px' }}>Débit: <strong>{data.grandLivreTotaux.totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></span>
-                    <span>Crédit: <strong>{data.grandLivreTotaux.totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong></span>
+                    <span style={{ marginRight: '30px' }}>Débit: <strong>{data.grandLivreTotaux.totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></span>
+                    <span>Crédit: <strong>{data.grandLivreTotaux.totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong></span>
                   </div>
                 </div>
               )}
@@ -1530,7 +1530,7 @@ export function ModuleComptabilite() {
               {data.balanceTotaux && (
                 <div style={{ marginTop: '15px', padding: '15px', background: data.balanceEquilibre ? '#e8f5e9' : '#ffebee', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <strong>TOTAUX:</strong> Débit: <strong>{parseFloat(data.balanceTotaux.totalDebit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong> | Crédit: <strong>{parseFloat(data.balanceTotaux.totalCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</strong>
+                    <strong>TOTAUX:</strong> Débit: <strong>{parseFloat(data.balanceTotaux.totalDebit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong> | Crédit: <strong>{parseFloat(data.balanceTotaux.totalCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</strong>
                   </div>
                   <div style={{ color: data.balanceEquilibre ? '#388e3c' : '#d32f2f', fontWeight: 'bold' }}>
                     {data.balanceEquilibre ? '✅ Balance équilibrée' : '❌ Balance non équilibrée'}
@@ -1881,7 +1881,7 @@ export function ModuleComptabilite() {
                   </label>
                 </div>
                 <FormField 
-                  label="Tolérance de déséquilibre (FCFA)"
+                  label="Tolérance de déséquilibre (XOF)"
                   type="number"
                   step="0.01"
                   value={data.parametresComptables?.toleranceDesequilibre || '0.01'}
@@ -2137,16 +2137,16 @@ export function ModuleComptabilite() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px' }}>
                       <div>
                         <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>TOTAL DÉBIT</p>
-                        <h3 style={{ margin: '5px 0 0 0', color: '#1976d2' }}>{totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h3>
+                        <h3 style={{ margin: '5px 0 0 0', color: '#1976d2' }}>{totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h3>
                       </div>
                       <div>
                         <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>TOTAL CRÉDIT</p>
-                        <h3 style={{ margin: '5px 0 0 0', color: '#7b1fa2' }}>{totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h3>
+                        <h3 style={{ margin: '5px 0 0 0', color: '#7b1fa2' }}>{totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h3>
                       </div>
                       <div>
                         <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>DIFFÉRENCE</p>
                         <h3 style={{ margin: '5px 0 0 0', color: difference === 0 ? '#388e3c' : '#d32f2f' }}>
-                          {difference.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA {difference === 0 ? '✓' : '✗'}
+                          {difference.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF {difference === 0 ? '✓' : '✗'}
                         </h3>
                       </div>
                     </div>
@@ -2220,16 +2220,16 @@ export function ModuleComptabilite() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px' }}>
                       <div>
                         <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>TOTAL DÉBIT</p>
-                        <h3 style={{ margin: '5px 0 0 0', color: '#1976d2' }}>{totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h3>
+                        <h3 style={{ margin: '5px 0 0 0', color: '#1976d2' }}>{totalDebit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h3>
                       </div>
                       <div>
                         <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>TOTAL CRÉDIT</p>
-                        <h3 style={{ margin: '5px 0 0 0', color: '#7b1fa2' }}>{totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</h3>
+                        <h3 style={{ margin: '5px 0 0 0', color: '#7b1fa2' }}>{totalCredit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</h3>
                       </div>
                       <div>
                         <p style={{ margin: 0, fontSize: '12px', color: '#666' }}>DIFFÉRENCE</p>
                         <h3 style={{ margin: '5px 0 0 0', color: difference === 0 ? '#388e3c' : '#d32f2f' }}>
-                          {difference.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA {difference === 0 ? '✓' : '✗'}
+                          {difference.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF {difference === 0 ? '✓' : '✗'}
                         </h3>
                       </div>
                     </div>
@@ -2276,10 +2276,10 @@ export function ModuleComptabilite() {
                 <div>
                   <h4 style={{ marginBottom: '15px', color: '#3498db' }}>Totaux</h4>
                   <div style={{ marginBottom: '10px' }}>
-                    <strong>Total Débit:</strong> {parseFloat(modal.item.totalDebit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                    <strong>Total Débit:</strong> {parseFloat(modal.item.totalDebit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                   </div>
                   <div style={{ marginBottom: '10px' }}>
-                    <strong>Total Crédit:</strong> {parseFloat(modal.item.totalCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                    <strong>Total Crédit:</strong> {parseFloat(modal.item.totalCredit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                   </div>
                   <div style={{ marginBottom: '10px' }}>
                     <strong>Équilibre:</strong> {
@@ -2311,10 +2311,10 @@ export function ModuleComptabilite() {
                           </td>
                           <td style={{ padding: '10px' }}>{ligne.description || '-'}</td>
                           <td style={{ padding: '10px', textAlign: 'right', color: '#1976d2', fontWeight: 'bold' }}>
-                            {ligne.type === 'debit' ? `${parseFloat(ligne.montant).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : '-'}
+                            {ligne.type === 'debit' ? `${parseFloat(ligne.montant).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '-'}
                           </td>
                           <td style={{ padding: '10px', textAlign: 'right', color: '#7b1fa2', fontWeight: 'bold' }}>
-                            {ligne.type === 'credit' ? `${parseFloat(ligne.montant).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA` : '-'}
+                            {ligne.type === 'credit' ? `${parseFloat(ligne.montant).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '-'}
                           </td>
                         </tr>
                       ))}
@@ -2425,7 +2425,7 @@ export function ModuleComptabilite() {
                           )}
                           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', backgroundColor: '#e3f2fd', fontWeight: 'bold', marginTop: '8px', borderRadius: '4px', fontSize: '13px' }}>
                             <span>Sous-total Immobilisations nettes</span>
-                            <span>{((rapportModal.data.actif?.immobilise || []).reduce((s,c) => s + (c.solde || 0), 0) + (rapportModal.data.actif?.amortissements || []).reduce((s,c) => s + (c.solde || 0), 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                            <span>{((rapportModal.data.actif?.immobilise || []).reduce((s,c) => s + (c.solde || 0), 0) + (rapportModal.data.actif?.amortissements || []).reduce((s,c) => s + (c.solde || 0), 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                           </div>
                         </div>
 
@@ -2443,7 +2443,7 @@ export function ModuleComptabilite() {
                           ))}
                           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', backgroundColor: '#e3f2fd', fontWeight: 'bold', marginTop: '8px', borderRadius: '4px', fontSize: '13px' }}>
                             <span>Sous-total Actif Circulant</span>
-                            <span>{(rapportModal.data.actif?.circulant || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                            <span>{(rapportModal.data.actif?.circulant || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                           </div>
                         </div>
 
@@ -2461,14 +2461,14 @@ export function ModuleComptabilite() {
                           ))}
                           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', backgroundColor: '#e3f2fd', fontWeight: 'bold', marginTop: '8px', borderRadius: '4px', fontSize: '13px' }}>
                             <span>Sous-total Trésorerie</span>
-                            <span>{(rapportModal.data.actif?.tresorerie || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                            <span>{(rapportModal.data.actif?.tresorerie || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                           </div>
                         </div>
                       </div>
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '15px', backgroundColor: '#1565c0', color: 'white', fontWeight: 'bold', fontSize: '15px' }}>
                         <span>TOTAL ACTIF</span>
-                        <span>{Number(rapportModal.data.actif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                        <span>{Number(rapportModal.data.actif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                       </div>
                     </div>
 
@@ -2500,7 +2500,7 @@ export function ModuleComptabilite() {
                           ))}
                           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', backgroundColor: '#f3e5f5', fontWeight: 'bold', marginTop: '8px', borderRadius: '4px', fontSize: '13px' }}>
                             <span>Sous-total Ressources durables</span>
-                            <span>{(rapportModal.data.passif?.capitaux || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                            <span>{(rapportModal.data.passif?.capitaux || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                           </div>
                         </div>
 
@@ -2518,7 +2518,7 @@ export function ModuleComptabilite() {
                           ))}
                           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', backgroundColor: '#f3e5f5', fontWeight: 'bold', marginTop: '8px', borderRadius: '4px', fontSize: '13px' }}>
                             <span>Sous-total Dettes</span>
-                            <span>{(rapportModal.data.passif?.dettes || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                            <span>{(rapportModal.data.passif?.dettes || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                           </div>
                         </div>
 
@@ -2537,7 +2537,7 @@ export function ModuleComptabilite() {
                           ))}
                           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px', backgroundColor: '#f3e5f5', fontWeight: 'bold', marginTop: '8px', borderRadius: '4px', fontSize: '13px' }}>
                             <span>Sous-total Trésorerie passif</span>
-                            <span>{(rapportModal.data.passif?.tresoreriePassif || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                            <span>{(rapportModal.data.passif?.tresoreriePassif || []).reduce((s,c) => s + (c.solde || 0), 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                           </div>
                         </div>
                         )}
@@ -2545,7 +2545,7 @@ export function ModuleComptabilite() {
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '15px', backgroundColor: '#6a1b9a', color: 'white', fontWeight: 'bold', fontSize: '15px' }}>
                         <span>TOTAL PASSIF</span>
-                        <span>{Number(rapportModal.data.passif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</span>
+                        <span>{Number(rapportModal.data.passif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</span>
                       </div>
                     </div>
                   </div>
@@ -2554,20 +2554,20 @@ export function ModuleComptabilite() {
                   <div style={{ marginTop: '20px', display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px' }}>
                     <div style={{ padding: '15px', backgroundColor: '#e3f2fd', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666', marginBottom: '5px' }}>Total Actif</div>
-                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1976d2' }}>{Number(rapportModal.data.actif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1976d2' }}>{Number(rapportModal.data.actif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                     </div>
                     <div style={{ padding: '15px', backgroundColor: rapportModal.data.equilibre ? '#e8f5e9' : '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                       {rapportModal.data.equilibre 
                         ? <div style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '16px' }}>✅ BILAN ÉQUILIBRÉ</div>
                         : <div>
                             <div style={{ color: '#c62828', fontWeight: 'bold' }}>⚠️ ÉCART</div>
-                            <div style={{ color: '#c62828', fontSize: '14px' }}>{Math.abs(rapportModal.data.actif?.total - rapportModal.data.passif?.total).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                            <div style={{ color: '#c62828', fontSize: '14px' }}>{Math.abs(rapportModal.data.actif?.total - rapportModal.data.passif?.total).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                           </div>
                       }
                     </div>
                     <div style={{ padding: '15px', backgroundColor: '#f3e5f5', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666', marginBottom: '5px' }}>Total Passif</div>
-                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#7b1fa2' }}>{Number(rapportModal.data.passif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#7b1fa2' }}>{Number(rapportModal.data.passif?.total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                     </div>
                   </div>
 
@@ -2577,7 +2577,7 @@ export function ModuleComptabilite() {
                       <div style={{ fontSize: '12px', color: '#666', marginBottom: '5px' }}>Résultat de l'exercice</div>
                       <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.resultatNet >= 0 ? '#2e7d32' : '#c62828' }}>
                         {rapportModal.data.resultatNet >= 0 ? 'BÉNÉFICE: ' : 'PERTE: '}
-                        {Math.abs(rapportModal.data.resultatNet).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                        {Math.abs(rapportModal.data.resultatNet).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                       </div>
                     </div>
                   )}
@@ -2763,11 +2763,11 @@ export function ModuleComptabilite() {
                     </div>
                     <div style={{ padding: '15px', background: '#e3f2fd', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666' }}>Total Débit</div>
-                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1976d2' }}>{(rapportModal.data.totaux?.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1976d2' }}>{(rapportModal.data.totaux?.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                     </div>
                     <div style={{ padding: '15px', background: '#f3e5f5', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666' }}>Total Crédit</div>
-                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#7b1fa2' }}>{(rapportModal.data.totaux?.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#7b1fa2' }}>{(rapportModal.data.totaux?.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                     </div>
                   </div>
                   
@@ -2806,8 +2806,8 @@ export function ModuleComptabilite() {
                         <tfoot>
                           <tr style={{ background: '#fff9e6', fontWeight: 'bold' }}>
                             <td colSpan="3" style={{ padding: '10px' }}>Total {journal.code}</td>
-                            <td style={{ padding: '10px', textAlign: 'right', color: '#1976d2' }}>{(journal.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
-                            <td style={{ padding: '10px', textAlign: 'right', color: '#7b1fa2' }}>{(journal.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                            <td style={{ padding: '10px', textAlign: 'right', color: '#1976d2' }}>{(journal.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                            <td style={{ padding: '10px', textAlign: 'right', color: '#7b1fa2' }}>{(journal.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
                           </tr>
                         </tfoot>
                       </table>
@@ -2830,15 +2830,15 @@ export function ModuleComptabilite() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px' }}>
                       <div style={{ padding: '20px', background: '#e8f5e9', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Encaissements</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2e7d32' }}>{(rapportModal.data.fluxExploitation?.encaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2e7d32' }}>{(rapportModal.data.fluxExploitation?.encaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                       <div style={{ padding: '20px', background: '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Décaissements</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c62828' }}>{(rapportModal.data.fluxExploitation?.decaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c62828' }}>{(rapportModal.data.fluxExploitation?.decaissements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                       <div style={{ padding: '20px', background: rapportModal.data.fluxExploitation?.net >= 0 ? '#e8f5e9' : '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Flux Net Exploitation</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.fluxExploitation?.net >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxExploitation?.net || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.fluxExploitation?.net >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxExploitation?.net || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                     </div>
                   </div>
@@ -2849,15 +2849,15 @@ export function ModuleComptabilite() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px', marginBottom: '15px' }}>
                       <div style={{ padding: '20px', background: '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Acquisitions</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c62828' }}>{(rapportModal.data.fluxInvestissement?.acquisitions || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c62828' }}>{(rapportModal.data.fluxInvestissement?.acquisitions || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                       <div style={{ padding: '20px', background: '#e8f5e9', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Cessions</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2e7d32' }}>{(rapportModal.data.fluxInvestissement?.cessions || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2e7d32' }}>{(rapportModal.data.fluxInvestissement?.cessions || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                       <div style={{ padding: '20px', background: rapportModal.data.fluxInvestissement?.net >= 0 ? '#e8f5e9' : '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Flux Net Investissement</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.fluxInvestissement?.net >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxInvestissement?.net || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.fluxInvestissement?.net >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxInvestissement?.net || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                     </div>
                     {(rapportModal.data.fluxInvestissement?.details || []).length > 0 && (
@@ -2890,15 +2890,15 @@ export function ModuleComptabilite() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px', marginBottom: '15px' }}>
                       <div style={{ padding: '20px', background: '#e8f5e9', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Apports (Capital, Emprunts)</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2e7d32' }}>{(rapportModal.data.fluxFinancement?.apports || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#2e7d32' }}>{(rapportModal.data.fluxFinancement?.apports || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                       <div style={{ padding: '20px', background: '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Remboursements</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c62828' }}>{(rapportModal.data.fluxFinancement?.remboursements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#c62828' }}>{(rapportModal.data.fluxFinancement?.remboursements || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                       <div style={{ padding: '20px', background: rapportModal.data.fluxFinancement?.net >= 0 ? '#e8f5e9' : '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                         <div style={{ fontSize: '12px', color: '#666' }}>Flux Net Financement</div>
-                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.fluxFinancement?.net >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxFinancement?.net || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                        <div style={{ fontSize: '20px', fontWeight: 'bold', color: rapportModal.data.fluxFinancement?.net >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxFinancement?.net || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                       </div>
                     </div>
                     {(rapportModal.data.fluxFinancement?.details || []).length > 0 && (
@@ -2945,16 +2945,16 @@ export function ModuleComptabilite() {
                             <td style={{ padding: '8px 10px', fontSize: '13px' }}>{c.nom}</td>
                             <td style={{ padding: '8px 10px', textAlign: 'right', fontSize: '13px', color: '#2e7d32' }}>{c.entrees > 0 ? c.entrees.toLocaleString('fr-FR') : '-'}</td>
                             <td style={{ padding: '8px 10px', textAlign: 'right', fontSize: '13px', color: '#c62828' }}>{c.sorties > 0 ? c.sorties.toLocaleString('fr-FR') : '-'}</td>
-                            <td style={{ padding: '8px 10px', textAlign: 'right', fontSize: '13px', fontWeight: 'bold', color: c.solde >= 0 ? '#2e7d32' : '#c62828' }}>{c.solde.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                            <td style={{ padding: '8px 10px', textAlign: 'right', fontSize: '13px', fontWeight: 'bold', color: c.solde >= 0 ? '#2e7d32' : '#c62828' }}>{c.solde.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
                           </tr>
                         ))}
                       </tbody>
                       <tfoot>
                         <tr style={{ background: '#f3e5f5', fontWeight: 'bold' }}>
                           <td colSpan="2" style={{ padding: '10px' }}>TOTAL</td>
-                          <td style={{ padding: '10px', textAlign: 'right', color: '#2e7d32' }}>{(rapportModal.data.fluxTresorerie?.totalEntrees || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
-                          <td style={{ padding: '10px', textAlign: 'right', color: '#c62828' }}>{(rapportModal.data.fluxTresorerie?.totalSorties || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
-                          <td style={{ padding: '10px', textAlign: 'right', color: (rapportModal.data.fluxTresorerie?.variationNette || 0) >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxTresorerie?.variationNette || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</td>
+                          <td style={{ padding: '10px', textAlign: 'right', color: '#2e7d32' }}>{(rapportModal.data.fluxTresorerie?.totalEntrees || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                          <td style={{ padding: '10px', textAlign: 'right', color: '#c62828' }}>{(rapportModal.data.fluxTresorerie?.totalSorties || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
+                          <td style={{ padding: '10px', textAlign: 'right', color: (rapportModal.data.fluxTresorerie?.variationNette || 0) >= 0 ? '#2e7d32' : '#c62828' }}>{(rapportModal.data.fluxTresorerie?.variationNette || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
                         </tr>
                       </tfoot>
                     </table>
@@ -2964,7 +2964,7 @@ export function ModuleComptabilite() {
                   <div style={{ padding: '20px', background: (rapportModal.data.fluxTresorerie?.variationNette || 0) >= 0 ? '#e8f5e9' : '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                     <div style={{ fontSize: '14px', color: '#666', marginBottom: '5px' }}>Variation Nette de Trésorerie</div>
                     <div style={{ fontSize: '28px', fontWeight: 'bold', color: (rapportModal.data.fluxTresorerie?.variationNette || 0) >= 0 ? '#2e7d32' : '#c62828' }}>
-                      {(rapportModal.data.fluxTresorerie?.variationNette || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                      {(rapportModal.data.fluxTresorerie?.variationNette || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                     </div>
                   </div>
                 </div>
@@ -2978,11 +2978,11 @@ export function ModuleComptabilite() {
                     </div>
                     <div style={{ padding: '15px', background: '#e3f2fd', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666' }}>Total Débit</div>
-                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1976d2' }}>{(rapportModal.data.totaux?.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1976d2' }}>{(rapportModal.data.totaux?.debit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                     </div>
                     <div style={{ padding: '15px', background: '#f3e5f5', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666' }}>Total Crédit</div>
-                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#7b1fa2' }}>{(rapportModal.data.totaux?.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA</div>
+                      <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#7b1fa2' }}>{(rapportModal.data.totaux?.credit || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</div>
                     </div>
                     <div style={{ padding: '15px', background: rapportModal.data.totaux?.equilibre ? '#e8f5e9' : '#ffebee', borderRadius: '8px', textAlign: 'center' }}>
                       <div style={{ fontSize: '12px', color: '#666' }}>Équilibre</div>
@@ -3119,7 +3119,7 @@ export function ModuleComptabilite() {
                 <h3 style={{ margin: 0, fontSize: '16px' }}>{drillModal.title}</h3>
                 {drillModal.query?.reportAmount !== null && drillModal.query?.reportAmount !== undefined && (
                   <div style={{ marginTop: 4, fontSize: 12, color: '#5f6b76' }}>
-                    {drillModal.query.metricLabel || 'Montant du rapport'} : {Number(drillModal.query.reportAmount).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                    {drillModal.query.metricLabel || 'Montant du rapport'} : {Number(drillModal.query.reportAmount).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                   </div>
                 )}
               </div>
@@ -3157,13 +3157,13 @@ export function ModuleComptabilite() {
                         <td style={{ padding: '8px', whiteSpace: 'nowrap' }}>{e.compteNumero ? `${e.compteNumero} - ${e.compteNom || ''}` : '-'}</td>
                         <td style={{ padding: '8px' }}>{e.libelle || e.description || '-'}</td>
                         <td style={{ padding: '8px', textAlign: 'right', color: '#1976d2', fontWeight: e.debit > 0 ? 'bold' : 'normal' }}>
-                          {e.debit > 0 ? e.debit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' FCFA' : '-'}
+                          {e.debit > 0 ? e.debit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' XOF' : '-'}
                         </td>
                         <td style={{ padding: '8px', textAlign: 'right', color: '#7b1fa2', fontWeight: e.credit > 0 ? 'bold' : 'normal' }}>
-                          {e.credit > 0 ? e.credit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' FCFA' : '-'}
+                          {e.credit > 0 ? e.credit.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' XOF' : '-'}
                         </td>
                         <td style={{ padding: '8px', textAlign: 'right', fontWeight: 'bold', color: ((Number(e.soldeCumule) || 0) * (drillModal.query?.signFactor || 1)) >= 0 ? '#388e3c' : '#d32f2f' }}>
-                          {((Number(e.soldeCumule) || 0) * (drillModal.query?.signFactor || 1)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                          {((Number(e.soldeCumule) || 0) * (drillModal.query?.signFactor || 1)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                         </td>
                       </tr>
                     ))}
@@ -3172,13 +3172,13 @@ export function ModuleComptabilite() {
                     <tr style={{ backgroundColor: '#e3f2fd', fontWeight: 'bold' }}>
                       <td colSpan="5" style={{ padding: '10px' }}>TOTAL DES TRANSACTIONS FILTRÉES</td>
                       <td style={{ padding: '10px', textAlign: 'right', color: '#1976d2' }}>
-                        {Number(drillModal.totaux?.totalDebit ?? drillModal.data.reduce((s, e) => s + parseFloat(e.debit || 0), 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                        {Number(drillModal.totaux?.totalDebit ?? drillModal.data.reduce((s, e) => s + parseFloat(e.debit || 0), 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                       </td>
                       <td style={{ padding: '10px', textAlign: 'right', color: '#7b1fa2' }}>
-                        {Number(drillModal.totaux?.totalCredit ?? drillModal.data.reduce((s, e) => s + parseFloat(e.credit || 0), 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                        {Number(drillModal.totaux?.totalCredit ?? drillModal.data.reduce((s, e) => s + parseFloat(e.credit || 0), 0)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                       </td>
                       <td style={{ padding: '10px', textAlign: 'right', color: ((drillModal.totaux?.solde || 0) * (drillModal.query?.signFactor || 1)) >= 0 ? '#388e3c' : '#d32f2f' }}>
-                        {((drillModal.totaux?.solde || 0) * (drillModal.query?.signFactor || 1)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} FCFA
+                        {((drillModal.totaux?.solde || 0) * (drillModal.query?.signFactor || 1)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
                       </td>
                     </tr>
                   </tfoot>

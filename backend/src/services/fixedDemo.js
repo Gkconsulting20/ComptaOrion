@@ -92,12 +92,14 @@ export async function getFixedDemo(
 ) {
   const demo = await assertFixedDemoExists(entrepriseId, userId);
   // Auto-réparation idempotente : si le logo d'exemple a disparu
-  // (ancienne base, reset antérieur), le reposer à l'ouverture.
-  // Jamais bloquant pour l'ouverture de la démo.
-  if (demo.entreprise.logoUrl !== DEMO_LOGO_URL || demo.entreprise.factureAfficherLogo === false) {
+  // (ancienne base, reset antérieur), le reposer à l'ouverture. Même
+  // chose pour la devise : la démo affiche XOF partout (Cap, 18 déc.
+  // 2026), jamais l'ancien libellé. Jamais bloquant pour l'ouverture.
+  if (demo.entreprise.logoUrl !== DEMO_LOGO_URL || demo.entreprise.factureAfficherLogo === false
+    || demo.entreprise.devise !== 'XOF' || demo.entreprise.symboleDevise !== 'XOF') {
     try {
       const [updated] = await db.update(entreprises)
-        .set({ logoUrl: DEMO_LOGO_URL, factureAfficherLogo: true, updatedAt: new Date() })
+        .set({ logoUrl: DEMO_LOGO_URL, factureAfficherLogo: true, devise: 'XOF', symboleDevise: 'XOF', updatedAt: new Date() })
         .where(eq(entreprises.id, demo.entreprise.id)).returning();
       if (updated) demo.entreprise = updated;
     } catch (error) {
@@ -118,9 +120,10 @@ export async function resetFixedDemo(
 ) {
   const { entreprise, user } = await assertFixedDemoExists(entrepriseId, userId);
   const summary = await withTenantTransaction(entreprise.id, async (tx) => {
-    // Logo d'exemple + pays par défaut reposés à chaque reset nocturne.
+    // Logo d'exemple, pays par défaut et devise XOF reposés à chaque
+    // reset nocturne : la démo régénérée affiche XOF partout.
     await tx.update(entreprises)
-      .set({ logoUrl: DEMO_LOGO_URL, factureAfficherLogo: true, pays: 'Togo', updatedAt: new Date() })
+      .set({ logoUrl: DEMO_LOGO_URL, factureAfficherLogo: true, pays: 'Togo', devise: 'XOF', symboleDevise: 'XOF', updatedAt: new Date() })
       .where(eq(entreprises.id, entreprise.id));
     await wipeFixedDemoData(tx, entreprise.id, user.id);
     await initializeSyscohadaForEnterprise(entreprise.id);

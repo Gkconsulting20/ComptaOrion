@@ -250,15 +250,15 @@ function InfoCard({ label, value }) {
   );
 }
 
-// Libellé affiché : FCFA pour le franc CFA BCEAO (code interne XOF).
+// Libellé affiché : XOF pour le franc CFA BCEAO (code interne XOF).
 function libelleDevise(code) {
   const normalized = String(code || 'XOF').trim().toUpperCase();
-  return normalized === 'XOF' ? 'FCFA' : normalized;
+  return normalized === 'FCFA' ? 'XOF' : normalized;
 }
 
 function formatCompanyCurrency(devise, symboleDevise) {
   const code = String(devise || 'XOF').trim().toUpperCase();
-  if (code === 'XOF' || code === 'FCFA') return 'FCFA';
+  if (code === 'XOF' || code === 'FCFA') return 'XOF';
   const symbole = String(symboleDevise || '').trim();
   return symbole && symbole.toUpperCase() !== code ? `${code} (${symbole})` : code;
 }
@@ -276,7 +276,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
     telephone: initialData?.telephone || '',
     email: initialData?.email || '',
     devise: initialCurrency === 'FCFA' ? 'XOF' : initialCurrency,
-    symboleDevise: initialCurrency === 'XOF' || initialCurrency === 'FCFA' ? 'FCFA' : (initialData?.symboleDevise || initialCurrency),
+    symboleDevise: initialCurrency === 'XOF' || initialCurrency === 'FCFA' ? 'XOF' : (initialData?.symboleDevise || initialCurrency),
     tauxTva: initialData?.tauxTva || 18,
     systemeComptable: initialData?.systemeComptable || 'SYSCOHADA',
     debutAnneeFiscale: initialData?.debutAnneeFiscale || '2025-01-01',
@@ -452,7 +452,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
                 ...formData, 
                 devise: e.target.value,
                 symboleDevise: e.target.value === 'XOF'
-                  ? 'FCFA'
+                  ? 'XOF'
                   : devise?.symbole || ''
               });
             }}
@@ -985,12 +985,12 @@ function TauxChangeTab({ entreprise }) {
         </div>
 
         <div style={{ padding: '20px', background: '#fff3cd', borderRadius: '8px', border: '1px solid #ffc107' }}>
-          <h4 style={{ margin: '0 0 10px 0', color: '#856404' }}>💡 Taux Fixes (Zone FCFA)</h4>
+          <h4 style={{ margin: '0 0 10px 0', color: '#856404' }}>💡 Taux Fixes (Zone XOF)</h4>
           <p style={{ margin: 0, fontSize: '14px', color: '#856404' }}>
-            <strong>1 EUR = 655,957 FCFA</strong> (Taux fixe BCE/BCEAO)
+            <strong>1 EUR = 655,957 XOF</strong> (Taux fixe BCE/BCEAO)
           </p>
           <p style={{ margin: '10px 0 0', fontSize: '12px', color: '#856404' }}>
-            Les pays de la zone FCFA ont un taux de change fixe avec l'Euro, garanti par le Trésor français.
+            Les pays de la zone XOF ont un taux de change fixe avec l'Euro, garanti par le Trésor français.
           </p>
         </div>
       </div>
