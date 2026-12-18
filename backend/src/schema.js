@@ -1767,7 +1767,11 @@ export const saasCommerciaux = pgTable('saas_commerciaux', {
   telephone: varchar('telephone', { length: 50 }),
   passwordHash: varchar('password_hash', { length: 255 }), // Pour authentification espace commercial
   region: varchar('region', { length: 100 }), // Afrique de l'Ouest, Centrale, etc.
-  commission: decimal('commission', { precision: 5, scale: 2 }).default('10'), // % de commission - modifiable par admin uniquement
+  // Code court dicible au téléphone (18 déc. 2026) : le prospect le saisit à
+  // l'inscription d'essai, en plus du lien de parrainage, et le rattachement
+  // au commercial est automatique. Généré par le serveur, unique.
+  codeCourt: varchar('code_court', { length: 20 }).unique(),
+  commission: decimal('commission', { precision: 5, scale: 2 }).default('10'), // % de commission FIGÉ à 10, non modifiable
   objectifMensuel: decimal('objectif_mensuel', { precision: 15, scale: 2 }),
   nbClientsActifs: integer('nb_clients_actifs').default(0),
   actif: boolean('actif').default(true),
@@ -1800,6 +1804,13 @@ export const saasVentes = pgTable('saas_ventes', {
   // Commission due seulement à partir de cette date : fin des mois gratuits
   // (début de facturation de l'abonnement). NULL pour les ventes anciennes.
   dateEcheanceCommission: date('date_echeance_commission'),
+  // État de la commission (18 déc. 2026) : « a_venir » (abonnement créé,
+  // client pas encore payé), « due » (paiement réel du client confirmé),
+  // « payee » (commission versée au commercial), « sans_objet » (vente web).
+  // Marquer payée avant paiement réel est refusé côté serveur.
+  statutCommission: varchar('statut_commission', { length: 30 }).default('a_venir'),
+  datePaiementClient: timestamp('date_paiement_client'),
+  dateCommissionPayee: timestamp('date_commission_payee'),
   dateVente: timestamp('date_vente').defaultNow(),
   statut: varchar('statut', { length: 50 }).default('confirmée'), // confirmée, annulée
   source: varchar('source', { length: 50 }).default('commercial'), // commercial, web, api

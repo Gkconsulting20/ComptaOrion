@@ -23,6 +23,13 @@ import { parseTauxTva } from '../utils/tauxTva.js';
 import { normaliserPays } from '../utils/pays.js';
 import { decoderLogoDataUrl } from '../utils/logoInscription.js';
 import { putFile, deleteFile } from '../services/fileStorage.js';
+import {
+  COMMISSION_RATE,
+  STATUT_COMMISSION,
+  ensureCommercialSchema,
+  isValidCodeCourtFormat,
+  normalizeCodeCourt,
+} from '../services/commercialPortal.js';
 
 const FedaPay = fedapayModule.FedaPay;
 const Transaction = fedapayModule.Transaction;
@@ -87,29 +94,66 @@ const CODE_INVALIDE_MESSAGE = 'Code invalide ou expiré.';
 // ROUTES PUBLIQUES (sans authentification)
 // ===========================================
 
+// GET /api/public/commercial/code/:code - Résoudre le code court dicible
+// d'un commercial (saisi à l'inscription d'essai). Code invalide ou
+// commercial désactivé : erreur claire, jamais d'ignorance silencieuse.
+router.get('/commercial/code/:code', async (req, res) => {
+  try {
+    await ensureCommercialSchema(db);
+    const code = normalizeCodeCourt(req.params.code);
+    if (!isValidCodeCourtFormat(code)) {
+      return res.status(400).json({ error: 'Code commercial invalide. Vérifiez le code dicté par votre commercial (6 caractères).' });
+    }
+    const [commercial] = await db.select({
+      id: saasCommerciaux.id,
+      nom: saasCommerciaux.nom,
+      prenom: saasCommerciaux.prenom,
+      region: saasCommerciaux.region,
+      actif: saasCommerciaux.actif,
+    })
+    .from(saasCommerciaux)
+    .where(eq(saasCommerciaux.codeCourt, code))
+    .limit(1);
+
+    if (!commercial || !commercial.actif) {
+      return res.status(404).json({ error: 'Code commercial invalide ou commercial désactivé. Vérifiez le code ou inscrivez-vous sans code.' });
+    }
+
+    const { actif, ...publicInfo } = commercial;
+    res.json(publicInfo);
+  } catch (error) {
+    console.error('Erreur résolution code commercial:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // GET /api/public/commercial/:id - Récupérer les infos d'un commercial (pour lien parrainage)
+// Un commercial désactivé ne peut plus recevoir de rattachement : le lien
+// répond une erreur claire au lieu d'être ignoré en silence.
 router.get('/commercial/:id', async (req, res) => {
   try {
     const commercialId = parseInt(req.params.id);
     if (!commercialId || isNaN(commercialId)) {
-      return res.status(400).json({ error: 'ID commercial invalide' });
+      return res.status(400).json({ error: 'Lien de parrainage invalide.' });
     }
 
     const [commercial] = await db.select({
       id: saasCommerciaux.id,
       nom: saasCommerciaux.nom,
       prenom: saasCommerciaux.prenom,
-      region: saasCommerciaux.region
+      region: saasCommerciaux.region,
+      actif: saasCommerciaux.actif
     })
     .from(saasCommerciaux)
     .where(eq(saasCommerciaux.id, commercialId))
     .limit(1);
 
-    if (!commercial || !commercial.id) {
-      return res.status(404).json({ error: 'Commercial non trouvé' });
+    if (!commercial || !commercial.actif) {
+      return res.status(404).json({ error: 'Lien de parrainage invalide ou commercial désactivé. Vous pouvez vous inscrire sans parrainage.' });
     }
 
-    res.json(commercial);
+    const { actif, ...publicInfo } = commercial;
+    res.json(publicInfo);
   } catch (error) {
     console.error('Erreur récupération commercial:', error);
     res.status(500).json({ error: error.message });
@@ -178,6 +222,7 @@ router.post('/inscription', async (req, res) => {
       motDePasse,
       confirmationMotDePasse,
       commercialId,
+      codeCommercial,
       tauxTva,
       logoDataUrl,
     } = req.body;
@@ -237,13 +282,55 @@ router.post('/inscription', async (req, res) => {
       });
     }
 
-    const referralId = Number(commercialId);
-    const [commercial] = Number.isSafeInteger(referralId) && referralId > 0
-      ? await db.select({ id: saasCommerciaux.id, nom: saasCommerciaux.nom, prenom: saasCommerciaux.prenom })
+    // Rattachement commercial : lien de parrainage (commercialId) OU code
+    // court dicible saisi par le prospect (codeCommercial). Un code ou un
+    // lien invalide, ou un commercial désactivé, bloque l'inscription avec
+    // un message clair — jamais d'ignorance silencieuse, et le rattachement
+    // d'un commercial désactivé est coupé immédiatement.
+    await ensureCommercialSchema(db);
+    const codeSaisi = typeof codeCommercial === 'string' ? normalizeCodeCourt(codeCommercial) : '';
+    let commercial = null;
+    if (codeSaisi) {
+      if (!isValidCodeCourtFormat(codeSaisi)) {
+        return res.status(400).json({
+          error: 'Code commercial invalide. Vérifiez le code dicté par votre commercial (6 caractères), ou laissez le champ vide.',
+        });
+      }
+      const [parCode] = await db.select({
+        id: saasCommerciaux.id, nom: saasCommerciaux.nom, prenom: saasCommerciaux.prenom, actif: saasCommerciaux.actif,
+      })
         .from(saasCommerciaux)
-        .where(eq(saasCommerciaux.id, referralId))
-        .limit(1)
-      : [];
+        .where(eq(saasCommerciaux.codeCourt, codeSaisi))
+        .limit(1);
+      if (!parCode || !parCode.actif) {
+        return res.status(400).json({
+          error: 'Code commercial invalide ou commercial désactivé. Vérifiez le code, ou laissez le champ vide pour vous inscrire sans code.',
+        });
+      }
+      commercial = parCode;
+    }
+    if (commercialId !== null && commercialId !== undefined && commercialId !== '') {
+      const referralId = Number(commercialId);
+      const [parLien] = Number.isSafeInteger(referralId) && referralId > 0
+        ? await db.select({
+          id: saasCommerciaux.id, nom: saasCommerciaux.nom, prenom: saasCommerciaux.prenom, actif: saasCommerciaux.actif,
+        })
+          .from(saasCommerciaux)
+          .where(eq(saasCommerciaux.id, referralId))
+          .limit(1)
+        : [];
+      if (!parLien || !parLien.actif) {
+        return res.status(400).json({
+          error: 'Lien de parrainage invalide ou commercial désactivé. Ouvrez la page d’inscription sans le lien pour vous inscrire.',
+        });
+      }
+      if (commercial && commercial.id !== parLien.id) {
+        return res.status(400).json({
+          error: 'Le code commercial saisi ne correspond pas au lien de parrainage. Gardez une seule des deux indications.',
+        });
+      }
+      commercial = parLien;
+    }
 
     const now = new Date();
     const trialExpiration = getTrialExpirationDate(now);
@@ -646,6 +733,7 @@ router.post('/webhook/fedapay', async (req, res) => {
         }).returning();
 
         // Créer la vente de renouvellement
+        await ensureCommercialSchema(db);
         await db.insert(saasVentes).values({
           commercialId: null,
           clientId: clientSaas[0].id,
@@ -653,6 +741,7 @@ router.post('/webhook/fedapay', async (req, res) => {
           montantVente: inscriptionEnAttente.montantTotal.toString(),
           commission: 0,
           statut: 'confirmée',
+          statutCommission: STATUT_COMMISSION.SANS_OBJET,
           source: 'web',
           notes: `Renouvellement web - FedaPay ${transactionId}`
         });
@@ -711,14 +800,15 @@ router.post('/webhook/fedapay', async (req, res) => {
         actif: true
       }).returning();
 
-      // Récupérer le commercial si un lien parrainage a été utilisé
+      // Récupérer le commercial si un lien parrainage a été utilisé.
+      // Un commercial désactivé ne reçoit plus de rattachement.
       let commercialData = null;
       if (inscriptionEnAttente.commercialId) {
         const [commercial] = await db.select()
           .from(saasCommerciaux)
           .where(eq(saasCommerciaux.id, inscriptionEnAttente.commercialId))
           .limit(1);
-        if (commercial) {
+        if (commercial && commercial.actif) {
           commercialData = commercial;
           console.log(`📣 Inscription via parrainage commercial: ${commercial.nom} ${commercial.prenom}`);
         }
@@ -752,12 +842,14 @@ router.post('/webhook/fedapay', async (req, res) => {
         }).returning(),
       );
 
-      // Calculer la commission si parrainage
-      const commissionAmount = commercialData 
-        ? parseFloat(inscriptionEnAttente.montantTotal) * parseFloat(commercialData.commission || 10) / 100
+      // Commission au taux figé de 10 %. Le paiement FedaPay est approuvé :
+      // la commission est acquise (« due »), pas encore payée au commercial.
+      const commissionAmount = commercialData
+        ? parseFloat(inscriptionEnAttente.montantTotal) * COMMISSION_RATE
         : 0;
 
       // Créer la vente
+      await ensureCommercialSchema(db);
       await db.insert(saasVentes).values({
         commercialId: commercialData ? commercialData.id : null,
         clientId: clientSaas.id,
@@ -765,8 +857,10 @@ router.post('/webhook/fedapay', async (req, res) => {
         montantVente: inscriptionEnAttente.montantTotal.toString(),
         commission: commissionAmount,
         statut: 'confirmée',
+        statutCommission: commercialData ? STATUT_COMMISSION.DUE : STATUT_COMMISSION.SANS_OBJET,
+        datePaiementClient: commercialData ? new Date() : null,
         source: commercialData ? 'commercial' : 'web',
-        notes: commercialData 
+        notes: commercialData
           ? `Vente via lien parrainage ${commercialData.nom} ${commercialData.prenom} - FedaPay ${transactionId}`
           : `Inscription web - FedaPay ${transactionId}`
       });

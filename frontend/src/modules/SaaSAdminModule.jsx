@@ -130,6 +130,29 @@ export function SaaSAdminModule() {
     }
   };
 
+  // Portail commercial (18 déc. 2026) : désactivation immédiate et
+  // transitions de commission gardées côté serveur.
+  const toggleCommercialActif = async (com) => {
+    const action = com.actif ? 'desactiver' : 'reactiver';
+    if (com.actif && !confirm(`Désactiver ${com.prenom} ${com.nom} ? Sa connexion au portail et le rattachement de nouveaux clients seront coupés immédiatement.`)) return;
+    try {
+      await api.post(`/saas-admin/commerciaux/${com.id}/${action}`, {});
+      loadData();
+    } catch (error) {
+      alert('Erreur: ' + error.message);
+    }
+  };
+
+  const venteAction = async (vente, action, confirmation) => {
+    if (!confirm(confirmation)) return;
+    try {
+      await api.post(`/saas-admin/ventes/${vente.id}/${action}`, {});
+      loadData();
+    } catch (error) {
+      alert('Erreur: ' + error.message);
+    }
+  };
+
   const renderDashboard = () => {
     if (!dashboardStats) return <p>Chargement...</p>;
 
@@ -162,7 +185,11 @@ export function SaaSAdminModule() {
           <div style={{ padding: '20px', backgroundColor: '#e74c3c', color: 'white', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
             <div style={{ fontSize: '14px', opacity: 0.9 }}>Commerciaux</div>
             <div style={{ fontSize: '32px', fontWeight: 'bold', margin: '10px 0' }}>{stats.total_commerciaux || 0}</div>
-            <div style={{ fontSize: '12px', opacity: 0.8 }}>{Number(stats.commissions_total || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF de commissions</div>
+            <div style={{ fontSize: '12px', opacity: 0.8 }}>
+              Commissions à venir {Number(stats.commissions_a_venir || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF •
+              dues {Number(stats.commissions_dues || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF •
+              payées {Number(stats.commissions_payees || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF
+            </div>
           </div>
         </div>
 
@@ -254,6 +281,8 @@ export function SaaSAdminModule() {
             <th style={{ padding: '12px', textAlign: 'left' }}>Email</th>
             <th style={{ padding: '12px', textAlign: 'left' }}>Région</th>
             <th style={{ padding: '12px', textAlign: 'left' }}>Commission</th>
+            <th style={{ padding: '12px', textAlign: 'left' }}>Code court</th>
+            <th style={{ padding: '12px', textAlign: 'left' }}>État</th>
             <th style={{ padding: '12px', textAlign: 'left' }}>Objectif mensuel</th>
             <th style={{ padding: '12px', textAlign: 'left' }}>Lien Parrainage</th>
             <th style={{ padding: '12px', textAlign: 'left' }}>Actions</th>
@@ -265,7 +294,13 @@ export function SaaSAdminModule() {
               <td style={{ padding: '12px' }}>{com.nom} {com.prenom}</td>
               <td style={{ padding: '12px' }}>{com.email}</td>
               <td style={{ padding: '12px' }}>{com.region}</td>
-              <td style={{ padding: '12px' }}>{com.commission}%</td>
+              <td style={{ padding: '12px' }}>10 % (fixe)</td>
+              <td style={{ padding: '12px', fontWeight: 'bold', letterSpacing: '1px' }}>{com.codeCourt || '—'}</td>
+              <td style={{ padding: '12px' }}>
+                <span style={{ padding: '4px 12px', borderRadius: '12px', fontSize: '12px', backgroundColor: com.actif ? '#d4edda' : '#f8d7da', color: com.actif ? '#155724' : '#721c24' }}>
+                  {com.actif ? 'Actif' : 'Désactivé'}
+                </span>
+              </td>
               <td style={{ padding: '12px' }}>{Number(com.objectifMensuel || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF</td>
               <td style={{ padding: '12px' }}>
                 <button
@@ -286,6 +321,12 @@ export function SaaSAdminModule() {
                   style={{ marginRight: '10px', padding: '6px 12px', backgroundColor: '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
                 >
                   Modifier
+                </button>
+                <button
+                  onClick={() => toggleCommercialActif(com)}
+                  style={{ marginRight: '10px', padding: '6px 12px', backgroundColor: com.actif ? '#e67e22' : '#27ae60', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                >
+                  {com.actif ? 'Désactiver' : 'Réactiver'}
                 </button>
                 <button
                   onClick={() => handleDelete('commerciaux', com.id)}
@@ -582,8 +623,9 @@ export function SaaSAdminModule() {
               <th style={{ padding: '12px', textAlign: 'left' }}>Client</th>
               <th style={{ padding: '12px', textAlign: 'left' }}>Montant</th>
               <th style={{ padding: '12px', textAlign: 'left' }}>Commission</th>
-              <th style={{ padding: '12px', textAlign: 'left' }}>Commission due le</th>
-              <th style={{ padding: '12px', textAlign: 'left' }}>Statut</th>
+              <th style={{ padding: '12px', textAlign: 'left' }}>Début de facturation</th>
+              <th style={{ padding: '12px', textAlign: 'left' }}>État de la commission</th>
+              <th style={{ padding: '12px', textAlign: 'left' }}>Actions commission</th>
             </tr>
           </thead>
           <tbody>
@@ -614,15 +656,38 @@ export function SaaSAdminModule() {
                 </td>
                 <td style={{ padding: '12px' }}>{vente.dateEcheanceCommission ? new Date(vente.dateEcheanceCommission).toLocaleDateString('fr-FR') : '—'}</td>
                 <td style={{ padding: '12px' }}>
-                  <span style={{
-                    padding: '4px 8px',
-                    borderRadius: '4px',
-                    fontSize: '12px',
-                    backgroundColor: vente.statut === 'confirmée' ? '#d4edda' : '#f8d7da',
-                    color: vente.statut === 'confirmée' ? '#155724' : '#721c24'
-                  }}>
-                    {vente.statut}
-                  </span>
+                  {(() => {
+                    const etats = {
+                      a_venir: ['À venir — client pas encore payé', '#fff3cd', '#856404'],
+                      due: ['Acquise / due — paiement confirmé', '#d4edda', '#155724'],
+                      payee: ['Payée', '#dbeafe', '#1e40af'],
+                      sans_objet: ['Sans commission', '#f1f5f9', '#475569'],
+                    };
+                    const [label, bg, color] = etats[vente.statutCommission] || etats.a_venir;
+                    return (
+                      <span style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '12px', backgroundColor: bg, color }}>
+                        {label}
+                      </span>
+                    );
+                  })()}
+                </td>
+                <td style={{ padding: '12px' }}>
+                  {vente.statutCommission === 'a_venir' && (
+                    <button
+                      onClick={() => venteAction(vente, 'confirmer-paiement', 'Confirmer que le client a réellement payé ? La commission deviendra acquise/due.')}
+                      style={{ padding: '6px 12px', backgroundColor: '#27ae60', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                    >
+                      Confirmer le paiement client
+                    </button>
+                  )}
+                  {vente.statutCommission === 'due' && (
+                    <button
+                      onClick={() => venteAction(vente, 'marquer-commission-payee', 'Marquer cette commission comme payée au commercial ?')}
+                      style={{ padding: '6px 12px', backgroundColor: '#3498db', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                    >
+                      Marquer commission payée
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -774,12 +839,11 @@ export function SaaSAdminModule() {
                   onChange={(e) => setFormData({ ...formData, region: e.target.value })}
                   style={{ width: '100%', padding: '10px', marginBottom: '15px', border: '1px solid #ddd', borderRadius: '4px' }}
                 />
-                <NumberInput
-                  placeholder="Commission (%)"
-                  value={formData.commission || ''}
-                  onChange={(e) => setFormData({ ...formData, commission: e.target.value })}
-                  style={{ width: '100%', padding: '10px', marginBottom: '15px', border: '1px solid #ddd', borderRadius: '4px' }}
-                />
+                <p style={{ margin: '0 0 15px 0', padding: '10px', backgroundColor: '#f8f9fa', border: '1px solid #ddd', borderRadius: '4px', color: '#555' }}>
+                  Commission : <strong>10 % (taux fixe, non modifiable)</strong>, acquise uniquement
+                  lorsque le client paie réellement. Un code court dicible au téléphone est
+                  généré automatiquement pour le commercial.
+                </p>
                 <NumberInput
                   placeholder="Objectif mensuel (XOF)"
                   value={formData.objectifMensuel || ''}

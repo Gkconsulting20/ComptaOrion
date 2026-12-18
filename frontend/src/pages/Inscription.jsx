@@ -9,6 +9,11 @@ export function Inscription() {
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [commercialInfo, setCommercialInfo] = useState(null);
+  // Code court dicible au téléphone (18 déc. 2026) : saisi par le prospect
+  // recommandé par un commercial, en plus du lien de parrainage. Un code
+  // invalide bloque l'inscription avec un message clair.
+  const [codeCommercial, setCodeCommercial] = useState('');
+  const [codeError, setCodeError] = useState('');
   const [formData, setFormData] = useState({
     nomEntreprise: '',
     nomAdministrateur: '',
@@ -40,20 +45,49 @@ export function Inscription() {
     const urlParams = new URLSearchParams(window.location.search);
     const refId = urlParams.get('ref');
     if (refId) {
-      setFormData(prev => ({ ...prev, commercialId: parseInt(refId) }));
       fetch(`/api/public/commercial/${refId}`)
-        .then(res => {
-          if (!res.ok) throw new Error('Lien de parrainage indisponible');
-          return res.json();
+        .then(async res => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Lien de parrainage indisponible');
+          return data;
         })
         .then(data => {
           if (data.nom) {
+            setFormData(prev => ({ ...prev, commercialId: parseInt(refId) }));
             setCommercialInfo(data);
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          // Lien invalide ou commercial désactivé : message clair, et
+          // l'inscription reste possible sans parrainage.
+          setFormData(prev => ({ ...prev, commercialId: null }));
+          setError(err.message);
+        });
+    }
+    const codeParam = urlParams.get('code');
+    if (codeParam) {
+      setCodeCommercial(codeParam.toUpperCase());
     }
   }, []);
+
+  const verifierCodeCommercial = async (code) => {
+    const normalized = code.trim().toUpperCase().replace(/[\s-]+/g, '');
+    if (!normalized) {
+      setCodeError('');
+      return true;
+    }
+    try {
+      const res = await fetch(`/api/public/commercial/code/${encodeURIComponent(normalized)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Code commercial invalide.');
+      setCodeError('');
+      setCommercialInfo(data);
+      return true;
+    } catch (err) {
+      setCodeError(err.message);
+      return false;
+    }
+  };
 
 
   useEffect(() => {
@@ -132,6 +166,10 @@ export function Inscription() {
       setError('Choisissez un taux de TVA personnalisé entre 0 et 100 %.');
       return;
     }
+    if (codeCommercial.trim() && !(await verifierCodeCommercial(codeCommercial))) {
+      setError('Code commercial invalide. Vérifiez le code dicté par votre commercial, ou laissez le champ vide.');
+      return;
+    }
     setSubmitting(true);
 
     try {
@@ -140,6 +178,7 @@ export function Inscription() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...formData,
+          ...(codeCommercial.trim() ? { codeCommercial: codeCommercial.trim().toUpperCase() } : {}),
           pays: formData.pays === '__autre__' ? (paysLibre.trim() || PAYS_DEFAUT) : formData.pays,
           tauxTva,
           ...(logoDataUrl ? { logoDataUrl } : {}),
@@ -394,6 +433,35 @@ export function Inscription() {
                 }}
                 placeholder="Ex. Afi Mensah"
               />
+            </div>
+
+            <div style={{ marginBottom: '20px' }}>
+              <label htmlFor="trial-code-commercial" style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#333' }}>
+                Code commercial (si un commercial vous a recommandé ComptaOrion)
+              </label>
+              <input
+                id="trial-code-commercial"
+                type="text"
+                value={codeCommercial}
+                onChange={(e) => { setCodeCommercial(e.target.value.toUpperCase()); setCodeError(''); }}
+                onBlur={() => verifierCodeCommercial(codeCommercial)}
+                autoComplete="off"
+                maxLength={12}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  border: `1px solid ${codeError ? '#e57373' : '#ddd'}`,
+                  borderRadius: '6px',
+                  fontSize: '15px',
+                  boxSizing: 'border-box',
+                  textTransform: 'uppercase',
+                  letterSpacing: '2px',
+                }}
+                placeholder="Ex. K7M-2PX (laissez vide sinon)"
+              />
+              {codeError && (
+                <p role="alert" style={{ margin: '6px 0 0', color: '#c33', fontSize: '14px' }}>{codeError}</p>
+              )}
             </div>
 
             <div style={{
