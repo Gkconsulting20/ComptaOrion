@@ -180,7 +180,7 @@ export function CommercialPortal() {
       </div>
 
       <div style={{ padding: '30px', maxWidth: '1200px', margin: '0 auto' }}>
-        <CommercialOffers />
+        <CommercialOffers showInternalNote />
 
         <div style={{ backgroundColor: 'white', borderRadius: '12px', padding: '25px', marginBottom: '25px', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
           <h2 style={{ margin: '0 0 15px 0', color: '#9b59b6' }}>Votre Lien de Parrainage</h2>

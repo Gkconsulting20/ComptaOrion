@@ -83,8 +83,10 @@ test('les prix du guide restent alignés sur les deux forfaits de l’offre', ()
 });
 
 test('le guide décrit la comptabilité SYSCOHADA, les journaux et le parcours vente', () => {
-  assert.match(guide, /Plan comptable SYSCOHADA complet \(266 comptes\)/);
-  assert.match(guide, /Les comptes sont configurés par l’entreprise, jamais imposés/);
+  assert.match(guide, /L’utilisateur définit ses propres comptes : plan SYSCOHADA par défaut, ou ses comptes internes personnalisés/);
+  assert.match(guide, /Aucun code n’est imposé ni bloqué/);
+  assert.doesNotMatch(guide, /\d+\s+comptes/, 'Le guide ne doit pas annoncer de nombre de comptes (Cap, 18 déc. 2026)');
+  assert.doesNotMatch(offer, /\d+\s+comptes/, 'Les offres ne doivent pas annoncer de nombre de comptes (Cap, 18 déc. 2026)');
   assert.match(guide, /Journaux, écritures, grand livre, balance, états financiers/);
   assert.match(guide, /Devis, factures, bons de livraison, règlements/);
   assert.match(guide, /TVA : taux de l’entreprise choisi à l’inscription/);
@@ -140,4 +142,18 @@ test('les relances clients automatiques sont dans le socle Base et Premium, guid
   assert.match(guide, /désactivées client par client/);
   assert.match(offer, /Relances clients automatiques par courriel/);
   assert.match(offer, /J\+3, J\+7, J\+14, J\+30/);
+});
+
+test('aucune commission ni utilisateur supplémentaire dans le guide et les offres publiques, prix maintenus', () => {
+  // Cap, 18 déc. 2026 : prix maintenus Base 9 900 / Premium 29 900 XOF,
+  // commission interne seulement, et aucun prix d'utilisateur supplémentaire
+  // (la limite d'utilisateurs du forfait est appliquée telle quelle).
+  assert.doesNotMatch(guide, /commission/i);
+  assert.doesNotMatch(offer, /commission/i);
+  assert.doesNotMatch(guide, /utilisateur supplémentaire/i);
+  assert.doesNotMatch(offer, /utilisateur supplémentaire/i);
+  assert.doesNotMatch(offer, /2 500/);
+  assert.match(offer, /showInternalNote = false/, 'La note interne commerciale ne doit pas être publique par défaut');
+  assert.match(guide, /9 900 XOF \/ mois/);
+  assert.match(guide, /29 900 XOF \/ mois/);
 });

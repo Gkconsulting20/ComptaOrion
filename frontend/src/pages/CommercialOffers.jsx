@@ -58,7 +58,7 @@ const OFFERS = [
   }
 ];
 
-export default function CommercialOffers() {
+export default function CommercialOffers({ showInternalNote = false }) {
   return (
     <section className="commercial-offers" aria-labelledby="commercial-offers-title">
       <div className="commercial-offers__heading">
@@ -67,7 +67,7 @@ export default function CommercialOffers() {
           <h2 id="commercial-offers-title">Les forfaits ComptaOrion</h2>
           <p>Une gestion comptable et opérationnelle adaptée à la taille de l’activité.</p>
           <p>Essai gratuit de 30 jours avec accès aux fonctions Premium (calcul automatique, paie togolaise) pour évaluer le logiciel.</p>
-          <p>Offre de lancement : 2 mois gratuits sur chaque nouvel abonnement payant — la facturation commence au 3e mois ; sur 12 mois, le client paie 10 mois. La commission du commercial n’est due qu’à partir du premier paiement du client.</p>
+          <p>Offre de lancement : 2 mois gratuits sur chaque nouvel abonnement payant — la facturation commence au 3e mois ; sur 12 mois, le client paie 10 mois.</p>
         </div>
         <span className="commercial-offers__status">Tarifs proposés</span>
       </div>
@@ -102,11 +102,11 @@ export default function CommercialOffers() {
         ))}
       </div>
 
+      {showInternalNote && (
       <aside className="commercial-offers__internal-note">
         <strong>Repères pour l’équipe commerciale</strong>
         <span>
           Assistant IA est exclu de l’offre actuelle.
-          Un utilisateur supplémentaire est proposé à 2 500,00 XOF par mois.
           Le calcul automatique du coût, la lecture OCR des factures fournisseurs et la
           comptabilité associative et la paie togolaise sont contrôlés côté serveur pour Premium et l’essai. TVA : taux de l’entreprise
           choisi à l’inscription, aperçu sur les ventes, déclarations indicatives fonctionnelles. L’accès gratuit d’un
@@ -114,6 +114,7 @@ export default function CommercialOffers() {
           doit être validé avant de le présenter comme opérationnel. Ne pas présenter la préparation fiscale comme un dépôt officiel.
         </span>
       </aside>
+      )}
     </section>
   );
 }
