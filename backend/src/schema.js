@@ -1926,6 +1926,7 @@ export const webhookDeliveries = pgTable('webhook_deliveries', {
   durationMs: integer('duration_ms'),
   tentative: integer('tentative').default(1),
   statut: varchar('statut', { length: 50 }).default('pending'),
+  prochainEssaiAt: timestamp('prochain_essai_at'),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -1941,6 +1942,7 @@ export const backupConfigs = pgTable('backup_configs', {
   heureExecution: varchar('heure_execution', { length: 10 }).default('02:00'),
   domainesInclus: jsonb('domaines_inclus').default('["all"]'),
   chiffrement: boolean('chiffrement').default(true),
+  retentionCopies: integer('retention_copies').default(7),
   actif: boolean('actif').default(true),
   dernierBackup: timestamp('dernier_backup'),
   prochainBackup: timestamp('prochain_backup'),
@@ -1960,6 +1962,7 @@ export const backupJobs = pgTable('backup_jobs', {
   checksum: varchar('checksum', { length: 64 }),
   destination: varchar('destination', { length: 50 }),
   urlTelechargement: text('url_telechargement'),
+  storageKey: text('storage_key'),
   expirationUrl: timestamp('expiration_url'),
   statut: varchar('statut', { length: 50 }).default('pending'),
   messageErreur: text('message_erreur'),

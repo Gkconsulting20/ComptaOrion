@@ -28,6 +28,8 @@ import publicFactureRoutes from './routes/public-facture.js';
 import commercialPortalRoutes from './routes/commercial-portal.js';
 import impotsRoutes from './routes/impots.js';
 import integrationsRoutes from './routes/integrations.js';
+import externalApiRoutes from './routes/external-api.js';
+import { emitWebhookEvent } from './services/integrations.js';
 import importRoutes from './routes/import.js';
 import devisesRoutes from './routes/devises.js';
 import associationAccountingRoutes from './routes/association-accounting.js';
@@ -84,6 +86,10 @@ app.use('/api/public', publicDemoRoutes);
 // (sans auth — le jeton est l'autorisation, une seule facture, 30 jours).
 app.use('/api/public', publicFactureRoutes);
 
+// API externe par clé API cloisonnée par entreprise (Intégrations,
+// 20 déc. 2026) : authentification propre, avant le JWT utilisateur.
+app.use('/api/external/v1', externalApiRoutes);
+
 // Espace commercial (authentification séparée via JWT commercial)
 app.use('/api/commercial', commercialPortalRoutes);
 
@@ -111,6 +117,48 @@ app.use('/api/saas-admin', authMiddleware, saasAdminOnly,
 // demoReadOnlyGuard : démo figée en lecture seule (Cap, 11 déc. 2026) —
 // un visiteur de la démo ne peut modifier aucune donnée partagée.
 app.use('/api', authMiddleware, entrepriseIsolation, createTenantMiddleware(), tenantAccessControl, demoReadOnlyGuard, idempotencyMiddleware);
+
+// Événements métier vers les webhooks signés des entreprises (Intégrations,
+// 20 déc. 2026) : émission après succès de l'opération, journalisée avec
+// réessais par le cron ; un échec webhook ne bloque jamais l'opération.
+const WEBHOOK_EVENT_ROUTES = [
+  { method: 'POST', pattern: /^\/api\/clients$/, event: 'client.created' },
+  { method: 'PUT', pattern: /^\/api\/clients\/\d+$/, event: 'client.updated' },
+  { method: 'POST', pattern: /^\/api\/fournisseurs$/, event: 'fournisseur.created' },
+  { method: 'PUT', pattern: /^\/api\/fournisseurs\/\d+$/, event: 'fournisseur.updated' },
+  { method: 'POST', pattern: /^\/api\/factures$/, event: 'facture.created' },
+  { method: 'POST', pattern: /^\/api\/factures\/\d+\/paiement$/, event: 'paiement.received' },
+  { method: 'POST', pattern: /^\/api\/factures\/\d+\/send-email$/, event: 'facture.sent' },
+];
+app.use('/api', (req, res, next) => {
+  const match = WEBHOOK_EVENT_ROUTES.find(
+    r => r.method === req.method && r.pattern.test((req.originalUrl || req.path).split('?')[0]),
+  );
+  if (!match || !req.entrepriseId) return next();
+  const originalJson = res.json.bind(res);
+  let emitted = false;
+  res.json = (body) => {
+    if (!emitted && res.statusCode >= 200 && res.statusCode < 300
+      && body && body.success !== false) {
+      emitted = true;
+      const data = body.data ?? body.client ?? body.facture ?? body.fournisseur ?? {};
+      const safeData = (data && typeof data === 'object' && !Array.isArray(data))
+        ? Object.fromEntries(Object.entries(data).filter(
+          ([k]) => !/password|secret|token|hash/i.test(k),
+        ).slice(0, 40))
+        : {};
+      // Émission avant envoi de la réponse : en Workers, un travail après
+      // réponse peut être interrompu. Timeout webhook borné à 5 s et
+      // seulement si l'entreprise a des abonnements actifs.
+      emitWebhookEvent(req.entrepriseId, match.event, safeData)
+        .catch(() => {})
+        .finally(() => originalJson(body));
+      return res;
+    }
+    return originalJson(body);
+  };
+  return next();
+});
 app.use('/api/user-management', userManagementRoutes);
 app.use('/api/accountant-invitations', companyAccountantInvitationRoutes);
 app.use('/api/associations', associationAccountingRoutes);

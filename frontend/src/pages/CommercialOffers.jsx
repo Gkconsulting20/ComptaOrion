@@ -15,6 +15,7 @@ const CORE_FEATURES = [
   'TVA au taux de l’entreprise choisi à l’inscription (0 %, 18 % ou personnalisé), avec aperçu TVA sur les ventes',
   'Clôture et réouverture d’exercice, avec protection des périodes clôturées',
   'Import CSV/Excel des clients, fournisseurs, produits et du plan comptable ; exports par domaine (CSV/JSON) et export complet téléchargeable',
+  'Intégrations : clés API cloisonnées et révocables pour applications externes, webhooks signés sur événements métier avec journal et réessais, sauvegardes complètes programmées téléchargeables avec rétention',
   'Comptabilité générale, journaux, balance, grand livre et états financiers ; contrôle d’intégrité des écritures (équilibres, doublons, lacunes de numérotation)',
   'Accès nominatif gratuit pour le cabinet comptable, en lecture par défaut, sans consommer d’utilisateur du forfait',
   'SYSCOHADA par défaut, avec plan comptable personnalisé facultatif',

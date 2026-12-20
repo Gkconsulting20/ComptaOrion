@@ -4,6 +4,7 @@ import { createRequestDatabase } from '../backend/src/db.js';
 import { runtimeContext } from '../backend/src/runtime-context.js';
 import { purgeExpiredTrials } from '../backend/src/services/trialLifecycle.js';
 import { executerRelancesQuotidiennes } from '../backend/src/services/relancesClients.js';
+import { runScheduledBackups, processWebhookRetries } from '../backend/src/services/integrations.js';
 
 // Pool Neon PAR REQUÊTE (corrigé le 12 déc. 2026). La réutilisation
 // du pool entre requêtes (28 nov.) est interdite par Cloudflare
@@ -55,6 +56,21 @@ export default {
             console.log('Relances clients quotidiennes terminées:', JSON.stringify(relances));
           } catch (error) {
             console.error('Relances clients quotidiennes échouées:', error);
+          }
+          // Intégrations (20 déc. 2026) : sauvegardes programmées dues et
+          // réessais des livraisons webhook en échec, chaque entreprise
+          // isolée, échec sans bloquer le reste du cron.
+          try {
+            const backups = await runScheduledBackups();
+            console.log('Sauvegardes programmées terminées:', JSON.stringify(backups));
+          } catch (error) {
+            console.error('Sauvegardes programmées échouées:', error);
+          }
+          try {
+            const retries = await processWebhookRetries();
+            console.log('Réessais webhooks terminés:', JSON.stringify(retries));
+          } catch (error) {
+            console.error('Réessais webhooks échoués:', error);
           }
         });
       } catch (error) {

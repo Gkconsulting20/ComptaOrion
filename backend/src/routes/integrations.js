@@ -1,70 +1,29 @@
+// Module Intégrations (admin entreprise) — complété le 20 déc. 2026 :
+// clés API cloisonnées révocables, webhooks signés avec journaux/réessais,
+// sauvegardes programmées exécutées et téléchargeables avec rétention.
+// Aucun secret exposé : clé et secret webhook affichés une seule fois.
 import express from 'express';
-import crypto from 'crypto';
 import { db } from '../db.js';
-import { 
-  apiKeys, webhookSubscriptions, webhookDeliveries, 
+import {
+  apiKeys, webhookSubscriptions, webhookDeliveries,
   backupConfigs, backupJobs, exportHistory,
-  clients, fournisseurs, factures, factureItems, paiements,
-  ecritures, lignesEcritures, comptesComptables,
-  produits, mouvementsStock, comptesBancaires, transactionsTresorerie,
-  employes, depenses
 } from '../schema.js';
-import { eq, and, desc, gte, lte } from 'drizzle-orm';
+import { eq, and, desc } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
+import {
+  ensureIntegrationsSchema, generateApiKey, normalizePermissions,
+  AVAILABLE_EVENTS, generateWebhookSecret, encryptSecret, validateWebhookUrl,
+  processWebhookRetries, signWebhookPayload, decryptSecret,
+  EXPORT_DOMAINS, buildFullExport, runBackup, downloadBackupJob,
+  nextBackupDate,
+} from '../services/integrations.js';
 
 const router = express.Router();
 
-// ==========================================
-// UTILITAIRES
-// ==========================================
-
-function generateApiKey() {
-  const prefix = 'co_' + crypto.randomBytes(4).toString('hex');
-  const key = crypto.randomBytes(32).toString('hex');
-  const hash = crypto.createHash('sha256').update(key).digest('hex');
-  return { fullKey: `${prefix}_${key}`, prefix, hash };
-}
-
-function generateWebhookSecret() {
-  return 'whsec_' + crypto.randomBytes(32).toString('hex');
-}
-
-// Chiffrement symétrique pour les secrets webhook
-// En production, WEBHOOK_ENCRYPTION_KEY devrait être défini dans l'environnement
-const getEncryptionKey = () => {
-  if (process.env.WEBHOOK_ENCRYPTION_KEY) {
-    return crypto.createHash('sha256').update(process.env.WEBHOOK_ENCRYPTION_KEY).digest();
-  }
-  // Fallback - génère une clé basée sur DATABASE_URL (recommandé de définir WEBHOOK_ENCRYPTION_KEY en production)
-  console.warn('⚠️  WEBHOOK_ENCRYPTION_KEY non défini. Utilisation d\'une clé dérivée.');
-  return crypto.createHash('sha256').update(process.env.DATABASE_URL || 'comptaorion-fallback-key').digest();
-};
-const ENCRYPTION_KEY = getEncryptionKey();
-
-function encryptSecret(plaintext) {
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv('aes-256-cbc', ENCRYPTION_KEY, iv);
-  let encrypted = cipher.update(plaintext, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
-  return iv.toString('hex') + ':' + encrypted;
-}
-
-function decryptSecret(encryptedData) {
-  const [ivHex, encrypted] = encryptedData.split(':');
-  const iv = Buffer.from(ivHex, 'hex');
-  const decipher = crypto.createDecipheriv('aes-256-cbc', ENCRYPTION_KEY, iv);
-  let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-  decrypted += decipher.final('utf8');
-  return decrypted;
-}
-
-function signPayload(payload, secret) {
-  const timestamp = Math.floor(Date.now() / 1000);
-  const payloadString = JSON.stringify(payload);
-  const signedPayload = `${timestamp}.${payloadString}`;
-  const signature = crypto.createHmac('sha256', secret).update(signedPayload).digest('hex');
-  return { timestamp, signature: `v1=${signature}` };
-}
+router.use(async (req, res, next) => {
+  try { await ensureIntegrationsSchema(); next(); }
+  catch (error) { next(error); }
+});
 
 // ==========================================
 // CLÉS API
@@ -82,12 +41,11 @@ router.get('/api-keys', async (req, res) => {
         lastUsedAt: apiKeys.lastUsedAt,
         expiresAt: apiKeys.expiresAt,
         actif: apiKeys.actif,
-        createdAt: apiKeys.createdAt
+        createdAt: apiKeys.createdAt,
       })
       .from(apiKeys)
       .where(eq(apiKeys.entrepriseId, req.entrepriseId))
       .orderBy(desc(apiKeys.createdAt));
-    
     res.json({ success: true, data: keys });
   } catch (error) {
     console.error('Erreur GET /api/integrations/api-keys:', error);
@@ -97,42 +55,36 @@ router.get('/api-keys', async (req, res) => {
 
 router.post('/api-keys', async (req, res) => {
   try {
-    const { nom, permissions = ['read'], ipAllowlist, expiresAt } = req.body;
-    
-    if (!nom) {
+    const { nom, ipAllowlist, expiresAt } = req.body;
+    const permissions = normalizePermissions(req.body.permissions);
+    if (!nom || !String(nom).trim()) {
       return res.status(400).json({ success: false, error: 'Le nom est requis' });
     }
-    
+    if (expiresAt && Number.isNaN(Date.parse(expiresAt))) {
+      return res.status(400).json({ success: false, error: 'Date d’expiration invalide' });
+    }
     const { fullKey, prefix, hash } = generateApiKey();
-    
     const [newKey] = await db.insert(apiKeys).values({
       entrepriseId: req.entrepriseId,
-      nom,
+      nom: String(nom).trim(),
       keyHash: hash,
       keyPrefix: prefix,
-      permissions: JSON.stringify(permissions),
-      ipAllowlist: ipAllowlist ? JSON.stringify(ipAllowlist) : null,
+      permissions,
+      ipAllowlist: Array.isArray(ipAllowlist) && ipAllowlist.length ? ipAllowlist : null,
       expiresAt: expiresAt ? new Date(expiresAt) : null,
-      createdBy: req.userId
+      createdBy: req.userId,
     }).returning();
-    
     await logAudit({
       ...extractAuditInfo(req),
-      action: 'CREATE',
-      table: 'api_keys',
-      recordId: newKey.id,
-      newValues: { nom, permissions }
+      action: 'CREATE', table: 'api_keys', recordId: newKey.id,
+      newValues: { nom, permissions },
     });
-    
-    res.json({ 
-      success: true, 
-      data: { 
-        id: newKey.id,
-        nom,
-        apiKey: fullKey,
-        prefix,
-        message: 'Conservez cette clé précieusement, elle ne sera plus affichée.'
-      }
+    res.json({
+      success: true,
+      data: {
+        id: newKey.id, nom, apiKey: fullKey, prefix, permissions,
+        message: 'Conservez cette clé précieusement, elle ne sera plus affichée.',
+      },
     });
   } catch (error) {
     console.error('Erreur POST /api/integrations/api-keys:', error);
@@ -142,22 +94,18 @@ router.post('/api-keys', async (req, res) => {
 
 router.delete('/api-keys/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    await db.delete(apiKeys)
-      .where(and(
-        eq(apiKeys.id, parseInt(id)),
-        eq(apiKeys.entrepriseId, req.entrepriseId)
-      ));
-    
+    const id = parseInt(req.params.id);
+    const deleted = await db.delete(apiKeys)
+      .where(and(eq(apiKeys.id, id), eq(apiKeys.entrepriseId, req.entrepriseId)))
+      .returning({ id: apiKeys.id });
+    if (!deleted.length) {
+      return res.status(404).json({ success: false, error: 'Clé non trouvée' });
+    }
     await logAudit({
       ...extractAuditInfo(req),
-      action: 'DELETE',
-      table: 'api_keys',
-      recordId: parseInt(id)
+      action: 'DELETE', table: 'api_keys', recordId: id,
     });
-    
-    res.json({ success: true, message: 'Clé API supprimée' });
+    res.json({ success: true, message: 'Clé API révoquée et supprimée' });
   } catch (error) {
     console.error('Erreur DELETE /api/integrations/api-keys:', error);
     res.status(500).json({ success: false, error: error.message });
@@ -166,22 +114,12 @@ router.delete('/api-keys/:id', async (req, res) => {
 
 router.put('/api-keys/:id/toggle', async (req, res) => {
   try {
-    const { id } = req.params;
-    
+    const id = parseInt(req.params.id);
     const [key] = await db.select().from(apiKeys)
-      .where(and(
-        eq(apiKeys.id, parseInt(id)),
-        eq(apiKeys.entrepriseId, req.entrepriseId)
-      ));
-    
-    if (!key) {
-      return res.status(404).json({ success: false, error: 'Clé non trouvée' });
-    }
-    
-    await db.update(apiKeys)
-      .set({ actif: !key.actif })
-      .where(eq(apiKeys.id, parseInt(id)));
-    
+      .where(and(eq(apiKeys.id, id), eq(apiKeys.entrepriseId, req.entrepriseId)));
+    if (!key) return res.status(404).json({ success: false, error: 'Clé non trouvée' });
+    await db.update(apiKeys).set({ actif: !key.actif })
+      .where(and(eq(apiKeys.id, id), eq(apiKeys.entrepriseId, req.entrepriseId)));
     res.json({ success: true, actif: !key.actif });
   } catch (error) {
     console.error('Erreur PUT /api/integrations/api-keys/:id/toggle:', error);
@@ -193,15 +131,15 @@ router.put('/api-keys/:id/toggle', async (req, res) => {
 // WEBHOOKS
 // ==========================================
 
-const AVAILABLE_EVENTS = [
-  'facture.created', 'facture.paid', 'facture.sent',
-  'paiement.received', 'paiement.created',
-  'client.created', 'client.updated',
-  'fournisseur.created', 'fournisseur.updated',
-  'ecriture.posted', 'ecriture.validated',
-  'stock.alert', 'stock.movement',
-  'backup.completed', 'backup.failed'
-];
+function publicWebhook(webhook) {
+  const { secret, ...rest } = webhook;
+  return rest;
+}
+
+function cleanEvents(evenements) {
+  const list = Array.isArray(evenements) ? evenements : [];
+  return [...new Set(list.filter(e => AVAILABLE_EVENTS.includes(e)))];
+}
 
 router.get('/webhooks', async (req, res) => {
   try {
@@ -209,8 +147,11 @@ router.get('/webhooks', async (req, res) => {
       .from(webhookSubscriptions)
       .where(eq(webhookSubscriptions.entrepriseId, req.entrepriseId))
       .orderBy(desc(webhookSubscriptions.createdAt));
-    
-    res.json({ success: true, data: webhooks, availableEvents: AVAILABLE_EVENTS });
+    res.json({
+      success: true,
+      data: webhooks.map(publicWebhook),
+      availableEvents: AVAILABLE_EVENTS,
+    });
   } catch (error) {
     console.error('Erreur GET /api/integrations/webhooks:', error);
     res.status(500).json({ success: false, error: error.message });
@@ -219,39 +160,38 @@ router.get('/webhooks', async (req, res) => {
 
 router.post('/webhooks', async (req, res) => {
   try {
-    const { nom, url, evenements = [] } = req.body;
-    
+    const { nom, url } = req.body;
+    const evenements = cleanEvents(req.body.evenements);
     if (!nom || !url) {
       return res.status(400).json({ success: false, error: 'Nom et URL requis' });
     }
-    
+    const validation = validateWebhookUrl(url);
+    if (!validation.ok) {
+      return res.status(400).json({ success: false, error: validation.error });
+    }
+    if (!evenements.length) {
+      return res.status(400).json({ success: false, error: 'Choisissez au moins un événement valide' });
+    }
     const plaintextSecret = generateWebhookSecret();
-    const encryptedSecret = encryptSecret(plaintextSecret);
-    
     const [webhook] = await db.insert(webhookSubscriptions).values({
       entrepriseId: req.entrepriseId,
-      nom,
-      url,
-      secret: encryptedSecret,
-      evenements: JSON.stringify(evenements)
+      nom: String(nom).trim(),
+      url: validation.url,
+      secret: encryptSecret(plaintextSecret),
+      evenements,
     }).returning();
-    
     await logAudit({
       ...extractAuditInfo(req),
-      action: 'CREATE',
-      table: 'webhook_subscriptions',
-      recordId: webhook.id,
-      newValues: { nom, url, evenements }
+      action: 'CREATE', table: 'webhook_subscriptions', recordId: webhook.id,
+      newValues: { nom, url: validation.url, evenements },
     });
-    
-    // Retourner le secret en clair UNE SEULE FOIS - l'utilisateur doit le sauvegarder
-    res.json({ 
-      success: true, 
-      data: { 
-        ...webhook,
+    res.json({
+      success: true,
+      data: {
+        ...publicWebhook(webhook),
         secret: plaintextSecret,
-        message: 'IMPORTANT: Conservez ce secret maintenant - il ne sera plus jamais affiché.'
-      }
+        message: 'IMPORTANT: Conservez ce secret maintenant - il ne sera plus jamais affiché.',
+      },
     });
   } catch (error) {
     console.error('Erreur POST /api/integrations/webhooks:', error);
@@ -261,23 +201,31 @@ router.post('/webhooks', async (req, res) => {
 
 router.put('/webhooks/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    const { nom, url, evenements, actif } = req.body;
-    
-    const updateData = {};
-    if (nom) updateData.nom = nom;
-    if (url) updateData.url = url;
-    if (evenements) updateData.evenements = JSON.stringify(evenements);
+    const id = parseInt(req.params.id);
+    const { nom, url, actif } = req.body;
+    const updateData = { updatedAt: new Date() };
+    if (nom) updateData.nom = String(nom).trim();
+    if (url) {
+      const validation = validateWebhookUrl(url);
+      if (!validation.ok) return res.status(400).json({ success: false, error: validation.error });
+      updateData.url = validation.url;
+    }
+    if (req.body.evenements !== undefined) {
+      const evenements = cleanEvents(req.body.evenements);
+      if (!evenements.length) {
+        return res.status(400).json({ success: false, error: 'Choisissez au moins un événement valide' });
+      }
+      updateData.evenements = evenements;
+    }
     if (typeof actif === 'boolean') updateData.actif = actif;
-    updateData.updatedAt = new Date();
-    
-    await db.update(webhookSubscriptions)
-      .set(updateData)
+    const updated = await db.update(webhookSubscriptions).set(updateData)
       .where(and(
-        eq(webhookSubscriptions.id, parseInt(id)),
-        eq(webhookSubscriptions.entrepriseId, req.entrepriseId)
-      ));
-    
+        eq(webhookSubscriptions.id, id),
+        eq(webhookSubscriptions.entrepriseId, req.entrepriseId),
+      )).returning({ id: webhookSubscriptions.id });
+    if (!updated.length) {
+      return res.status(404).json({ success: false, error: 'Webhook non trouvé' });
+    }
     res.json({ success: true, message: 'Webhook mis à jour' });
   } catch (error) {
     console.error('Erreur PUT /api/integrations/webhooks/:id:', error);
@@ -287,28 +235,16 @@ router.put('/webhooks/:id', async (req, res) => {
 
 router.delete('/webhooks/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    // Vérifier que le webhook appartient à cette entreprise AVANT de supprimer
+    const id = parseInt(req.params.id);
     const [webhook] = await db.select({ id: webhookSubscriptions.id })
       .from(webhookSubscriptions)
       .where(and(
-        eq(webhookSubscriptions.id, parseInt(id)),
-        eq(webhookSubscriptions.entrepriseId, req.entrepriseId)
+        eq(webhookSubscriptions.id, id),
+        eq(webhookSubscriptions.entrepriseId, req.entrepriseId),
       ));
-    
-    if (!webhook) {
-      return res.status(404).json({ success: false, error: 'Webhook non trouvé' });
-    }
-    
-    // Supprimer les deliveries liées
-    await db.delete(webhookDeliveries)
-      .where(eq(webhookDeliveries.subscriptionId, parseInt(id)));
-    
-    // Supprimer le webhook
-    await db.delete(webhookSubscriptions)
-      .where(eq(webhookSubscriptions.id, parseInt(id)));
-    
+    if (!webhook) return res.status(404).json({ success: false, error: 'Webhook non trouvé' });
+    await db.delete(webhookDeliveries).where(eq(webhookDeliveries.subscriptionId, id));
+    await db.delete(webhookSubscriptions).where(eq(webhookSubscriptions.id, id));
     res.json({ success: true, message: 'Webhook supprimé' });
   } catch (error) {
     console.error('Erreur DELETE /api/integrations/webhooks/:id:', error);
@@ -316,28 +252,27 @@ router.delete('/webhooks/:id', async (req, res) => {
   }
 });
 
+async function ownedWebhook(req, id) {
+  const [webhook] = await db.select()
+    .from(webhookSubscriptions)
+    .where(and(
+      eq(webhookSubscriptions.id, id),
+      eq(webhookSubscriptions.entrepriseId, req.entrepriseId),
+    ));
+  return webhook || null;
+}
+
 router.get('/webhooks/:id/deliveries', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    // Vérifier que le webhook appartient à cette entreprise
-    const [webhook] = await db.select({ id: webhookSubscriptions.id })
-      .from(webhookSubscriptions)
-      .where(and(
-        eq(webhookSubscriptions.id, parseInt(id)),
-        eq(webhookSubscriptions.entrepriseId, req.entrepriseId)
-      ));
-    
-    if (!webhook) {
+    const id = parseInt(req.params.id);
+    if (!await ownedWebhook(req, id)) {
       return res.status(404).json({ success: false, error: 'Webhook non trouvé' });
     }
-    
     const deliveries = await db.select()
       .from(webhookDeliveries)
-      .where(eq(webhookDeliveries.subscriptionId, parseInt(id)))
+      .where(eq(webhookDeliveries.subscriptionId, id))
       .orderBy(desc(webhookDeliveries.createdAt))
       .limit(50);
-    
     res.json({ success: true, data: deliveries });
   } catch (error) {
     console.error('Erreur GET /api/integrations/webhooks/:id/deliveries:', error);
@@ -347,66 +282,87 @@ router.get('/webhooks/:id/deliveries', async (req, res) => {
 
 router.post('/webhooks/:id/test', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    const [webhook] = await db.select()
-      .from(webhookSubscriptions)
-      .where(and(
-        eq(webhookSubscriptions.id, parseInt(id)),
-        eq(webhookSubscriptions.entrepriseId, req.entrepriseId)
-      ));
-    
-    if (!webhook) {
-      return res.status(404).json({ success: false, error: 'Webhook non trouvé' });
-    }
-    
-    const testPayload = {
+    const id = parseInt(req.params.id);
+    const webhook = await ownedWebhook(req, id);
+    if (!webhook) return res.status(404).json({ success: false, error: 'Webhook non trouvé' });
+    // Émission réelle signée et journalisée, limitée à cet abonnement :
+    // on réutilise le moteur d'émission en ciblant un événement de test
+    // via une livraison directe.
+    const payload = {
       event: 'test.ping',
-      data: { message: 'Test de connexion depuis ComptaOrion', timestamp: new Date().toISOString() }
+      entrepriseId: req.entrepriseId,
+      occurredAt: new Date().toISOString(),
+      data: { message: 'Test de connexion depuis ComptaOrion' },
     };
-    
-    // Déchiffrer le secret pour signer le payload
-    const decryptedSecret = decryptSecret(webhook.secret);
-    const { timestamp, signature } = signPayload(testPayload, decryptedSecret);
-    
-    const startTime = Date.now();
-    let response, responseStatus, responseBody, durationMs;
-    
+    const payloadString = JSON.stringify(payload);
+    const { timestamp, signature } = signWebhookPayload(
+      payloadString, decryptSecret(webhook.secret),
+    );
+    const start = Date.now();
+    let responseStatus = 0;
+    let responseBody = '';
     try {
-      response = await fetch(webhook.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-ComptaOrion-Signature': signature,
-          'X-ComptaOrion-Timestamp': timestamp.toString()
-        },
-        body: JSON.stringify(testPayload)
-      });
-      durationMs = Date.now() - startTime;
-      responseStatus = response.status;
-      responseBody = await response.text();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch(webhook.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-ComptaOrion-Signature': signature,
+            'X-ComptaOrion-Timestamp': String(timestamp),
+            'X-ComptaOrion-Event': 'test.ping',
+          },
+          body: payloadString,
+          signal: controller.signal,
+          redirect: 'manual',
+        });
+        responseStatus = response.status;
+        responseBody = (await response.text()).substring(0, 1000);
+      } finally { clearTimeout(timer); }
     } catch (fetchError) {
-      durationMs = Date.now() - startTime;
-      responseStatus = 0;
-      responseBody = fetchError.message;
+      responseBody = String(fetchError?.message || fetchError).substring(0, 1000);
     }
-    
+    const durationMs = Date.now() - start;
+    const success = responseStatus >= 200 && responseStatus < 300;
     await db.insert(webhookDeliveries).values({
-      subscriptionId: parseInt(id),
+      subscriptionId: id,
       evenement: 'test.ping',
-      payload: testPayload,
+      payload,
       responseStatus,
-      responseBody: responseBody.substring(0, 1000),
+      responseBody,
       durationMs,
-      statut: responseStatus >= 200 && responseStatus < 300 ? 'success' : 'failed'
+      tentative: 1,
+      statut: success ? 'success' : 'failed',
     });
-    
-    res.json({ 
-      success: responseStatus >= 200 && responseStatus < 300,
-      data: { responseStatus, durationMs, responseBody: responseBody.substring(0, 500) }
+    await db.update(webhookSubscriptions).set({
+      lastDeliveryAt: new Date(),
+      lastDeliveryStatus: success ? 'success' : 'failed',
+      updatedAt: new Date(),
+    }).where(eq(webhookSubscriptions.id, id));
+    res.json({
+      success,
+      data: { responseStatus, durationMs, responseBody: responseBody.substring(0, 500) },
     });
   } catch (error) {
     console.error('Erreur POST /api/integrations/webhooks/:id/test:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Réessai manuel d'une livraison en échec (journal conservé).
+router.post('/webhooks/deliveries/:deliveryId/retry', async (req, res) => {
+  try {
+    const deliveryId = parseInt(req.params.deliveryId);
+    const [delivery] = await db.select().from(webhookDeliveries)
+      .where(eq(webhookDeliveries.id, deliveryId)).limit(1);
+    if (!delivery || !await ownedWebhook(req, delivery.subscriptionId)) {
+      return res.status(404).json({ success: false, error: 'Livraison non trouvée' });
+    }
+    const result = await processWebhookRetries({ deliveryId });
+    res.json({ success: true, data: result });
+  } catch (error) {
+    console.error('Erreur réessai livraison webhook:', error);
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -415,148 +371,95 @@ router.post('/webhooks/:id/test', async (req, res) => {
 // EXPORTS DE DONNÉES
 // ==========================================
 
-const DOMAINS = {
-  clients: { table: clients, name: 'Clients' },
-  fournisseurs: { table: fournisseurs, name: 'Fournisseurs' },
-  factures: { table: factures, name: 'Factures' },
-  paiements: { table: paiements, name: 'Paiements' },
-  ecritures: { table: ecritures, name: 'Écritures Comptables' },
-  comptes: { table: comptesComptables, name: 'Plan Comptable' },
-  produits: { table: produits, name: 'Produits/Services' },
-  mouvements_stock: { table: mouvementsStock, name: 'Mouvements Stock' },
-  comptes_bancaires: { table: comptesBancaires, name: 'Comptes Bancaires' },
-  transactions: { table: transactionsTresorerie, name: 'Transactions Trésorerie' },
-  employes: { table: employes, name: 'Employés' },
-  depenses: { table: depenses, name: 'Dépenses' }
-};
-
 router.get('/export/domains', async (req, res) => {
-  const domainList = Object.entries(DOMAINS).map(([key, val]) => ({
-    id: key,
-    name: val.name
-  }));
-  res.json({ success: true, data: domainList });
+  res.json({
+    success: true,
+    data: Object.entries(EXPORT_DOMAINS).map(([key, val]) => ({ id: key, name: val.name })),
+  });
+});
+
+router.get('/export-all', async (req, res) => {
+  try {
+    const fullExport = await buildFullExport(req.entrepriseId, ['all']);
+    const count = Object.values(fullExport.domains)
+      .reduce((sum, arr) => sum + arr.length, 0);
+    await db.insert(exportHistory).values({
+      entrepriseId: req.entrepriseId,
+      userId: req.userId,
+      domaine: 'all',
+      format: 'json',
+      nombreEnregistrements: count,
+      ipAddress: req.ip,
+    });
+    await logAudit({
+      ...extractAuditInfo(req),
+      action: 'EXPORT', table: 'all_domains', newValues: { count },
+    });
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition',
+      `attachment; filename="comptaorion_backup_${new Date().toISOString().split('T')[0]}.json"`);
+    res.json(fullExport);
+  } catch (error) {
+    console.error('Erreur GET /api/integrations/export-all:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
 });
 
 router.get('/export/:domain', async (req, res) => {
   try {
     const { domain } = req.params;
-    const { format = 'json', dateDebut, dateFin } = req.query;
-    
-    if (!DOMAINS[domain]) {
+    const { format = 'json' } = req.query;
+    if (!EXPORT_DOMAINS[domain]) {
       return res.status(400).json({ success: false, error: 'Domaine invalide' });
     }
-    
-    const table = DOMAINS[domain].table;
-    let data;
-    
-    if (table.entrepriseId) {
-      data = await db.select().from(table)
+    const table = EXPORT_DOMAINS[domain].table;
+    const data = table.entrepriseId
+      ? await db.select().from(table)
         .where(eq(table.entrepriseId, req.entrepriseId))
-        .orderBy(desc(table.createdAt || table.id));
-    } else {
-      data = await db.select().from(table);
-    }
-    
+        .orderBy(desc(table.id))
+      : [];
     await db.insert(exportHistory).values({
       entrepriseId: req.entrepriseId,
       userId: req.userId,
       domaine: domain,
       format,
-      filtres: JSON.stringify({ dateDebut, dateFin }),
       nombreEnregistrements: data.length,
-      ipAddress: req.ip
+      ipAddress: req.ip,
     });
-    
     await logAudit({
       ...extractAuditInfo(req),
-      action: 'EXPORT',
-      table: domain,
-      newValues: { format, count: data.length }
+      action: 'EXPORT', table: domain, newValues: { format, count: data.length },
     });
-    
     if (format === 'csv') {
-      if (data.length === 0) {
-        return res.status(200).type('text/csv').send('');
-      }
-      const headers = Object.keys(data[0]);
-      const csvRows = [headers.join(',')];
-      data.forEach(row => {
-        const values = headers.map(h => {
-          const val = row[h];
-          if (val === null || val === undefined) return '';
-          if (typeof val === 'object') return JSON.stringify(val).replace(/"/g, '""');
-          return String(val).replace(/"/g, '""');
-        });
-        csvRows.push(values.map(v => `"${v}"`).join(','));
-      });
-      
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${domain}_export_${new Date().toISOString().split('T')[0]}.csv"`);
-      return res.send(csvRows.join('\n'));
+      res.setHeader('Content-Disposition',
+        `attachment; filename="${domain}_export_${new Date().toISOString().split('T')[0]}.csv"`);
+      if (!data.length) return res.send('');
+      const headers = Object.keys(data[0]);
+      const rows = [headers.join(',')];
+      for (const row of data) {
+        rows.push(headers.map(h => {
+          const val = row[h];
+          if (val === null || val === undefined) return '""';
+          const text = typeof val === 'object' ? JSON.stringify(val) : String(val);
+          return `"${text.replace(/"/g, '""')}"`;
+        }).join(','));
+      }
+      return res.send(rows.join('\n'));
     }
-    
     res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename="${domain}_export_${new Date().toISOString().split('T')[0]}.json"`);
-    res.json({
+    res.setHeader('Content-Disposition',
+      `attachment; filename="${domain}_export_${new Date().toISOString().split('T')[0]}.json"`);
+    return res.json({
       success: true,
       exportedAt: new Date().toISOString(),
-      domain: DOMAINS[domain].name,
+      domain: EXPORT_DOMAINS[domain].name,
       count: data.length,
-      data
+      data,
     });
   } catch (error) {
     console.error(`Erreur GET /api/integrations/export/${req.params.domain}:`, error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.get('/export-all', async (req, res) => {
-  try {
-    const { format = 'json' } = req.query;
-    const eId = req.entrepriseId;
-    
-    const fullExport = {
-      exportedAt: new Date().toISOString(),
-      entrepriseId: eId,
-      version: '1.0',
-      domains: {}
-    };
-    
-    for (const [key, config] of Object.entries(DOMAINS)) {
-      try {
-        const table = config.table;
-        if (table.entrepriseId) {
-          fullExport.domains[key] = await db.select().from(table)
-            .where(eq(table.entrepriseId, eId));
-        }
-      } catch (e) {
-        fullExport.domains[key] = [];
-      }
-    }
-    
-    await db.insert(exportHistory).values({
-      entrepriseId: eId,
-      userId: req.userId,
-      domaine: 'all',
-      format,
-      nombreEnregistrements: Object.values(fullExport.domains).reduce((sum, arr) => sum + arr.length, 0),
-      ipAddress: req.ip
-    });
-    
-    await logAudit({
-      ...extractAuditInfo(req),
-      action: 'EXPORT',
-      table: 'all_domains',
-      newValues: { format }
-    });
-    
-    res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename="comptaorion_backup_${new Date().toISOString().split('T')[0]}.json"`);
-    res.json(fullExport);
-  } catch (error) {
-    console.error('Erreur GET /api/integrations/export-all:', error);
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -567,7 +470,6 @@ router.get('/export-history', async (req, res) => {
       .where(eq(exportHistory.entrepriseId, req.entrepriseId))
       .orderBy(desc(exportHistory.createdAt))
       .limit(50);
-    
     res.json({ success: true, data: history });
   } catch (error) {
     console.error('Erreur GET /api/integrations/export-history:', error);
@@ -576,7 +478,7 @@ router.get('/export-history', async (req, res) => {
 });
 
 // ==========================================
-// CONFIGURATIONS DE SAUVEGARDE
+// SAUVEGARDES PROGRAMMÉES
 // ==========================================
 
 router.get('/backup-configs', async (req, res) => {
@@ -585,7 +487,6 @@ router.get('/backup-configs', async (req, res) => {
       .from(backupConfigs)
       .where(eq(backupConfigs.entrepriseId, req.entrepriseId))
       .orderBy(desc(backupConfigs.createdAt));
-    
     res.json({ success: true, data: configs });
   } catch (error) {
     console.error('Erreur GET /api/integrations/backup-configs:', error);
@@ -595,36 +496,40 @@ router.get('/backup-configs', async (req, res) => {
 
 router.post('/backup-configs', async (req, res) => {
   try {
-    const { 
-      nom, destination, configDestination, format = 'json',
-      frequence = 'weekly', heureExecution = '02:00',
-      domainesInclus = ['all'], chiffrement = true
+    const {
+      nom, frequence = 'weekly', heureExecution = '02:00',
+      domainesInclus = ['all'], retentionCopies = 7,
     } = req.body;
-    
-    if (!nom || !destination || !configDestination) {
-      return res.status(400).json({ success: false, error: 'Nom, destination et configuration requis' });
+    if (!nom || !String(nom).trim()) {
+      return res.status(400).json({ success: false, error: 'Le nom est requis' });
     }
-    
+    if (!['daily', 'weekly', 'monthly'].includes(frequence)) {
+      return res.status(400).json({ success: false, error: 'Fréquence invalide (daily, weekly, monthly)' });
+    }
+    const retention = Math.min(90, Math.max(1, Number(retentionCopies) || 7));
+    const domaines = Array.isArray(domainesInclus) && domainesInclus.length
+      ? domainesInclus.filter(d => d === 'all' || EXPORT_DOMAINS[d])
+      : ['all'];
     const [config] = await db.insert(backupConfigs).values({
       entrepriseId: req.entrepriseId,
-      nom,
-      destination,
-      configDestination: JSON.stringify(configDestination),
-      format,
+      nom: String(nom).trim(),
+      // Destination réelle : stockage privé ComptaOrion, téléchargeable
+      // par l'admin de l'entreprise. Aucune URL externe de destination.
+      destination: 'comptaorion',
+      configDestination: {},
+      format: 'json',
       frequence,
       heureExecution,
-      domainesInclus: JSON.stringify(domainesInclus),
-      chiffrement
+      domainesInclus: domaines.length ? domaines : ['all'],
+      chiffrement: true,
+      retentionCopies: retention,
+      prochainBackup: nextBackupDate(frequence),
     }).returning();
-    
     await logAudit({
       ...extractAuditInfo(req),
-      action: 'CREATE',
-      table: 'backup_configs',
-      recordId: config.id,
-      newValues: { nom, destination, frequence }
+      action: 'CREATE', table: 'backup_configs', recordId: config.id,
+      newValues: { nom, frequence, retentionCopies: retention },
     });
-    
     res.json({ success: true, data: config });
   } catch (error) {
     console.error('Erreur POST /api/integrations/backup-configs:', error);
@@ -634,17 +539,57 @@ router.post('/backup-configs', async (req, res) => {
 
 router.delete('/backup-configs/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    
-    await db.delete(backupConfigs)
+    const id = parseInt(req.params.id);
+    const deleted = await db.delete(backupConfigs)
       .where(and(
-        eq(backupConfigs.id, parseInt(id)),
-        eq(backupConfigs.entrepriseId, req.entrepriseId)
-      ));
-    
+        eq(backupConfigs.id, id),
+        eq(backupConfigs.entrepriseId, req.entrepriseId),
+      )).returning({ id: backupConfigs.id });
+    if (!deleted.length) {
+      return res.status(404).json({ success: false, error: 'Configuration non trouvée' });
+    }
     res.json({ success: true, message: 'Configuration supprimée' });
   } catch (error) {
     console.error('Erreur DELETE /api/integrations/backup-configs/:id:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Exécution immédiate d'une configuration (ou sauvegarde manuelle complète).
+router.post('/backup-configs/:id/run', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const [config] = await db.select().from(backupConfigs)
+      .where(and(
+        eq(backupConfigs.id, id),
+        eq(backupConfigs.entrepriseId, req.entrepriseId),
+      ));
+    if (!config) {
+      return res.status(404).json({ success: false, error: 'Configuration non trouvée' });
+    }
+    const job = await runBackup({
+      entrepriseId: req.entrepriseId, config, type: 'manual',
+    });
+    await db.update(backupConfigs).set({
+      dernierBackup: new Date(),
+      prochainBackup: nextBackupDate(config.frequence),
+      updatedAt: new Date(),
+    }).where(eq(backupConfigs.id, id));
+    const { storageKey, ...publicJob } = job;
+    res.json({ success: true, data: publicJob });
+  } catch (error) {
+    console.error('Erreur exécution sauvegarde:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/backup-now', async (req, res) => {
+  try {
+    const job = await runBackup({ entrepriseId: req.entrepriseId, type: 'manual' });
+    const { storageKey, ...publicJob } = job;
+    res.json({ success: true, data: publicJob });
+  } catch (error) {
+    console.error('Erreur sauvegarde manuelle:', error);
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -656,11 +601,37 @@ router.get('/backup-jobs', async (req, res) => {
       .where(eq(backupJobs.entrepriseId, req.entrepriseId))
       .orderBy(desc(backupJobs.createdAt))
       .limit(20);
-    
-    res.json({ success: true, data: jobs });
+    res.json({
+      success: true,
+      data: jobs.map(({ storageKey, ...job }) => job),
+    });
   } catch (error) {
     console.error('Erreur GET /api/integrations/backup-jobs:', error);
     res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Téléchargement authentifié, cloisonné par entreprise : le fichier n'est
+// jamais servi par URL publique.
+router.get('/backup-jobs/:id/download', async (req, res) => {
+  try {
+    const result = await downloadBackupJob(req.entrepriseId, parseInt(req.params.id));
+    if (!result) {
+      return res.status(404).json({ success: false, error: 'Sauvegarde non trouvée' });
+    }
+    await logAudit({
+      ...extractAuditInfo(req),
+      action: 'EXPORT', table: 'backup_jobs', recordId: result.job.id,
+      newValues: { download: true },
+    });
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition',
+      `attachment; filename="comptaorion_sauvegarde_${result.job.id}.json"`);
+    res.setHeader('X-Backup-Checksum', result.job.checksum || '');
+    return res.send(result.buffer);
+  } catch (error) {
+    console.error('Erreur téléchargement sauvegarde:', error);
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 

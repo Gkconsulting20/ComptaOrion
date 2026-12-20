@@ -47,9 +47,10 @@ export default function IntegrationsModule() {
   const [formApiKey, setFormApiKey] = useState({ nom: '', permissions: ['read'] });
   const [formWebhook, setFormWebhook] = useState({ nom: '', url: '', evenements: [] });
   const [formBackup, setFormBackup] = useState({
-    nom: '', destination: 'url', configDestination: { url: '' },
-    format: 'json', frequence: 'weekly', domainesInclus: ['all']
+    nom: '', frequence: 'weekly', domainesInclus: ['all'], retentionCopies: 7
   });
+  const [deliveries, setDeliveries] = useState([]);
+  const [deliveriesFor, setDeliveriesFor] = useState(null);
 
   useEffect(() => {
     loadData();
@@ -184,13 +185,57 @@ export default function IntegrationsModule() {
     try {
       await api.post('/integrations/backup-configs', formBackup);
       setShowBackupModal(false);
-      setFormBackup({
-        nom: '', destination: 'url', configDestination: { url: '' },
-        format: 'json', frequence: 'weekly', domainesInclus: ['all']
-      });
+      setFormBackup({ nom: '', frequence: 'weekly', domainesInclus: ['all'], retentionCopies: 7 });
       loadData();
     } catch (error) {
       alert('Erreur création config backup: ' + error.message);
+    }
+  };
+
+  const handleRunBackup = async (configId) => {
+    try {
+      setLoading(true);
+      await api.post(configId ? `/integrations/backup-configs/${configId}/run` : '/integrations/backup-now');
+      alert('Sauvegarde terminée, téléchargeable dans l’historique.');
+      loadData();
+    } catch (error) {
+      alert('Erreur sauvegarde: ' + error.message);
+      setLoading(false);
+    }
+  };
+
+  const handleDownloadBackup = async (jobId) => {
+    try {
+      const response = await fetch(`/api/integrations/backup-jobs/${jobId}/download`, { credentials: 'include' });
+      if (!response.ok) throw new Error('Téléchargement refusé');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `comptaorion_sauvegarde_${jobId}.json`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      alert('Erreur téléchargement: ' + error.message);
+    }
+  };
+
+  const handleShowDeliveries = async (webhookId) => {
+    try {
+      const res = await api.get(`/integrations/webhooks/${webhookId}/deliveries`);
+      setDeliveries(res.data || []);
+      setDeliveriesFor(webhookId);
+    } catch (error) {
+      alert('Erreur journal webhooks: ' + error.message);
+    }
+  };
+
+  const handleRetryDelivery = async (deliveryId) => {
+    try {
+      await api.post(`/integrations/webhooks/deliveries/${deliveryId}/retry`);
+      if (deliveriesFor) handleShowDeliveries(deliveriesFor);
+    } catch (error) {
+      alert('Erreur réessai: ' + error.message);
     }
   };
 
@@ -206,7 +251,7 @@ export default function IntegrationsModule() {
     <div style={{ padding: '20px' }}>
       <h2 style={{ marginBottom: '10px' }}>🔗 Intégrations & Connectivité</h2>
       <p style={{ color: '#666', marginBottom: '20px' }}>
-        Exportez vos données, connectez des applications externes et configurez des sauvegardes automatiques vers vos propres serveurs.
+        Exportez vos données, connectez des applications externes par clé API et webhooks signés, et programmez des sauvegardes complètes téléchargeables.
       </p>
 
       <div style={{ display: 'flex', gap: '5px', marginBottom: '20px', borderBottom: '2px solid #eee', paddingBottom: '5px' }}>
@@ -300,6 +345,12 @@ export default function IntegrationsModule() {
             </div>
             <Button onClick={() => setShowApiKeyModal(true)}>+ Nouvelle Clé API</Button>
           </div>
+          <div style={{ marginBottom: '20px', padding: '15px', background: '#f8f9fa', borderRadius: '8px', fontSize: '13px', color: '#555' }}>
+            API externe cloisonnée à votre entreprise : envoyez la clé dans l’en-tête
+            <code> X-Api-Key </code> vers <code>/api/external/v1/clients</code>, <code>/factures</code>,
+            <code> /fournisseurs</code>, <code>/produits</code>, <code>/ecritures</code> (lecture) et
+            <code> POST /clients</code> (écriture). Désactiver ou supprimer une clé coupe l’accès immédiatement.
+          </div>
 
           <table style={{ width: '100%', borderCollapse: 'collapse', background: 'white' }}>
             <thead>
@@ -392,6 +443,9 @@ export default function IntegrationsModule() {
                     <Button variant="secondary" onClick={() => handleTestWebhook(wh.id)} style={{ marginRight: '8px', fontSize: '12px', padding: '4px 8px' }}>
                       Tester
                     </Button>
+                    <Button variant="primary" onClick={() => handleShowDeliveries(wh.id)} style={{ marginRight: '8px', fontSize: '12px', padding: '4px 8px' }}>
+                      Journal
+                    </Button>
                     <Button variant="danger" onClick={() => handleDeleteWebhook(wh.id)} style={{ fontSize: '12px', padding: '4px 8px' }}>
                       Supprimer
                     </Button>
@@ -403,6 +457,48 @@ export default function IntegrationsModule() {
               )}
             </tbody>
           </table>
+          <p style={{ color: '#666', fontSize: '13px' }}>
+            Chaque envoi est signé (HMAC SHA-256, en-têtes X-ComptaOrion-Signature et X-ComptaOrion-Timestamp),
+            journalisé, et réessayé automatiquement en cas d’échec.
+          </p>
+          {deliveriesFor && (
+            <div>
+              <h4>Journal des livraisons</h4>
+              <table style={{ width: '100%', borderCollapse: 'collapse', background: 'white' }}>
+                <thead>
+                  <tr style={{ background: '#f8f9fa' }}>
+                    <th style={{ padding: '10px', textAlign: 'left' }}>Date</th>
+                    <th style={{ padding: '10px', textAlign: 'left' }}>Événement</th>
+                    <th style={{ padding: '10px', textAlign: 'center' }}>Tentative</th>
+                    <th style={{ padding: '10px', textAlign: 'center' }}>Réponse</th>
+                    <th style={{ padding: '10px', textAlign: 'center' }}>Statut</th>
+                    <th style={{ padding: '10px', textAlign: 'center' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliveries.map(d => (
+                    <tr key={d.id} style={{ borderBottom: '1px solid #eee' }}>
+                      <td style={{ padding: '8px' }}>{new Date(d.createdAt).toLocaleString('fr-FR')}</td>
+                      <td style={{ padding: '8px' }}>{d.evenement}</td>
+                      <td style={{ padding: '8px', textAlign: 'center' }}>{d.tentative}</td>
+                      <td style={{ padding: '8px', textAlign: 'center' }}>{d.responseStatus || '—'}</td>
+                      <td style={{ padding: '8px', textAlign: 'center' }}>{d.statut === 'success' ? 'Réussie' : d.statut === 'failed' ? 'Échec' : d.statut}</td>
+                      <td style={{ padding: '8px', textAlign: 'center' }}>
+                        {d.statut === 'failed' && (
+                          <Button variant="warning" onClick={() => handleRetryDelivery(d.id)} style={{ fontSize: '12px', padding: '4px 8px' }}>
+                            Réessayer
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {deliveries.length === 0 && (
+                    <tr><td colSpan="6" style={{ padding: '20px', textAlign: 'center', color: '#999' }}>Aucune livraison pour le moment</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -411,7 +507,7 @@ export default function IntegrationsModule() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
             <div>
               <h4 style={{ margin: 0 }}>Sauvegardes Programmées</h4>
-              <p style={{ color: '#666', margin: '5px 0 0 0' }}>Configurez des sauvegardes automatiques vers votre propre serveur.</p>
+              <p style={{ color: '#666', margin: '5px 0 0 0' }}>Sauvegardes complètes exécutées automatiquement, stockées en privé et téléchargeables ici, avec rétention des dernières copies.</p>
             </div>
             <Button onClick={() => setShowBackupModal(true)}>+ Nouvelle Configuration</Button>
           </div>
@@ -428,7 +524,7 @@ export default function IntegrationsModule() {
                     <div>
                       <h5 style={{ margin: '0 0 5px 0' }}>{config.nom}</h5>
                       <p style={{ margin: 0, color: '#666', fontSize: '14px' }}>
-                        {config.destination} | {config.format?.toUpperCase()} | {config.frequence}
+                        Stockage privé ComptaOrion | JSON | {{ daily: 'Quotidien', weekly: 'Hebdomadaire', monthly: 'Mensuel' }[config.frequence] || config.frequence} | Rétention {config.retentionCopies || 7} copies
                       </p>
                     </div>
                     <span style={{
@@ -439,6 +535,16 @@ export default function IntegrationsModule() {
                       {config.actif ? 'Actif' : 'Inactif'}
                     </span>
                   </div>
+                  <div style={{ marginTop: '10px' }}>
+                    <Button variant="success" onClick={() => handleRunBackup(config.id)} style={{ fontSize: '12px', padding: '6px 12px' }}>
+                      Sauvegarder maintenant
+                    </Button>
+                  </div>
+                  {config.prochainBackup && (
+                    <p style={{ margin: '10px 0 0 0', fontSize: '12px', color: '#999' }}>
+                      Prochaine sauvegarde programmée: {new Date(config.prochainBackup).toLocaleString('fr-FR')}
+                    </p>
+                  )}
                   {config.dernierBackup && (
                     <p style={{ margin: '10px 0 0 0', fontSize: '12px', color: '#999' }}>
                       Dernier backup: {new Date(config.dernierBackup).toLocaleString('fr-FR')}
@@ -457,6 +563,8 @@ export default function IntegrationsModule() {
                 <th style={{ padding: '12px', textAlign: 'left', borderBottom: '2px solid #dee2e6' }}>Type</th>
                 <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #dee2e6' }}>Format</th>
                 <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #dee2e6' }}>Statut</th>
+                <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #dee2e6' }}>Taille</th>
+                <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #dee2e6' }}>Télécharger</th>
               </tr>
             </thead>
             <tbody>
@@ -474,10 +582,20 @@ export default function IntegrationsModule() {
                       {job.statut}
                     </span>
                   </td>
+                  <td style={{ padding: '10px', textAlign: 'center', color: '#666' }}>
+                    {job.tailleFichier ? `${Math.max(1, Math.round(job.tailleFichier / 1024))} Ko` : '—'}
+                  </td>
+                  <td style={{ padding: '10px', textAlign: 'center' }}>
+                    {job.statut === 'completed' && (
+                      <Button variant="primary" onClick={() => handleDownloadBackup(job.id)} style={{ fontSize: '12px', padding: '4px 8px' }}>
+                        Télécharger
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
               {backupJobs.length === 0 && (
-                <tr><td colSpan="4" style={{ padding: '20px', textAlign: 'center', color: '#999' }}>Aucun backup effectué</td></tr>
+                <tr><td colSpan="6" style={{ padding: '20px', textAlign: 'center', color: '#999' }}>Aucune sauvegarde effectuée</td></tr>
               )}
             </tbody>
           </table>
@@ -635,38 +753,22 @@ export default function IntegrationsModule() {
                 style={{ width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '4px' }}
               />
             </div>
-            <div style={{ marginBottom: '15px' }}>
-              <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Destination</label>
-              <select
-                value={formBackup.destination}
-                onChange={e => setFormBackup({ ...formBackup, destination: e.target.value })}
-                style={{ width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '4px' }}
-              >
-                <option value="url">URL (Webhook POST)</option>
-                <option value="sftp">SFTP</option>
-                <option value="s3">Amazon S3</option>
-              </select>
-            </div>
-            <div style={{ marginBottom: '15px' }}>
-              <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>URL / Endpoint</label>
-              <input
-                type="text"
-                value={formBackup.configDestination.url || ''}
-                onChange={e => setFormBackup({ ...formBackup, configDestination: { ...formBackup.configDestination, url: e.target.value } })}
-                placeholder="https://votre-serveur.com/backup"
-                style={{ width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '4px' }}
-              />
-            </div>
+            <p style={{ color: '#666', fontSize: '14px' }}>
+              La sauvegarde complète (JSON) est stockée en privé dans ComptaOrion et téléchargeable
+              depuis l’historique par l’administrateur de l’entreprise.
+            </p>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginBottom: '20px' }}>
               <div>
-                <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Format</label>
+                <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Copies conservées (rétention)</label>
                 <select
-                  value={formBackup.format}
-                  onChange={e => setFormBackup({ ...formBackup, format: e.target.value })}
+                  value={formBackup.retentionCopies}
+                  onChange={e => setFormBackup({ ...formBackup, retentionCopies: Number(e.target.value) })}
                   style={{ width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '4px' }}
                 >
-                  <option value="json">JSON</option>
-                  <option value="csv">CSV</option>
+                  <option value={3}>3 copies</option>
+                  <option value={7}>7 copies</option>
+                  <option value={14}>14 copies</option>
+                  <option value={30}>30 copies</option>
                 </select>
               </div>
               <div>
@@ -684,7 +786,7 @@ export default function IntegrationsModule() {
             </div>
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
               <Button variant="secondary" onClick={() => setShowBackupModal(false)}>Annuler</Button>
-              <Button onClick={handleCreateBackup} disabled={!formBackup.nom || !formBackup.configDestination.url}>Créer</Button>
+              <Button onClick={handleCreateBackup} disabled={!formBackup.nom}>Créer</Button>
             </div>
           </div>
         </div>
