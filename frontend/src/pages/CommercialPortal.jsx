@@ -217,10 +217,27 @@ export function CommercialPortal() {
   // Forfaits publics (27 nov. 2026) : la page des offres est
   // visible sans connexion, au-dessus du formulaire de connexion commercial.
   // Seuls le tableau de bord, les clients et les ventes restent derrière login.
+  // Friction vérifiée le 20 déc. 2026 : le formulaire de connexion était
+  // enterré après démo, guide et forfaits. Un accès connexion est donc en
+  // haut de page, en ancre vers le formulaire (#connexion-commercial),
+  // sans déplacer ni casser les liens démo, guide et forfaits.
   if (!isAuthenticated) {
     return (
       <div style={{ minHeight: '100vh', backgroundColor: '#f5f5f5', padding: '20px' }}>
         <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
+          <div style={{ background: 'linear-gradient(135deg, #9b59b6 0%, #8e44ad 100%)', borderRadius: '12px', padding: '25px', marginBottom: '25px', color: 'white', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px' }}>
+            <div>
+              <h1 style={{ margin: '0 0 5px 0', fontSize: '24px' }}>Espace Commercial</h1>
+              <p style={{ margin: 0, opacity: 0.9 }}>ComptaOrion — espace des commerciaux ORIONEXA</p>
+            </div>
+            <a
+              href="#connexion-commercial"
+              style={{ display: 'inline-block', padding: '14px 28px', backgroundColor: 'white', color: '#8e44ad', borderRadius: '6px', fontSize: '16px', fontWeight: 'bold', textDecoration: 'none' }}
+            >
+              Se connecter à mon espace commercial
+            </a>
+          </div>
+
           <LiensUtiles />
           <div id="forfaits">
             <CommercialOffers />
@@ -235,7 +252,7 @@ export function CommercialPortal() {
             </a>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <div id="connexion-commercial" style={{ display: 'flex', justifyContent: 'center', scrollMarginTop: '20px' }}>
         <div style={{ backgroundColor: 'white', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)', width: '100%', maxWidth: '400px', overflow: 'hidden' }}>
           <div style={{ background: 'linear-gradient(135deg, #9b59b6 0%, #8e44ad 100%)', padding: '30px', color: 'white', textAlign: 'center' }}>
             <h1 style={{ margin: '0 0 10px 0', fontSize: '24px' }}>Espace Commercial</h1>

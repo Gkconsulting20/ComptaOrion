@@ -17,6 +17,23 @@ test('portail : démo, guide public et forfaits reliés', () => {
   assert.match(portal, /CommercialOffers/);
 });
 
+test('non connecté : accès connexion commercial en haut, ancre vers le formulaire', () => {
+  // Friction 20 déc. 2026 : formulaire enterré après démo/guide/forfaits.
+  assert.match(portal, /href="#connexion-commercial"/);
+  assert.match(portal, /id="connexion-commercial"/);
+  assert.match(portal, /Se connecter à mon espace commercial/);
+  const accesConnexion = portal.indexOf('href="#connexion-commercial"');
+  const liensUtiles = portal.indexOf('<LiensUtiles />');
+  const forfaits = portal.indexOf('<div id="forfaits">');
+  assert.ok(accesConnexion > -1 && accesConnexion < liensUtiles,
+    'accès connexion avant les liens démo/guide/forfaits');
+  assert.ok(accesConnexion < forfaits, 'accès connexion avant les forfaits');
+  // Les liens démo, guide et forfaits restent présents et inchangés.
+  assert.match(portal, /href="\/demo"/);
+  assert.match(portal, /Guide-demarrage-ComptaOrion\.html\?url/);
+  assert.match(portal, /href="#forfaits"/);
+});
+
 test('guide commercial intégré : discours de vente, aucun secret, signature Direction', () => {
   for (const expected of [
     /Guide commercial/,
