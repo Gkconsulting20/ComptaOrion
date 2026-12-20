@@ -115,13 +115,12 @@ export function apiKeyAuth(requiredPermission = 'read') {
 }
 
 // ---------------------------------------------------------------- webhooks
+// Seuls les événements réellement émis sont proposés (20 déc. 2026).
 export const AVAILABLE_EVENTS = [
-  'facture.created', 'facture.paid', 'facture.sent',
-  'paiement.received', 'paiement.created',
+  'facture.created', 'facture.sent',
+  'paiement.received',
   'client.created', 'client.updated',
   'fournisseur.created', 'fournisseur.updated',
-  'ecriture.posted', 'ecriture.validated',
-  'stock.alert', 'stock.movement',
   'backup.completed', 'backup.failed',
 ];
 

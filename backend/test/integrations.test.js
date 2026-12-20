@@ -99,7 +99,7 @@ test('clé de stockage sauvegarde strictement validée', () => {
 });
 
 test('événements métier couverts', () => {
-  for (const event of ['facture.created', 'facture.paid', 'paiement.received',
+  for (const event of ['facture.created', 'facture.sent', 'paiement.received',
     'client.created', 'fournisseur.created', 'backup.completed', 'backup.failed']) {
     assert.ok(AVAILABLE_EVENTS.includes(event), event);
   }
