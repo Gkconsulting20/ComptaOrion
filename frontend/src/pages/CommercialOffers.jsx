@@ -45,7 +45,7 @@ const OFFERS = [
     description: 'Le socle Base, avec la lecture OCR des factures fournisseurs, le calcul automatique du coût réel et la paie togolaise.',
     features: [
       ...CORE_FEATURES,
-      'Lecture OCR des factures fournisseurs par photo (français)',
+      'Lecture OCR des factures fournisseurs par photo (français) : préremplissage du numéro, de la date et des montants HT, TVA et TTC, avec signalement des champs manquants ou des totaux incohérents à vérifier ; photo lue sur l’appareil et non conservée',
       'Coût moyen pondéré calculé depuis les réceptions, avec frais logistiques répartis selon le poids',
       'Prix de vente calculé depuis le coût réel reçu et la majoration choisie; aucun prix calculé avant réception',
       'Comptabilité associative : budgets, financements et dépenses par projet',

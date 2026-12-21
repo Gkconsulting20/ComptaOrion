@@ -88,7 +88,7 @@
     <p class="eyebrow">Guide client · présentation des fonctionnalités</p>
     <h1>Ce que ComptaOrion permet de faire</h1>
     <p class="lead">ComptaOrion est un logiciel de gestion et de comptabilité SYSCOHADA pour les entreprises du Togo. Ce guide présente simplement les fonctionnalités disponibles. Il n&#8217;explique pas comment les utiliser pas à pas : le logiciel n&#8217;est pas encore commercialisé.</p>
-    <div class="meta"><span>Mise à jour : 18 décembre 2026</span><span>Interface en français</span><span>Devise courante : XOF</span><span>SYSCOHADA par défaut · plan personnalisé en option</span></div>
+    <div class="meta"><span>Mise à jour : 21 décembre 2026</span><span>Interface en français</span><span>Devise courante : XOF</span><span>SYSCOHADA par défaut · plan personnalisé en option</span></div>
     <p class="publisher-note">Éditeur : ORIONEXA · Agbodrafo, Togo · Tél. 90 54 15 15 · admin@orionexa.net</p>
     <div class="callout callout--blue">
       <strong>Démonstration en lecture seule</strong>
@@ -103,7 +103,7 @@
           <thead><tr><th>Forfait</th><th>Prix</th><th>Fonctions</th></tr></thead>
           <tbody>
             <tr><td><strong>Base</strong></td><td>9 900 XOF / mois<br>99 000 XOF / an</td><td>Socle complet : ventes avec relances clients automatiques par courriel (J+3, J+7, J+14, J+30), achats, trésorerie prévisionnelle 30 jours au tableau de bord et rapprochement bancaire assisté (import du relevé CSV et propositions automatiques de pointage), stock, comptabilité, rapports, module Dépenses, TVA, clôture d&#8217;exercice. Coût de revient et prix de vente saisis manuellement. 3 utilisateurs inclus, support par courriel.</td></tr>
-            <tr><td><strong>Premium</strong></td><td>29 900 XOF / mois<br>299 000 XOF / an</td><td>Fonctions Base, plus la lecture OCR des factures fournisseurs par photo (français), le calcul automatique du coût réel et du prix de vente, la comptabilité associative, la paie togolaise (CNSS, AMU, IRPP, bulletins et livre de paie) et le détail des montants des états financiers. 10 utilisateurs inclus, support prioritaire.</td></tr>
+            <tr><td><strong>Premium</strong></td><td>29 900 XOF / mois<br>299 000 XOF / an</td><td>Fonctions Base, plus la lecture OCR des factures fournisseurs par photo (français, préremplissage du numéro, de la date et des montants HT, TVA et TTC, avec signalement des champs manquants ou des totaux incohérents à vérifier), le calcul automatique du coût réel et du prix de vente, la comptabilité associative, la paie togolaise (CNSS, AMU, IRPP, bulletins et livre de paie) et le détail des montants des états financiers. 10 utilisateurs inclus, support prioritaire.</td></tr>
           </tbody>
         </table>
       </div>
@@ -151,7 +151,7 @@
       <ul>
         <li>Fiches fournisseurs avec identifiant unique et état de compte.</li>
         <li>Commandes fournisseur, réceptions de stock, rapprochement des factures fournisseurs, avoirs fournisseur.</li>
-        <li>Saisie directe des factures pour les services et achats sans stock. Une facture fournisseur enregistrée est comptabilisée immédiatement et peut être payée aussitôt ; une facture non enregistrée n&#8217;est pas conservée. La lecture OCR préremplit la saisie sans conserver la photo.</li>
+        <li>Saisie directe des factures pour les services et achats sans stock. Une facture fournisseur enregistrée est comptabilisée immédiatement et peut être payée aussitôt ; une facture non enregistrée n&#8217;est pas conservée. En Premium et pendant l’essai, la lecture OCR préremplit le numéro, la date et les montants HT, TVA et TTC, signale les champs non reconnus ou les totaux incohérents à vérifier, et ne conserve pas la photo ; aucun enregistrement n’est automatique.</li>
         <li>Paiements fournisseurs, partiels ou totaux.</li>
       </ul>
     </section>
@@ -236,7 +236,7 @@
       <h2>Autres fonctionnalités</h2>
       <ul>
         <li>Utilisateurs et droits par module ; accès nominatif gratuit pour le cabinet comptable de l&#8217;entreprise, en lecture par défaut et sans consommer d&#8217;utilisateur du forfait. Un utilisateur créé par l&#8217;administrateur de l&#8217;entreprise peut se connecter immédiatement avec son adresse e-mail et le mot de passe initial transmis par l&#8217;administrateur par un canal privé, sans code de vérification ; le code par e-mail ne concerne que l&#8217;inscription publique de l&#8217;entreprise. Si l&#8217;administrateur change l&#8217;adresse e-mail d&#8217;un utilisateur, la nouvelle adresse doit être vérifiée par code avant la prochaine connexion.</li>
-        <li>Lecture OCR des factures fournisseurs par photo (Premium).</li>
+        <li>Lecture OCR des factures fournisseurs par photo (Premium et essai) : photo lue sur l’appareil, préremplissage contrôlé par l’utilisateur avant enregistrement.</li>
         <li>Tableau de bord de suivi, import CSV/Excel des clients, fournisseurs, produits et du plan comptable, exports de données par domaine (CSV/JSON) et export complet téléchargeable de l&#8217;entreprise.</li>
         <li>Intégrations (administrateur de l&#8217;entreprise) : clés API cloisonnées à l&#8217;entreprise, révocables, avec permissions lecture/écriture, expiration et liste d&#8217;adresses IP facultative, pour connecter une application externe (clients, fournisseurs, factures, produits, écritures) ; webhooks signés envoyés à votre serveur HTTPS lors des événements métier (facture créée ou envoyée, paiement reçu, client ou fournisseur créé ou modifié, sauvegarde terminée ou en échec), avec journal des livraisons et réessais automatiques en cas d&#8217;échec ; sauvegardes complètes programmées (quotidiennes, hebdomadaires ou mensuelles), stockées en privé et téléchargeables par l&#8217;administrateur, avec conservation des dernières copies selon la rétention choisie. Clés et secrets ne sont affichés qu&#8217;une seule fois, à la création.</li>
       </ul>
@@ -252,7 +252,7 @@
     </section>
 
     <div class="footer">
-      Guide de présentation rédigé à partir des fonctionnalités présentes dans l&#8217;application au 20 décembre 2026. Les droits de l&#8217;utilisateur et le forfait activé peuvent masquer certaines fonctions. Pour les décisions fiscales ou comptables, faites valider les règles et les écritures par un professionnel compétent.
+      Guide de présentation rédigé à partir des fonctionnalités présentes dans l&#8217;application au 21 décembre 2026. Les droits de l&#8217;utilisateur et le forfait activé peuvent masquer certaines fonctions. Pour les décisions fiscales ou comptables, faites valider les règles et les écritures par un professionnel compétent.
     </div>
   </main>
 
