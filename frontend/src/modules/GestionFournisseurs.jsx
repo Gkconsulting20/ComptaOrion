@@ -1539,7 +1539,7 @@ export function GestionFournisseurs() {
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [fournisseursRes, commandesRes, facturesRes, accountsRes, paramsRes, capacitesRes] = await Promise.all([
+      const [fournisseursRes, commandesRes, facturesRes, accountsRes, paramsRes, capacitesRes, paiementsRes, comptesRes] = await Promise.all([
         api.get('/fournisseurs', { limit: 500 }).catch((error) => {
           console.error('Erreur chargement fournisseurs:', error);
           return null;
@@ -1552,6 +1552,8 @@ export function GestionFournisseurs() {
         api.get('/tresorerie/comptes').catch(() => ({ data: [] })),
         api.get('/parametres/entreprise').catch(() => null),
         api.get('/produits/capacites').catch(() => null),
+        api.get('/fournisseurs/detail/paiements').catch(() => []),
+        api.get('/comptabilite/comptes?prefixes=40,443,445').catch(() => []),
       ]);
       if (capacitesRes && typeof capacitesRes.ocr === 'boolean') setOcrAllowed(capacitesRes.ocr);
       setComptesBancaires(readApiList(accountsRes, 'data'));
@@ -1560,15 +1562,14 @@ export function GestionFournisseurs() {
         commandes: readApiList(commandesRes, 'data'),
         receptions: [],
         factures: readApiList(facturesRes, 'data'),
-        paiements: [],
+        paiements: Array.isArray(paiementsRes) ? paiementsRes : readApiList(paiementsRes, 'data'),
         // Presets TVA : le taux de l'entreprise en tête, puis les taux
         // usuels. La liste reste modifiable ensuite (ajout / édition).
         taxes: buildTaxPresets(paramsRes?.data?.tauxTva),
-        codesComptables: [
-          { id: 1, code: '401', libelle: 'Fournisseurs' },
-          { id: 2, code: '4011', libelle: 'Fournisseurs - Achats de biens' },
-          { id: 3, code: '4431', libelle: 'TVA facturée' }
-        ]
+        tauxTvaEntreprise: paramsRes?.data?.tauxTva,
+        codesComptables: readApiList(comptesRes)
+          .filter((compte) => compte.actif !== false && /^(40|443|445)/.test(String(compte.numero || '')))
+          .map((compte) => ({ id: compte.id, code: compte.numero, libelle: compte.nom, type: compte.type }))
       });
     } catch (error) {
       console.error('Erreur chargement:', error);
@@ -1688,9 +1689,9 @@ export function GestionFournisseurs() {
         montant: 0, modePaiement: 'virement', reference: '', notes: ''
       });
     } else if (type === 'taxe') {
-      setForm(item || { nom: '', taux: 0, codeComptable: '' });
+      setForm(item || { nom: 'TVA de l’entreprise', taux: data.tauxTvaEntreprise ?? 18, codeComptable: '' });
     } else if (type === 'codeComptable') {
-      setForm(item || { code: '', libelle: '' });
+      setForm(item || { code: '', libelle: '', type: 'passif' });
     }
   };
 
@@ -1744,9 +1745,25 @@ export function GestionFournisseurs() {
           notes: form.notes || null
         });
       } else if (type === 'paiement') {
-        await api.post('/paiements-fournisseurs', form);
-      } else if (type === 'taxe' || type === 'codeComptable') {
-        alert('Configuration enregistrée (démo)');
+        if (!form.factureId) throw new Error('Sélectionnez la facture fournisseur à payer.');
+        await api.post(`/achats/factures/${form.factureId}/paiement`, {
+          montant: Number(form.montant),
+          modePaiement: form.modePaiement,
+          datePaiement: form.datePaiement,
+          reference: form.reference || undefined,
+          notes: form.notes || undefined,
+        });
+        alert('Paiement fournisseur enregistré.');
+      } else if (type === 'taxe') {
+        const taux = Number(form.taux);
+        if (!Number.isFinite(taux) || taux < 0 || taux > 100) throw new Error('Saisissez un taux de TVA entre 0 et 100 %.');
+        await api.put('/parametres/entreprise', { tauxTva: taux });
+        alert('Taux de TVA de l’entreprise enregistré.');
+      } else if (type === 'codeComptable') {
+        const payload = { numero: String(form.code || '').trim(), nom: String(form.libelle || '').trim(), type: form.type || 'passif' };
+        if (item?.id) await api.put(`/comptabilite/comptes/${item.id}`, payload);
+        else await api.post('/comptabilite/comptes', payload);
+        alert('Code comptable enregistré dans le plan de l’entreprise.');
       }
       closeModal();
       loadAllData();
@@ -1918,7 +1935,7 @@ export function GestionFournisseurs() {
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
                 <h4>💰 Configuration des Taxes</h4>
-                <Button onClick={() => openModal('taxe')}>+ Nouvelle Taxe</Button>
+                <Button onClick={() => openModal('taxe')}>Modifier le taux TVA de l’entreprise</Button>
               </div>
               <Table
                 columns={[
@@ -1927,8 +1944,7 @@ export function GestionFournisseurs() {
                   { key: 'codeComptable', label: 'Code Comptable' }
                 ]}
                 data={data.taxes}
-                onEdit={(item) => openModal('taxe', item)}
-                actions={true}
+                actions={false}
               />
             </div>
           )}
@@ -2348,9 +2364,23 @@ export function GestionFournisseurs() {
               <Button onClick={() => openModal('paiement')}>+ Nouveau Paiement</Button>
             </div>
           </div>
-          <div style={{ padding: '50px', textAlign: 'center', background: '#f8f9fa', borderRadius: '8px' }}>
-            <p style={{ color: '#7f8c8d', margin: 0 }}>Aucun paiement enregistré</p>
-          </div>
+          {data.paiements.length === 0 ? (
+            <div style={{ padding: '50px', textAlign: 'center', background: '#f8f9fa', borderRadius: '8px' }}>
+              <p style={{ color: '#7f8c8d', margin: 0 }}>Aucun paiement enregistré</p>
+            </div>
+          ) : (
+            <Table
+              columns={[
+                { key: 'date', label: 'Date', render: (value) => value ? new Date(value).toLocaleDateString('fr-FR') : '-' },
+                { key: 'fournisseur', label: 'Fournisseur' },
+                { key: 'montant', label: 'Montant', render: (value) => `${Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
+                { key: 'modePaiement', label: 'Mode' },
+                { key: 'reference', label: 'Référence' },
+              ]}
+              data={data.paiements}
+              actions={false}
+            />
+          )}
         </div>
       )}
 
@@ -2488,7 +2518,7 @@ export function GestionFournisseurs() {
           modal.type === 'reception' ? 'Nouvelle Réception' :
           modal.type === 'facture' ? (modal.item ? 'Modifier une facture fournisseur' : 'Facture directe hors stock') :
           modal.type === 'paiement' ? 'Nouveau Paiement' :
-          modal.type === 'taxe' ? (modal.item ? 'Modifier Taxe' : 'Nouvelle Taxe') :
+          modal.type === 'taxe' ? 'Taux de TVA de l’entreprise' :
           modal.type === 'codeComptable' ? (modal.item ? 'Modifier Code' : 'Nouveau Code Comptable') : ''
         }
         size={modal.type === 'commande' || modal.type === 'facture' ? 'xlarge' : 'large'}
@@ -2865,6 +2895,15 @@ export function GestionFournisseurs() {
                 <FormField label="Libellé" name="libelle" value={form.libelle}
                   onChange={(e) => setForm({...form, libelle: e.target.value})} required
                   placeholder="Ex: Fournisseurs" />
+                <FormField label="Nature du compte" name="type" type="select" value={form.type || 'passif'}
+                  onChange={(e) => setForm({...form, type: e.target.value})}
+                  options={[
+                    { value: 'actif', label: 'Actif' },
+                    { value: 'passif', label: 'Passif' },
+                    { value: 'capitaux', label: 'Capitaux propres' },
+                    { value: 'charge', label: 'Charge' },
+                    { value: 'produit', label: 'Produit' },
+                  ]} required />
               </div>
               <div style={{ marginTop: '20px', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
                 <Button type="button" variant="secondary" onClick={closeModal}>Annuler</Button>

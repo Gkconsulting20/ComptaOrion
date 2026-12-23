@@ -281,6 +281,37 @@ router.delete('/commerciaux/:id', async (req, res) => {
 // GESTION DES CLIENTS SAAS
 // ===========================================
 
+
+// Entreprises sélectionnables pour créer un abonnement : toutes les
+// entreprises réelles (démos exclues), avec l'état client SaaS/commercial
+// pour que l'admin comprenne un refus avant de soumettre.
+router.get('/entreprises', async (req, res) => {
+  try {
+    const rows = await db.select({
+      id: entreprises.id,
+      nom: entreprises.nom,
+      email: entreprises.email,
+      actif: entreprises.actif,
+      clientSaasId: saasClients.id,
+      commercialId: saasClients.commercialId,
+      statutClient: saasClients.statut,
+    })
+      .from(entreprises)
+      .leftJoin(saasClients, eq(saasClients.entrepriseId, entreprises.id))
+      .where(sql`${entreprises.isDemo} IS DISTINCT FROM true`)
+      .orderBy(entreprises.nom);
+    res.json(rows.map((row) => ({
+      ...row,
+      eligibleAbonnement: Boolean(row.clientSaasId && row.commercialId),
+      motifIneligible: !row.clientSaasId
+        ? 'pas encore client SaaS'
+        : (!row.commercialId ? 'aucun commercial assigné' : null),
+    })));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 router.get('/clients', async (req, res) => {
   try {
     const clients = await db.select({

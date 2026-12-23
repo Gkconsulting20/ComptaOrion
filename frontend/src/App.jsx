@@ -25,6 +25,7 @@ const Login = loadNamed(() => import('./pages/Login'), 'Login');
 const Inscription = loadNamed(() => import('./pages/Inscription'), 'Inscription');
 const CommercialPortal = loadNamed(() => import('./pages/CommercialPortal'), 'CommercialPortal');
 const ProspectDemo = loadNamed(() => import('./pages/ProspectDemo'), 'ProspectDemo');
+const CommercialOffers = lazy(() => import('./pages/CommercialOffers'));
 const AccountantInvitationAccept = loadNamed(
   () => import('./pages/AccountantInvitationAccept'),
   'AccountantInvitationAccept'
@@ -107,6 +108,7 @@ export default function App() {
   const [showCommercialPortal, setShowCommercialPortal] = useState(false);
   const [showProspectDemo, setShowProspectDemo] = useState(false);
   const [showAccountantInvitation, setShowAccountantInvitation] = useState(false);
+  const [publicPage, setPublicPage] = useState(null); // 'guide' | 'forfaits'
   // PWA : invite d'installation capturée (beforeinstallprompt). Tant qu'elle
   // n'a pas été déclenchée (navigateur non compatible, application déjà
   // installée), aucun bouton n'est affiché — repli discret.
@@ -149,6 +151,11 @@ export default function App() {
       }
       if (urlPath === '/demo' || urlPath.startsWith('/demo/')) {
         setShowProspectDemo(true);
+        setLoading(false);
+        return;
+      }
+      if (urlPath === '/guide' || urlPath === '/forfaits') {
+        setPublicPage(urlPath.slice(1));
         setLoading(false);
         return;
       }
@@ -290,6 +297,35 @@ export default function App() {
 
   if (showProspectDemo) {
     return <Suspense fallback={<LazyModuleFallback />}><ProspectDemo /></Suspense>;
+  }
+
+  if (publicPage === 'guide') {
+    return (
+      <main style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#f5f5f5' }}>
+        <header style={{ display: 'flex', gap: 16, alignItems: 'center', padding: '14px 20px', background: '#fff', borderBottom: '1px solid #e2e8f0' }}>
+          <strong>Guide de démarrage ComptaOrion</strong>
+          <a href="/forfaits">Voir les forfaits</a>
+          <a href="/" style={{ marginLeft: 'auto' }}>Se connecter</a>
+        </header>
+        <iframe title="Guide de démarrage ComptaOrion" src={guideUrl} style={{ flex: 1, width: '100%', border: 0, minHeight: 'calc(100vh - 57px)' }} />
+      </main>
+    );
+  }
+
+  if (publicPage === 'forfaits') {
+    return (
+      <main style={{ minHeight: '100vh', background: '#f8fafc', padding: '24px 16px 48px' }}>
+        <header style={{ maxWidth: 1100, margin: '0 auto 20px', display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <strong>ComptaOrion</strong>
+          <a href="/guide">Guide de démarrage</a>
+          <a href="/inscription">Essai gratuit 30 jours</a>
+          <a href="/" style={{ marginLeft: 'auto' }}>Se connecter</a>
+        </header>
+        <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+          <Suspense fallback={<LazyModuleFallback />}><CommercialOffers /></Suspense>
+        </div>
+      </main>
+    );
   }
 
   if (showAccountantInvitation) {

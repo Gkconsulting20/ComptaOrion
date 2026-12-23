@@ -66,8 +66,8 @@ export function SaaSAdminModule() {
 
   const loadEntreprises = async () => {
     try {
-      const data = await api.get('/entreprises');
-      setEntreprises(data?.data || []);
+      const data = await api.get('/saas-admin/entreprises');
+      setEntreprises(Array.isArray(data) ? data : (data?.data || []));
     } catch (error) {
       console.error('Erreur chargement entreprises:', error);
     }
@@ -931,9 +931,11 @@ export function SaaSAdminModule() {
                   required
                   style={{ width: '100%', padding: '10px', marginBottom: '15px', border: '1px solid #ddd', borderRadius: '4px' }}
                 >
-                  <option value="">Sélectionnez une entreprise</option>
+                  <option value="">{entreprises.length ? 'Sélectionnez une entreprise' : 'Aucune entreprise réelle disponible'}</option>
                   {entreprises.map(e => (
-                    <option key={e.id} value={e.id}>{e.nom}</option>
+                    <option key={e.id} value={e.id} disabled={e.eligibleAbonnement === false}>
+                      {e.nom}{e.motifIneligible ? ` — ${e.motifIneligible}` : ''}
+                    </option>
                   ))}
                 </select>
 

@@ -1697,10 +1697,14 @@ router.get('/comptes', async (req, res) => {
     if (!entrepriseId) {
       return res.status(400).json({ error: 'entrepriseId requis' });
     }
+    const prefixes = String(req.query.prefixes || '').split(',').map((value) => value.trim()).filter(Boolean);
     const accounts = await db.query.comptesComptables.findMany({
       where: eq(comptesComptables.entrepriseId, parseInt(entrepriseId)),
       orderBy: (comptesComptables, { asc }) => [asc(comptesComptables.numero)]
     });
+    if (prefixes.length) {
+      return res.json(accounts.filter((account) => prefixes.some((prefix) => String(account.numero).startsWith(prefix))));
+    }
     res.json(accounts);
   } catch (error) {
     console.error('Erreur GET /comptes:', error);
@@ -1804,6 +1808,72 @@ router.post('/journaux', async (req, res) => {
     res.status(201).json(journal[0]);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+
+router.put('/journaux/:id', async (req, res) => {
+  try {
+    const entrepriseId = Number(req.entrepriseId);
+    const journalId = Number(req.params.id);
+    const { code, nom, type, actif } = req.body || {};
+    if (!entrepriseId || !Number.isInteger(journalId)) {
+      return res.status(400).json({ error: 'Journal ou entreprise invalide.' });
+    }
+    const normalizedCode = String(code || '').trim().toUpperCase();
+    const normalizedNom = String(nom || '').trim();
+    if (!/^[A-Z0-9_-]{1,20}$/.test(normalizedCode) || !normalizedNom) {
+      return res.status(400).json({ error: 'Le code (1 à 20 caractères) et le nom du journal sont obligatoires.' });
+    }
+    const updated = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(journaux).where(and(
+        eq(journaux.id, journalId),
+        eq(journaux.entrepriseId, entrepriseId),
+      )).limit(1);
+      if (!current) throw Object.assign(new Error('Journal introuvable.'), { status: 404 });
+      const [duplicate] = await tx.select({ id: journaux.id }).from(journaux).where(and(
+        eq(journaux.entrepriseId, entrepriseId),
+        sql`upper(${journaux.code}) = ${normalizedCode}`,
+      )).limit(1);
+      if (duplicate && duplicate.id !== journalId) {
+        throw Object.assign(new Error(`Le code de journal ${normalizedCode} existe déjà pour cette entreprise.`), { status: 409 });
+      }
+      // Un journal déjà utilisé garde son code : les pièces existantes
+      // restent rattachées sans ambiguïté. Nom/type/actif restent modifiables.
+      if (current.code.toUpperCase() !== normalizedCode) {
+        const [used] = await tx.select({ id: ecritures.id }).from(ecritures).where(and(
+          eq(ecritures.entrepriseId, entrepriseId),
+          eq(ecritures.journalId, journalId),
+        )).limit(1);
+        if (used) {
+          throw Object.assign(new Error('Ce journal contient déjà des écritures : son code ne peut plus être modifié, seul son nom peut l’être.'), { status: 409 });
+        }
+      }
+      const [row] = await tx.update(journaux).set({
+        code: normalizedCode,
+        nom: normalizedNom,
+        type: String(type || current.type || 'OD').toLowerCase(),
+        actif: actif === undefined ? current.actif : Boolean(actif),
+      }).where(and(
+        eq(journaux.id, journalId),
+        eq(journaux.entrepriseId, entrepriseId),
+      )).returning();
+      await logAudit({
+        ...extractAuditInfo(req),
+        action: 'UPDATE',
+        table: 'journaux',
+        recordId: journalId,
+        ancienneValeur: current,
+        nouvelleValeur: row,
+        description: `Journal modifié: ${row.code} - ${row.nom}`,
+        executor: tx,
+        required: true,
+      });
+      return row;
+    });
+    res.json(updated);
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
   }
 });
 
@@ -2682,6 +2752,9 @@ router.get('/compte-mouvements/:numeroCompte', async (req, res) => {
     if (!compte) {
       return res.status(404).json({ error: 'Compte non trouvé' });
     }
+    // Préfixe accepté (ex. 443 pour TVA) seulement si aucun compte exact
+    // plus précis n'est visé par l'appelant via ?exact=1.
+    const prefixe = req.query.exact === '1' ? null : numeroCompte;
     
     // Construire les conditions de filtre
     const conditions = [
@@ -2709,7 +2782,9 @@ router.get('/compte-mouvements/:numeroCompte', async (req, res) => {
       FROM lignes_ecriture le
       JOIN ecritures e ON le.ecriture_id = e.id
       LEFT JOIN journaux j ON e.journal_id = j.id
-      WHERE le.compte_comptable_id = ${compte.id}
+      JOIN comptes_comptables cc ON cc.id = le.compte_comptable_id
+      WHERE (${prefixe}::text IS NULL AND le.compte_comptable_id = ${compte.id}
+        OR ${prefixe}::text IS NOT NULL AND cc.entreprise_id = ${entrepriseId} AND cc.numero LIKE ${prefixe ? prefixe + '%' : ''})
         AND e.entreprise_id = ${entrepriseId}
         ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
         ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
@@ -2732,7 +2807,8 @@ router.get('/compte-mouvements/:numeroCompte', async (req, res) => {
         libelle: m.libelle || '',
         debit: debit,
         credit: credit,
-        soldeCumule: soldeCumule
+        soldeCumule: soldeCumule,
+        soldeCumul: soldeCumule
       };
     });
     
@@ -2929,103 +3005,6 @@ router.get('/compte-resultat', async (req, res) => {
   }
 });
 
-// Rapport des Journaux
-router.get('/rapport-journaux', async (req, res) => {
-  try {
-    const entrepriseId = req.entrepriseId || parseInt(req.query.entrepriseId);
-    const { dateDebut, dateFin } = req.query;
-
-    if (!entrepriseId) {
-      return res.status(400).json({ error: 'entrepriseId requis' });
-    }
-
-    // Récupérer les journaux
-    const journauxData = await db.query.journaux.findMany({
-      where: eq(journaux.entrepriseId, entrepriseId)
-    });
-
-    // Récupérer les écritures avec leurs lignes
-    const conditions = [eq(ecritures.entrepriseId, entrepriseId)];
-    if (dateDebut) conditions.push(gte(ecritures.dateEcriture, new Date(dateDebut)));
-    if (dateFin) conditions.push(lte(ecritures.dateEcriture, new Date(dateFin)));
-
-    const ecrituresData = await db
-      .select({
-        id: ecritures.id,
-        journalId: ecritures.journalId,
-        numeroEcriture: ecritures.numeroEcriture,
-        dateEcriture: ecritures.dateEcriture,
-        libelle: ecritures.libelle,
-        numeroPiece: ecritures.numeroPiece,
-        valide: ecritures.valide
-      })
-      .from(ecritures)
-      .where(and(...conditions));
-
-    // Récupérer les totaux des lignes par écriture
-    const lignesData = await db
-      .select({
-        ecritureId: lignesEcritures.ecritureId,
-        debit: lignesEcritures.debit,
-        credit: lignesEcritures.credit
-      })
-      .from(lignesEcritures)
-      .where(eq(lignesEcritures.entrepriseId, entrepriseId));
-
-    // Calculer les totaux par écriture
-    const totauxParEcriture = {};
-    lignesData.forEach(l => {
-      if (!totauxParEcriture[l.ecritureId]) {
-        totauxParEcriture[l.ecritureId] = { debit: 0, credit: 0 };
-      }
-      totauxParEcriture[l.ecritureId].debit += parseFloat(l.debit || 0);
-      totauxParEcriture[l.ecritureId].credit += parseFloat(l.credit || 0);
-    });
-
-    // Construire le rapport par journal
-    const rapportParJournal = {};
-    journauxData.forEach(journal => {
-      rapportParJournal[journal.id] = {
-        code: journal.code,
-        nom: journal.nom,
-        ecritures: [],
-        totalDebit: 0,
-        totalCredit: 0,
-        nombreEcritures: 0
-      };
-    });
-
-    ecrituresData.forEach(ecriture => {
-      if (rapportParJournal[ecriture.journalId]) {
-        const totaux = totauxParEcriture[ecriture.id] || { debit: 0, credit: 0 };
-        rapportParJournal[ecriture.journalId].ecritures.push({
-          ...ecriture,
-          totalDebit: totaux.debit,
-          totalCredit: totaux.credit
-        });
-        rapportParJournal[ecriture.journalId].totalDebit += totaux.debit;
-        rapportParJournal[ecriture.journalId].totalCredit += totaux.credit;
-        rapportParJournal[ecriture.journalId].nombreEcritures++;
-      }
-    });
-
-    const totalDebit = Object.values(rapportParJournal).reduce((s, j) => s + j.totalDebit, 0);
-    const totalCredit = Object.values(rapportParJournal).reduce((s, j) => s + j.totalCredit, 0);
-
-    res.json({
-      journaux: Object.values(rapportParJournal),
-      totaux: {
-        debit: totalDebit,
-        credit: totalCredit,
-        nombreEcritures: ecrituresData.length
-      }
-    });
-  } catch (error) {
-    console.error('Erreur rapport-journaux:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
 // ==========================================
 // CLÔTURE D'EXERCICE
 // ==========================================
@@ -3038,135 +3017,6 @@ router.use('/cloture-exercice', fiscalYearClosingRouter);
 // était inatteignable : le routeur transactionnel ci-dessus répond déjà
 // à GET /cloture-exercice/preview et POST /cloture-exercice. Supprimée le
 // 11 déc. 2026 (audit des codes en dur) sans changement de comportement.
-
-// ==========================================
-// DRILL-DOWN MOUVEMENTS PAR COMPTE
-// ==========================================
-
-router.get('/compte-mouvements/:numeroCompte', async (req, res) => {
-  try {
-    const { numeroCompte } = req.params;
-    const { dateDebut, dateFin, page = 1, limit = 100 } = req.query;
-    const eId = req.entrepriseId;
-    
-    if (!eId) {
-      return res.status(401).json({ error: 'Authentification requise' });
-    }
-    
-    if (!numeroCompte) {
-      return res.status(400).json({ error: 'Numéro de compte requis' });
-    }
-    
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    
-    const mouvementsData = await db.execute(sql`
-      SELECT 
-        le.id,
-        e.date_ecriture as date,
-        j.code as journal_code,
-        j.nom as journal_nom,
-        e.numero_piece as reference,
-        e.libelle as libelle_ecriture,
-        le.libelle as libelle_ligne,
-        COALESCE(le.debit, 0) as debit,
-        COALESCE(le.credit, 0) as credit,
-        cc.numero as numero_compte,
-        cc.nom as nom_compte,
-        e.id as ecriture_id
-      FROM lignes_ecriture le
-      JOIN ecritures e ON le.ecriture_id = e.id
-      JOIN comptes_comptables cc ON le.compte_comptable_id = cc.id
-      JOIN journaux j ON e.journal_id = j.id
-      WHERE e.entreprise_id = ${eId}
-      AND cc.numero LIKE ${numeroCompte + '%'}
-      ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
-      ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
-      ORDER BY e.date_ecriture, e.id, le.id
-      LIMIT ${parseInt(limit)} OFFSET ${offset}
-    `);
-    
-    const countResult = await db.execute(sql`
-      SELECT COUNT(*) as total
-      FROM lignes_ecriture le
-      JOIN ecritures e ON le.ecriture_id = e.id
-      JOIN comptes_comptables cc ON le.compte_comptable_id = cc.id
-      WHERE e.entreprise_id = ${eId}
-      AND cc.numero LIKE ${numeroCompte + '%'}
-      ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
-      ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
-    `);
-    
-    const totauxResult = await db.execute(sql`
-      SELECT 
-        COALESCE(SUM(CAST(le.debit AS DECIMAL)), 0) as total_debit,
-        COALESCE(SUM(CAST(le.credit AS DECIMAL)), 0) as total_credit
-      FROM lignes_ecriture le
-      JOIN ecritures e ON le.ecriture_id = e.id
-      JOIN comptes_comptables cc ON le.compte_comptable_id = cc.id
-      WHERE e.entreprise_id = ${eId}
-      AND cc.numero LIKE ${numeroCompte + '%'}
-      ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
-      ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
-    `);
-    
-    const rows = mouvementsData.rows || mouvementsData || [];
-    const countRows = countResult.rows || countResult || [];
-    const totauxRows = totauxResult.rows || totauxResult || [];
-    
-    const total = parseInt(countRows[0]?.total || 0);
-    const totalDebit = parseFloat(totauxRows[0]?.total_debit || 0);
-    const totalCredit = parseFloat(totauxRows[0]?.total_credit || 0);
-    const solde = totalDebit - totalCredit;
-    
-    let soldeCumul = 0;
-    const mouvements = rows.map(row => {
-      const debit = parseFloat(row.debit || 0);
-      const credit = parseFloat(row.credit || 0);
-      soldeCumul += debit - credit;
-      return {
-        id: row.id,
-        date: row.date,
-        journal: row.journal_code,
-        journalNom: row.journal_nom,
-        reference: row.reference,
-        libelle: row.libelle_ligne || row.libelle_ecriture,
-        debit,
-        credit,
-        soldeCumul,
-        ecritureId: row.ecriture_id
-      };
-    });
-    
-    const compteInfo = await db.execute(sql`
-      SELECT numero, nom FROM comptes_comptables 
-      WHERE entreprise_id = ${eId} AND numero = ${numeroCompte}
-      LIMIT 1
-    `);
-    const compteRows = compteInfo.rows || compteInfo || [];
-    
-    res.json({
-      compte: {
-        numero: numeroCompte,
-        nom: compteRows[0]?.nom || 'Compte ' + numeroCompte
-      },
-      mouvements,
-      totaux: {
-        totalDebit,
-        totalCredit,
-        solde
-      },
-      pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
-        total,
-        totalPages: Math.ceil(total / parseInt(limit))
-      }
-    });
-  } catch (error) {
-    console.error('Erreur mouvements compte:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
 
 // ==========================================
 // EXPORT

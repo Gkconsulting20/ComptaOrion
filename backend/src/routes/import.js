@@ -30,8 +30,8 @@ const SUPPORTED_SOURCES = [
 ];
 
 const ENTITY_TYPES = [
-  { id: 'clients', name: 'Clients', champsRequis: ['nom'], champsOptionnels: ['email', 'telephone', 'adresse', 'ville', 'pays'] },
-  { id: 'fournisseurs', name: 'Fournisseurs', champsRequis: ['raisonSociale'], champsOptionnels: ['email', 'telephone', 'adresse'] },
+  { id: 'clients', name: 'Clients', champsRequis: ['nom'], champsOptionnels: ['codeAuxiliaire', 'email', 'telephone', 'adresse', 'ville', 'pays'] },
+  { id: 'fournisseurs', name: 'Fournisseurs', champsRequis: ['raisonSociale'], champsOptionnels: ['codeAuxiliaire', 'email', 'telephone', 'adresse', 'ville', 'pays'] },
   { id: 'plan_comptable', name: 'Plan Comptable', champsRequis: ['numeroCompte', 'libelle'], champsOptionnels: ['typeCompte', 'classe'] },
   { id: 'produits', name: 'Produits/Services', champsRequis: ['nom'], champsOptionnels: ['description', 'prixVente', 'prixAchat', 'coutMoyen', 'reference', 'uniteMesure', 'poidsParUnite', 'unitePoids'] },
   ...MIGRATION_ENTITY_TYPES
@@ -382,6 +382,18 @@ router.post('/batches/:id/validate', async (req, res) => {
     
     let valides = 0;
     let erreurs = 0;
+    const seenImportKeys = new Set();
+    let existingImportKeys = new Set();
+    if (batch.typeEntite === 'plan_comptable') {
+      const rows = await db.select({ numero: comptesComptables.numero }).from(comptesComptables)
+        .where(eq(comptesComptables.entrepriseId, req.entrepriseId));
+      existingImportKeys = new Set(rows.map((row) => String(row.numero).trim()));
+    } else if (batch.typeEntite === 'clients' || batch.typeEntite === 'fournisseurs') {
+      const table = batch.typeEntite === 'clients' ? clients : fournisseurs;
+      const rows = await db.select({ codeAuxiliaire: table.codeAuxiliaire }).from(table)
+        .where(eq(table.entrepriseId, req.entrepriseId));
+      existingImportKeys = new Set(rows.map((row) => String(row.codeAuxiliaire || '').trim()).filter(Boolean));
+    }
     
     for (const record of records) {
       const donnees = record.donneesOriginales;
@@ -421,7 +433,22 @@ router.post('/batches/:id/validate', async (req, res) => {
         }
       }
 
+      if (batch.typeEntite === 'clients' || batch.typeEntite === 'fournisseurs') {
+        const code = String(donneesTransformees.codeAuxiliaire || '').trim();
+        if (code) {
+          if (existingImportKeys.has(code)) erreursValidation.push({ champ: 'codeAuxiliaire', message: `Le code tiers « ${code} » existe déjà dans cette entreprise` });
+          if (seenImportKeys.has(code)) erreursValidation.push({ champ: 'codeAuxiliaire', message: `Le code tiers « ${code} » est en double dans le fichier` });
+          seenImportKeys.add(code);
+        }
+      }
+
       if (batch.typeEntite === 'plan_comptable') {
+        const numero = String(donneesTransformees.numeroCompte || '').trim();
+        if (numero) {
+          if (existingImportKeys.has(numero)) erreursValidation.push({ champ: 'numeroCompte', message: `Le compte ${numero} existe déjà dans le plan de l’entreprise : retirez cette ligne, le compte existant sera utilisé` });
+          if (seenImportKeys.has(numero)) erreursValidation.push({ champ: 'numeroCompte', message: `Le compte ${numero} est en double dans le fichier` });
+          seenImportKeys.add(numero);
+        }
         try {
           const classe = donneesTransformees.classe
             ? parseLocalizedNumber(donneesTransformees.classe)
@@ -622,8 +649,12 @@ router.post('/batches/:id/commit', async (req, res) => {
             }
             for (const [key, amount] of tiersBalances) {
               const [sens, id] = key.split(':');
-              if (sens === 'client') await tx.update(clients).set({ soldeDu: amount.toFixed(2), updatedAt: new Date() }).where(and(eq(clients.id, Number(id)), eq(clients.entrepriseId, req.entrepriseId)));
-              else await tx.update(fournisseurs).set({ soldeDu: amount.toFixed(2), updatedAt: new Date() }).where(and(eq(fournisseurs.id, Number(id)), eq(fournisseurs.entrepriseId, req.entrepriseId)));
+              const table = sens === 'client' ? clients : fournisseurs;
+              const [current] = await tx.select({ soldeDu: table.soldeDu }).from(table)
+                .where(and(eq(table.id, Number(id)), eq(table.entrepriseId, req.entrepriseId))).limit(1);
+              const nouveauSolde = Number(current?.soldeDu || 0) + amount;
+              await tx.update(table).set({ soldeDu: nouveauSolde.toFixed(2), updatedAt: new Date() })
+                .where(and(eq(table.id, Number(id)), eq(table.entrepriseId, req.entrepriseId)));
             }
           }
 
@@ -676,6 +707,7 @@ router.post('/batches/:id/commit', async (req, res) => {
                 numeroClient: null,
                 compteComptableId: null,
                 nom: donnees.nom,
+                codeAuxiliaire: String(donnees.codeAuxiliaire || '').trim() || null,
                 email: donnees.email || null,
                 telephone: donnees.telephone || null,
                 adresse: donnees.adresse || null,
@@ -683,7 +715,7 @@ router.post('/batches/:id/commit', async (req, res) => {
                 pays: donnees.pays || null
               }).returning();
 
-              const codeAuxiliaire = formatClientNumberFromId(created.id);
+              const codeAuxiliaire = String(donnees.codeAuxiliaire || '').trim() || formatClientNumberFromId(created.id);
               let numeroClient = codeAuxiliaire;
               let suffix = 0;
               while (suffix <= 100) {
@@ -711,14 +743,17 @@ router.post('/batches/:id/commit', async (req, res) => {
                 numeroFournisseur: null,
                 compteComptableId: null,
                 raisonSociale: donnees.raisonSociale,
+                codeAuxiliaire: String(donnees.codeAuxiliaire || '').trim() || null,
                 email: donnees.email || null,
                 telephone: donnees.telephone || null,
-                adresse: donnees.adresse || null
+                adresse: donnees.adresse || null,
+                ville: donnees.ville || null,
+                pays: donnees.pays || null
               }).returning();
 
               const numeroFournisseur = formatSupplierNumberFromId(created.id);
               const [saved] = await tx.update(fournisseurs)
-                .set({ codeAuxiliaire: numeroFournisseur, numeroFournisseur })
+                .set({ codeAuxiliaire: String(donnees.codeAuxiliaire || '').trim() || numeroFournisseur, numeroFournisseur })
                 .where(eq(fournisseurs.id, created.id))
                 .returning();
               created = saved;
@@ -748,9 +783,9 @@ router.post('/batches/:id/commit', async (req, res) => {
                 entrepriseId: req.entrepriseId,
                 nom: donnees.nom,
                 description: donnees.description || null,
-                prixVente: automaticCosting ? 0 : (parseLocalizedNumber(donnees.prixVente) ?? 0),
+                prixVente: parseLocalizedNumber(donnees.prixVente) ?? 0,
                 prixAchat: parseLocalizedNumber(donnees.prixAchat) ?? 0,
-                coutMoyen: automaticCosting ? 0 : (parseLocalizedNumber(donnees.coutMoyen) ?? 0),
+                coutMoyen: parseLocalizedNumber(donnees.coutMoyen) ?? parseLocalizedNumber(donnees.prixAchat) ?? 0,
                 reference: donnees.reference || null,
                 uniteMesure: donnees.uniteMesure || 'pièce',
                 poidsParUnite: parseLocalizedNumber(donnees.poidsParUnite),
@@ -790,14 +825,17 @@ router.post('/batches/:id/commit', async (req, res) => {
         
         importes++;
       } catch (err) {
-        errors.push({ ligne: record.ligneFichier, erreur: err.message });
+        const message = /failed query|insert into|params:/i.test(err.message || '')
+          ? 'Cette ligne n’a pas pu être importée (doublon probable ou donnée déjà existante). Vérifiez la ligne puis relancez la validation.'
+          : err.message;
+        errors.push({ ligne: record.ligneFichier, erreur: message });
         await db.update(importRecords)
-          .set({ statut: 'erreur', erreursValidation: JSON.stringify([{ message: err.message }]) })
+          .set({ statut: 'erreur', erreursValidation: JSON.stringify([{ message }]) })
           .where(eq(importRecords.id, record.id));
       }
     }
     
-    const statut = errors.length === 0 ? 'termine' : (importes > 0 ? 'termine' : 'echec');
+    const statut = errors.length === 0 ? 'termine' : (importes > 0 ? 'termine_avec_erreurs' : 'echec');
     
     await db.update(importBatches)
       .set({

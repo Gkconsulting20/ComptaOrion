@@ -105,7 +105,7 @@ export function prepareMigration(type,records,context={},options={}){
       const key=product?`id:${product.id}`:`ref:${ref||norm(nom)}`; if(seen.has(key))e.push({champ:'referenceProduit',message:'Produit en double dans le fichier de stock initial'});seen.add(key);
       if(product&&Number(product.quantite||0)>0&&!options.autoriserAjoutStock)e.push({champ:'quantite',message:`${product.nom} a déjà ${product.quantite} en stock. Import refusé pour éviter un doublon, sauf option d’ajout explicite`});
       const entrepotNom=clean(r.entrepot); const warehouse=entrepotNom?context.warehouses.find(w=>norm(w.nom)===norm(entrepotNom)):context.warehouses[0];
-      if(entrepotNom&&!warehouse)e.push({champ:'entrepot',message:`Entrepôt « ${entrepotNom} » introuvable`});
+      if(entrepotNom&&!warehouse)e.push({champ:'entrepot',message:`Entrepôt « ${entrepotNom} » introuvable`}); if(!warehouse)e.push({champ:'entrepot',message:'Créez d’abord un entrepôt (Stock → Entrepôts), puis relancez l’import du stock initial'});
       item.normalized={produitId:product?.id||null,referenceProduit:ref||product?.reference||null,nomProduit:nom||product?.nom,quantite,coutUnitaire:cout,valeurTotale:money(cents((quantite||0)*cout)),entrepotId:warehouse?.id||null,uniteMesure:clean(r.uniteMesure)||product?.uniteMesure||'pièce'};
       valeur+=item.normalized.valeurTotale;
     }

@@ -2679,6 +2679,7 @@ function ParametresTab() {
   const [comptesCollectifs, setComptesCollectifs] = useState([]);
   const [taxes, setTaxes] = useState([]);
   const [codesComptables, setCodesComptables] = useState([]);
+  const [tauxTvaEntreprise, setTauxTvaEntreprise] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [modalType, setModalType] = useState('');
@@ -2728,12 +2729,10 @@ function ParametresTab() {
       // Presets TVA : le taux de l'entreprise en tête, puis les taux usuels.
       // La liste reste modifiable ensuite (ajout / édition de taxes).
       setTaxes(buildTaxPresets(paramsRes?.data?.tauxTva));
-      setCodesComptables([
-        { id: 1, code: '411', libelle: 'Clients' },
-        { id: 2, code: '4111', libelle: 'Clients - Ventes de biens' },
-        { id: 3, code: '4112', libelle: 'Clients - Prestations de services' },
-        { id: 4, code: '4431', libelle: 'TVA collectée' }
-      ]);
+      setTauxTvaEntreprise(paramsRes?.data?.tauxTva);
+      setCodesComptables(readApiList(accountsRes)
+        .filter((compte) => compte.actif !== false && /^(41|443|445)/.test(String(compte.numero || '')))
+        .map((compte) => ({ id: compte.id, code: compte.numero, libelle: compte.nom, type: compte.type })));
     } catch (error) {
       console.error('Erreur:', error);
     } finally {
@@ -2764,14 +2763,14 @@ function ParametresTab() {
   };
 
   const handleNewTaxe = () => {
-    setTaxeData({ nom: '', taux: 0, codeComptable: '' });
+    setTaxeData({ nom: 'TVA de l’entreprise', taux: tauxTvaEntreprise ?? 18, codeComptable: '' });
     setIsEditing(false);
     setModalType('taxe');
     setShowModal(true);
   };
 
   const handleNewCodeComptable = () => {
-    setCodeComptableData({ code: '', libelle: '' });
+    setCodeComptableData({ code: '', libelle: '', type: 'actif' });
     setIsEditing(false);
     setModalType('codeComptable');
     setShowModal(true);
@@ -2842,8 +2841,16 @@ function ParametresTab() {
           await api.post('/clients', clientData);
           alert('Client créé avec succès!');
         }
-      } else if (modalType === 'taxe' || modalType === 'codeComptable') {
-        alert('Configuration enregistrée (démo)');
+      } else if (modalType === 'taxe') {
+        const taux = Number(taxeData.taux);
+        if (!Number.isFinite(taux) || taux < 0 || taux > 100) { alert('Saisissez un taux de TVA entre 0 et 100 %.'); return; }
+        await api.put('/parametres/entreprise', { tauxTva: taux });
+        alert('Taux de TVA de l’entreprise enregistré.');
+      } else if (modalType === 'codeComptable') {
+        const payload = { numero: String(codeComptableData.code || '').trim(), nom: String(codeComptableData.libelle || '').trim(), type: codeComptableData.type || 'actif' };
+        if (isEditing && codeComptableData.id) await api.put(`/comptabilite/comptes/${codeComptableData.id}`, payload);
+        else await api.post('/comptabilite/comptes', payload);
+        alert('Code comptable enregistré dans le plan de l’entreprise.');
       }
       loadData();
       setShowModal(false);
@@ -2977,7 +2984,7 @@ function ParametresTab() {
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
             <h4>💰 Configuration des Taxes</h4>
-            <Button onClick={handleNewTaxe}>+ Nouvelle Taxe</Button>
+            <Button onClick={handleNewTaxe}>Modifier le taux TVA de l’entreprise</Button>
           </div>
           <Table
             columns={[
@@ -2986,8 +2993,7 @@ function ParametresTab() {
               { key: 'codeComptable', label: 'Code Comptable' }
             ]}
             data={taxes}
-            onEdit={handleEditTaxe}
-            actions={true}
+            actions={false}
           />
         </div>
       )}
@@ -3016,7 +3022,7 @@ function ParametresTab() {
         onClose={() => setShowModal(false)}
         title={
           modalType === 'client' ? (isEditing ? `✏️ Modifier Client - ${clientData.nom}` : '➕ Nouveau Client') :
-          modalType === 'taxe' ? (isEditing ? 'Modifier Taxe' : 'Nouvelle Taxe') :
+          modalType === 'taxe' ? 'Taux de TVA de l’entreprise' :
           modalType === 'codeComptable' ? (isEditing ? 'Modifier Code' : 'Nouveau Code Comptable') : ''
         }
         size="large"
@@ -3319,6 +3325,15 @@ function ParametresTab() {
               <FormField label="Libellé" name="libelle" value={codeComptableData.libelle}
                 onChange={(e) => setCodeComptableData({...codeComptableData, libelle: e.target.value})} required
                 placeholder="Ex: Clients" />
+              <FormField label="Nature du compte" name="type" type="select" value={codeComptableData.type || 'actif'}
+                onChange={(e) => setCodeComptableData({...codeComptableData, type: e.target.value})}
+                options={[
+                  { value: 'actif', label: 'Actif' },
+                  { value: 'passif', label: 'Passif' },
+                  { value: 'capitaux', label: 'Capitaux propres' },
+                  { value: 'charge', label: 'Charge' },
+                  { value: 'produit', label: 'Produit' },
+                ]} required />
             </div>
             <div style={{ marginTop: '20px', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
               <Button type="button" variant="secondary" onClick={() => setShowModal(false)}>Annuler</Button>

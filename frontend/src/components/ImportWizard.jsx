@@ -44,11 +44,11 @@ const ENTITY_TYPES = [
 ];
 const MIGRATION_TYPES = ['ecritures_journal','balance_ouverture','stock_initial','factures_ouvertes'];
 const HEADER_SYNONYMS = {
-  date:'dateEcriture', dateecriture:'dateEcriture', journal:'journalCode', codejournal:'journalCode', piece:'numeroPiece', numeropiece:'numeroPiece', reference:'referenceSource', compte:'compte', numerocompte:'compte', libellecompte:'libelleCompte', libelle:'libelle', debit:'debit', credit:'credit', montant:'montant', sens:'sens', tiers:'tiersCode', codetiers:'tiersCode', nomtiers:'tiersNom', solde:'solde', senssolde:'sensSolde', typetiers:'tiersType', referenceproduit:'referenceProduit', article:'referenceProduit', produit:'nomProduit', quantite:'quantite', coutunitaire:'coutUnitaire', prixunitaire:'coutUnitaire', valeurtotale:'valeurTotale', entrepot:'entrepot', numerofacture:'numeroFacture', datefacture:'dateFacture', echeance:'dateEcheance', dateecheance:'dateEcheance', totalht:'totalHT', totaltva:'totalTVA', totalttc:'totalTTC', montantpaye:'montantPaye', solderestant:'soldeRestant', resteapayer:'soldeRestant'
+  date:'dateEcriture', dateecriture:'dateEcriture', journal:'journalCode', codejournal:'journalCode', piece:'numeroPiece', numeropiece:'numeroPiece', reference:'referenceSource', compte:'compte', numerocompte:'compte', libellecompte:'libelleCompte', libelle:'libelle', debit:'debit', credit:'credit', montant:'montant', sens:'sens', tiers:'tiersCode', codetiers:'tiersCode', codeclient:'codeAuxiliaire', codefournisseur:'codeAuxiliaire', codetierssage:'codeAuxiliaire', nomtiers:'tiersNom', solde:'solde', senssolde:'sensSolde', typetiers:'tiersType', referenceproduit:'referenceProduit', article:'referenceProduit', produit:'nomProduit', quantite:'quantite', coutunitaire:'coutUnitaire', prixunitaire:'coutUnitaire', valeurtotale:'valeurTotale', entrepot:'entrepot', numerofacture:'numeroFacture', datefacture:'dateFacture', echeance:'dateEcheance', dateecheance:'dateEcheance', totalht:'totalHT', totaltva:'totalTVA', totalttc:'totalTTC', montantpaye:'montantPaye', solderestant:'soldeRestant', resteapayer:'soldeRestant'
 };
 
 const FIELD_LABELS = {
-  clients: {
+  clients: { codeAuxiliaire: 'Code tiers Sage',
     nom: 'Nom du client',
     email: 'Email',
     telephone: 'Téléphone',
@@ -56,7 +56,7 @@ const FIELD_LABELS = {
     ville: 'Ville',
     pays: 'Pays'
   },
-  fournisseurs: {
+  fournisseurs: { codeAuxiliaire: 'Code tiers Sage',
     raisonSociale: 'Raison sociale',
     email: 'Email',
     telephone: 'Téléphone',
@@ -71,9 +71,9 @@ const FIELD_LABELS = {
   produits: {
     nom: 'Nom du produit',
     description: 'Description',
-    prixVente: 'Prix de vente manuel (forfaits hors Premium)',
+    prixVente: 'Prix de vente',
     prixAchat: 'Prix d\'achat',
-    coutMoyen: 'Coût de revient manuel (forfaits hors Premium)',
+    coutMoyen: 'Coût de revient initial',
     reference: 'Référence',
     uniteMesure: 'Unité de vente',
     poidsParUnite: 'Poids par unité',
