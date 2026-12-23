@@ -169,8 +169,8 @@ test('audit 18 déc. 2026 : aucune sauvegarde programmée promise, exports et im
   assert.match(guide, /contrôle d’intégrité des écritures/);
   assert.match(offer, /contrôle d’intégrité des écritures/);
   assert.match(guide, /Devis transformables en facture, factures envoyables au client par courriel/);
-  assert.match(guide, /en lecture par défaut et sans consommer d’utilisateur du forfait/);
-  assert.match(offer, /Accès nominatif gratuit pour le cabinet comptable, en lecture par défaut/);
+  assert.match(guide, /Inviter un comptable[\s\S]*accès lecture nominatif et gratuit, sans consommer d’utilisateur du forfait, pour consulter et auditer ses états financiers/); assert.match(guide, /ORIONEXA ne fait pas l’audit/);
+  assert.match(offer, /Inviter un comptable : votre propre comptable en accès lecture gratuit[\s\S]*ORIONEXA ne fait pas l’audit/);
   // Support : aligné sur les descriptions publiques des plans.
   assert.match(guide, /3 utilisateurs inclus, support par courriel/);
   assert.match(guide, /10 utilisateurs inclus, support prioritaire/);

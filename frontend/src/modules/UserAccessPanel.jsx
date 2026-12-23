@@ -172,7 +172,7 @@ export function UserAccessPanel({ currentUserId }) {
   };
 
   const revokeAccountant = async () => {
-    if (!window.confirm('Révoquer l’accès du cabinet comptable à cette entreprise ?')) return;
+    if (!window.confirm('Révoquer l’accès de votre comptable invité à cette entreprise ?')) return;
     setRevokingAccountant(true);
     setError('');
     setNotice('');
@@ -210,8 +210,8 @@ export function UserAccessPanel({ currentUserId }) {
       <section className="user-access__accountant" aria-labelledby="accountant-access-title">
         <div className="user-access__section-heading">
           <div>
-            <h4 id="accountant-access-title">Accès gratuit au cabinet comptable</h4>
-            <p>Un accès nominatif par entreprise, en plus des utilisateurs du forfait. L’accès est limité à votre entreprise.</p>
+            <h4 id="accountant-access-title">Inviter un comptable</h4>
+            <p>Invitez votre propre comptable ou cabinet comptable en accès lecture gratuit, en plus des utilisateurs du forfait, pour consulter et auditer vos états financiers. L’accès est limité à votre entreprise. ORIONEXA ne fait pas l’audit.</p>
           </div>
           <span className="user-access__free-badge">Gratuit</span>
         </div>
@@ -254,7 +254,7 @@ export function UserAccessPanel({ currentUserId }) {
         ) : (
           <form className="user-access__accountant-form" onSubmit={createWhatsAppInvitation}>
             <label>
-              Courriel nominatif du cabinet
+              Courriel du comptable
               <input required type="email" maxLength={255} value={accountantEmail}
                 onChange={(event) => setAccountantEmail(event.target.value)} />
             </label>
@@ -438,7 +438,7 @@ export function UserAccessPanel({ currentUserId }) {
                       <span>{user.email}</span>
                       <small>@{user.username}</small>
                       {user.isExternalAccountant && (
-                        <small className="user-access__accountant-tag">Cabinet comptable · gratuit</small>
+                        <small className="user-access__accountant-tag">Votre comptable invité · lecture · gratuit</small>
                       )}
                     </td>
                     <td>

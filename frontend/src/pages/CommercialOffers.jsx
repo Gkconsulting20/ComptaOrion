@@ -17,7 +17,7 @@ const CORE_FEATURES = [
   'Import CSV/Excel des clients, fournisseurs, produits et du plan comptable ; exports par domaine (CSV/JSON) et export complet téléchargeable',
   'Intégrations : clés API cloisonnées et révocables pour applications externes, webhooks signés sur événements métier avec journal et réessais, sauvegardes complètes programmées téléchargeables avec rétention',
   'Comptabilité générale, journaux, balance, grand livre et états financiers ; contrôle d’intégrité des écritures (équilibres, doublons, lacunes de numérotation)',
-  'Accès nominatif gratuit pour le cabinet comptable, en lecture par défaut, sans consommer d’utilisateur du forfait',
+  'Inviter un comptable : votre propre comptable en accès lecture gratuit, sans consommer d’utilisateur du forfait, pour consulter et auditer vos états financiers ; ORIONEXA ne fait pas l’audit',
   'SYSCOHADA par défaut, avec plan comptable personnalisé facultatif',
   'Impôts : relevés TVA et déclarations indicatives, sans dépôt auprès de l’OTR ; aucun paiement d’impôt depuis le logiciel',
   'Gestion des utilisateurs et des droits par module',
