@@ -163,9 +163,9 @@ test('audit 18 déc. 2026 : aucune sauvegarde programmée promise, exports et im
   // programmée ne les lance : le guide ne doit pas les promettre.
   assert.doesNotMatch(guide, /sauvegardes programmées/i);
   assert.doesNotMatch(offer, /sauvegardes programmées/i);
-  assert.match(guide, /import CSV\/Excel des clients, fournisseurs, produits et du plan comptable/);
+  assert.match(guide, /migration depuis Sage en CSV\/Excel[\s\S]*balance d’ouverture[\s\S]*journal des écritures[\s\S]*stock initial et factures ouvertes[\s\S]*tout ou rien/);
   assert.match(guide, /export complet téléchargeable/);
-  assert.match(offer, /Import CSV\/Excel des clients, fournisseurs, produits et du plan comptable/);
+  assert.match(offer, /Migration depuis Sage en CSV\/Excel[\s\S]*balance d’ouverture[\s\S]*stock initial et factures ouvertes/);
   assert.match(guide, /contrôle d’intégrité des écritures/);
   assert.match(offer, /contrôle d’intégrité des écritures/);
   assert.match(guide, /Devis transformables en facture, factures envoyables au client par courriel/);

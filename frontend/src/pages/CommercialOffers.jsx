@@ -14,7 +14,7 @@ const CORE_FEATURES = [
   'Dépenses : création, approbations manager puis comptable, remboursement sur le compte bancaire exact (521 virement / 571 espèces) ; aucune TVA déductible automatique',
   'TVA au taux de l’entreprise choisi à l’inscription (0 %, 18 % ou personnalisé), avec aperçu TVA sur les ventes',
   'Clôture et réouverture d’exercice, avec protection des périodes clôturées',
-  'Import CSV/Excel des clients, fournisseurs, produits et du plan comptable ; exports par domaine (CSV/JSON) et export complet téléchargeable',
+  'Migration depuis Sage en CSV/Excel : plan comptable, clients, fournisseurs, produits, balance d’ouverture, journal, stock initial et factures ouvertes, contrôlée en tout ou rien ; exports par domaine (CSV/JSON) et export complet téléchargeable',
   'Intégrations : clés API cloisonnées et révocables pour applications externes, webhooks signés sur événements métier avec journal et réessais, sauvegardes complètes programmées téléchargeables avec rétention',
   'Comptabilité générale, journaux, balance, grand livre et états financiers ; contrôle d’intégrité des écritures (équilibres, doublons, lacunes de numérotation)',
   'Inviter un comptable : votre propre comptable en accès lecture gratuit, sans consommer d’utilisateur du forfait, pour consulter et auditer vos états financiers ; ORIONEXA ne fait pas l’audit',

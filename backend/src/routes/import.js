@@ -3,7 +3,9 @@ import multer from 'multer';
 import { db } from '../db.js';
 import { 
   importBatches, importRecords, importMappingTemplates,
-  clients, fournisseurs, comptesComptables, produits
+  clients, fournisseurs, comptesComptables, produits, journaux, ecritures,
+  lignesEcritures, mouvementsStock, valorisationsStock, stockParEntrepot,
+  entrepots, factures, facturesAchat, factureItems, factureAchatItems
 } from '../schema.js';
 import { eq, and, desc } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
@@ -11,6 +13,8 @@ import { formatClientNumberFromId } from '../services/clientIdentity.js';
 import { formatSupplierNumberFromId } from '../services/supplierIdentity.js';
 import { parseCSV, parseExcel, parseIIF, parseLocalizedNumber } from '../services/dataImportParsers.js';
 import { getPlanCapabilities } from '../services/planEntitlements.js';
+import { MIGRATION_ENTITY_TYPES, isMigrationEntity, prepareMigration } from '../services/sageMigration.js';
+import { ajusterStockEntrepot } from '../services/stockMovement.js';
 
 const router = express.Router();
 
@@ -29,13 +33,18 @@ const ENTITY_TYPES = [
   { id: 'clients', name: 'Clients', champsRequis: ['nom'], champsOptionnels: ['email', 'telephone', 'adresse', 'ville', 'pays'] },
   { id: 'fournisseurs', name: 'Fournisseurs', champsRequis: ['raisonSociale'], champsOptionnels: ['email', 'telephone', 'adresse'] },
   { id: 'plan_comptable', name: 'Plan Comptable', champsRequis: ['numeroCompte', 'libelle'], champsOptionnels: ['typeCompte', 'classe'] },
-  { id: 'produits', name: 'Produits/Services', champsRequis: ['nom'], champsOptionnels: ['description', 'prixVente', 'prixAchat', 'coutMoyen', 'reference', 'uniteMesure', 'poidsParUnite', 'unitePoids'] }
+  { id: 'produits', name: 'Produits/Services', champsRequis: ['nom'], champsOptionnels: ['description', 'prixVente', 'prixAchat', 'coutMoyen', 'reference', 'uniteMesure', 'poidsParUnite', 'unitePoids'] },
+  ...MIGRATION_ENTITY_TYPES
 ];
 const AUDIT_TABLE_BY_ENTITY = {
   clients: 'clients',
   fournisseurs: 'fournisseurs',
   plan_comptable: 'comptes_comptables',
   produits: 'produits',
+  ecritures_journal: 'ecritures',
+  balance_ouverture: 'ecritures',
+  stock_initial: 'mouvements_stock',
+  factures_ouvertes: 'factures',
 };
 
 function inferAccountType(accountNumber, accountClass) {
@@ -68,6 +77,62 @@ function normalizeAccountType(value, accountNumber, accountClass) {
   const normalized = aliases[String(value).trim().toLocaleLowerCase()];
   if (!normalized) throw new Error(`Type de compte non reconnu : « ${value} »`);
   return normalized;
+}
+
+
+const parseJsonField = value => typeof value === 'string' ? JSON.parse(value) : (value || {});
+async function loadMigrationContext(executor, entrepriseId) {
+  const accounts = await executor.select().from(comptesComptables).where(eq(comptesComptables.entrepriseId, entrepriseId));
+  const [journals, productRows, clientRows, supplierRows, entryRows, clientInvoices, supplierInvoices, warehouseRows] = await Promise.all([
+    executor.select().from(journaux).where(eq(journaux.entrepriseId, entrepriseId)),
+    executor.select().from(produits).where(eq(produits.entrepriseId, entrepriseId)),
+    executor.select().from(clients).where(eq(clients.entrepriseId, entrepriseId)),
+    executor.select().from(fournisseurs).where(eq(fournisseurs.entrepriseId, entrepriseId)),
+    executor.select({ numeroPiece: ecritures.numeroPiece, dateEcriture: ecritures.dateEcriture, journalCode: journaux.code })
+      .from(ecritures).innerJoin(journaux, eq(ecritures.journalId, journaux.id))
+      .where(eq(ecritures.entrepriseId, entrepriseId)),
+    executor.select({ numeroFacture: factures.numeroFacture }).from(factures).where(eq(factures.entrepriseId, entrepriseId)),
+    executor.select({ numeroFacture: facturesAchat.numeroFacture, numeroFactureFournisseur: facturesAchat.numeroFactureFournisseur }).from(facturesAchat).where(eq(facturesAchat.entrepriseId, entrepriseId)),
+    executor.select().from(entrepots).where(eq(entrepots.entrepriseId, entrepriseId)),
+  ]);
+  const dateOnly = value => value instanceof Date ? value.toISOString().slice(0,10) : String(value || '').slice(0,10);
+  return {
+    accountsByNumber: new Map(accounts.map(a => [String(a.numero), a])),
+    journalsByCode: new Map(journals.map(j => [String(j.code).toUpperCase(), j])),
+    products: productRows, clients: clientRows, suppliers: supplierRows, warehouses: warehouseRows,
+    existingEntryKeys: new Set(entryRows.map(e => `${String(e.journalCode).toUpperCase()}|${dateOnly(e.dateEcriture)}|${e.numeroPiece}`)),
+    existingClientInvoiceNumbers: new Set(clientInvoices.map(f => f.numeroFacture).filter(Boolean)),
+    existingSupplierInvoiceNumbers: new Set(supplierInvoices.flatMap(f => [f.numeroFacture, f.numeroFactureFournisseur]).filter(Boolean)),
+  };
+}
+function transformedRecords(records, mapping) {
+  return records.map(record => {
+    const transformed = {};
+    for (const [source, destination] of Object.entries(mapping)) {
+      if (destination && record.donneesOriginales[source] !== undefined) transformed[destination] = record.donneesOriginales[source];
+    }
+    return { ...record, transformed };
+  });
+}
+async function ensureAccount(tx, entrepriseId, account, cache) {
+  if (cache.has(account.numero)) return cache.get(account.numero);
+  if (account.existingId) { cache.set(account.numero, account.existingId); return account.existingId; }
+  const classe = Number(String(account.numero)[0]) || 4;
+  const [created] = await tx.insert(comptesComptables).values({
+    entrepriseId, numero: account.numero, nom: account.nom, type: account.type,
+    categorie: classe >= 6 ? 'résultat' : 'bilan',
+  }).returning();
+  cache.set(account.numero, created.id);
+  return created.id;
+}
+async function ensureJournal(tx, entrepriseId, code, nom, cache) {
+  const key = String(code).toUpperCase();
+  if (cache.has(key)) return cache.get(key);
+  const [existing] = await tx.select().from(journaux).where(and(eq(journaux.entrepriseId, entrepriseId), eq(journaux.code, key))).limit(1);
+  if (existing) { cache.set(key, existing.id); return existing.id; }
+  const [created] = await tx.insert(journaux).values({ entrepriseId, code: key, nom: nom || key, type: key === 'AN' ? 'OD' : 'OD', actif: true }).returning();
+  cache.set(key, created.id);
+  return created.id;
 }
 
 router.get('/sources', (req, res) => {
@@ -289,6 +354,31 @@ router.post('/batches/:id/validate', async (req, res) => {
     const records = await db.select()
       .from(importRecords)
       .where(eq(importRecords.batchId, parseInt(id)));
+
+    if (isMigrationEntity(batch.typeEntite)) {
+      const options = parseJsonField(batch.optionsImport);
+      const context = await loadMigrationContext(db, req.entrepriseId);
+      const prepared = prepareMigration(batch.typeEntite, transformedRecords(records, mapping), context, options);
+      for (const item of prepared.rows) {
+        await db.update(importRecords).set({
+          donneesTransformees: JSON.stringify(item.normalized),
+          erreursValidation: item.errors.length ? JSON.stringify(item.errors) : null,
+          estValide: item.errors.length === 0,
+          statut: item.errors.length === 0 ? 'valide' : 'erreur',
+        }).where(eq(importRecords.id, item.record.id));
+      }
+      await db.update(importBatches).set({
+        nombreLignesValides: prepared.summary.valides,
+        nombreLignesErreurs: prepared.summary.erreurs,
+        statut: 'validation', updatedAt: new Date(),
+      }).where(eq(importBatches.id, parseInt(id)));
+      return res.json({ success: true, data: {
+        valides: prepared.summary.valides, erreurs: prepared.summary.erreurs, total: records.length,
+        migration: prepared.summary,
+        erreursDetail: prepared.rows.filter(r => r.errors.length).slice(0, 100).map(r => ({ ligne: r.record.ligneFichier, erreurs: r.errors })),
+        toutOuRien: true,
+      }});
+    }
     
     let valides = 0;
     let erreurs = 0;
@@ -397,6 +487,162 @@ router.post('/batches/:id/commit', async (req, res) => {
     
     if (batch.statut !== 'validation') {
       return res.status(400).json({ success: false, error: 'L\'import doit être validé avant le commit' });
+    }
+
+    if (isMigrationEntity(batch.typeEntite)) {
+      const mapping = parseJsonField(batch.mappingColonnes);
+      const options = parseJsonField(batch.optionsImport);
+      const auditInfo = extractAuditInfo(req);
+      try {
+        const result = await db.transaction(async tx => {
+          const records = await tx.select().from(importRecords).where(eq(importRecords.batchId, parseInt(id)));
+          const context = await loadMigrationContext(tx, req.entrepriseId);
+          const prepared = prepareMigration(batch.typeEntite, transformedRecords(records, mapping), context, options);
+          if (prepared.summary.erreurs > 0) {
+            const error = new Error('Import de migration refusé : corrigez toutes les erreurs, aucun enregistrement partiel n’a été fait.');
+            error.status = 400;
+            error.details = prepared.rows.filter(r => r.errors.length).slice(0, 100).map(r => ({ ligne: r.record.ligneFichier, erreurs: r.errors }));
+            throw error;
+          }
+          const accountCache = new Map();
+          const journalCache = new Map([...context.journalsByCode.entries()].map(([code, j]) => [code, j.id]));
+          let createdCount = 0;
+          const createdIds = [];
+
+          if (batch.typeEntite === 'ecritures_journal' || batch.typeEntite === 'balance_ouverture') {
+            const groups = new Map();
+            for (const item of prepared.rows) {
+              const n = item.normalized;
+              const key = batch.typeEntite === 'balance_ouverture'
+                ? `AN|${n.dateBascule}|${n.numeroPiece}`
+                : `${n.journalCode}|${n.dateEcriture}|${n.numeroPiece}`;
+              if (!groups.has(key)) groups.set(key, []);
+              groups.get(key).push(item);
+            }
+            let groupIndex = 0;
+            for (const items of groups.values()) {
+              groupIndex += 1;
+              const first = items[0].normalized;
+              const journalCode = batch.typeEntite === 'balance_ouverture' ? 'AN' : first.journalCode;
+              const journalId = await ensureJournal(tx, req.entrepriseId, journalCode, batch.typeEntite === 'balance_ouverture' ? 'À-nouveaux' : first.journalNom, journalCache);
+              const [entry] = await tx.insert(ecritures).values({
+                entrepriseId: req.entrepriseId, journalId,
+                numeroEcriture: `SAGE-${batch.id}-${groupIndex}`,
+                dateEcriture: batch.typeEntite === 'balance_ouverture' ? first.dateBascule : first.dateEcriture,
+                numeroPiece: first.numeroPiece,
+                libelle: first.libelle, valide: true, userId: req.userId,
+              }).returning();
+              for (const item of items) {
+                const n = item.normalized;
+                const compteComptableId = await ensureAccount(tx, req.entrepriseId, n.compte, accountCache);
+                await tx.insert(lignesEcritures).values({
+                  entrepriseId: req.entrepriseId, ecritureId: entry.id, compteComptableId,
+                  debit: n.debit.toFixed(2), credit: n.credit.toFixed(2),
+                  libelle: [n.libelle, n.tiersNom || n.tiersCode].filter(Boolean).join(' — '),
+                });
+                await tx.update(importRecords).set({ entiteCreeeId: entry.id, entiteCreeeType: 'ecritures', statut: 'importe' }).where(eq(importRecords.id, item.record.id));
+              }
+              createdCount += 1; createdIds.push(entry.id);
+            }
+          } else if (batch.typeEntite === 'stock_initial') {
+            for (const item of prepared.rows) {
+              const n = item.normalized;
+              let product;
+              if (n.produitId) {
+                [product] = await tx.select().from(produits).where(and(eq(produits.id, n.produitId), eq(produits.entrepriseId, req.entrepriseId))).for('update');
+              } else {
+                [product] = await tx.insert(produits).values({
+                  entrepriseId: req.entrepriseId, reference: n.referenceProduit, nom: n.nomProduit,
+                  uniteMesure: n.uniteMesure, quantite: '0', prixAchat: n.coutUnitaire.toFixed(2), coutMoyen: n.coutUnitaire.toFixed(2),
+                }).returning();
+              }
+              const oldQty = Number(product.quantite || 0);
+              const newQty = oldQty + Number(n.quantite);
+              const oldValue = oldQty * Number(product.coutMoyen || product.prixAchat || 0);
+              const newCost = newQty > 0 ? (oldValue + n.valeurTotale) / newQty : n.coutUnitaire;
+              const [movement] = await tx.insert(mouvementsStock).values({
+                entrepriseId: req.entrepriseId, produitId: product.id, entrepotId: n.entrepotId,
+                type: 'entree', quantite: Number(n.quantite).toFixed(3), prixUnitaire: n.coutUnitaire.toFixed(2),
+                reference: `SAGE-STOCK-${batch.id}-${item.record.ligneFichier}`,
+                notes: 'Stock initial migré depuis Sage. Aucune écriture comptable créée ici : la valeur doit déjà figurer dans la balance d’ouverture.',
+                userId: req.userId,
+              }).returning();
+              await tx.insert(valorisationsStock).values({
+                entrepriseId: req.entrepriseId, produitId: product.id, mouvementId: movement.id,
+                methode: product.valorisationMethod || 'CMP', coutUnitaire: n.coutUnitaire.toFixed(2),
+                coutTotal: n.valeurTotale.toFixed(2), quantite: Number(n.quantite).toFixed(3),
+              });
+              await tx.update(produits).set({
+                quantite: newQty.toFixed(3), prixAchat: n.coutUnitaire.toFixed(2), coutMoyen: newCost.toFixed(2), updatedAt: new Date(),
+              }).where(and(eq(produits.id, product.id), eq(produits.entrepriseId, req.entrepriseId)));
+              await ajusterStockEntrepot(tx, { entrepriseId: req.entrepriseId, produitId: product.id, entrepotId: n.entrepotId, delta: Number(n.quantite) });
+              await tx.update(importRecords).set({ entiteCreeeId: movement.id, entiteCreeeType: 'mouvements_stock', statut: 'importe' }).where(eq(importRecords.id, item.record.id));
+              createdCount += 1; createdIds.push(movement.id);
+            }
+          } else if (batch.typeEntite === 'factures_ouvertes') {
+            const tiersBalances = new Map();
+            for (const item of prepared.rows) {
+              const n = item.normalized;
+              let tiersId = n.tiersId;
+              if (!tiersId && n.sens === 'client') {
+                const [created] = await tx.insert(clients).values({ entrepriseId: req.entrepriseId, nom: n.tiersNom, codeAuxiliaire: n.tiersCode || null }).returning();
+                const numeroClient = formatClientNumberFromId(created.id);
+                await tx.update(clients).set({ numeroClient, codeAuxiliaire: n.tiersCode || numeroClient }).where(eq(clients.id, created.id));
+                tiersId = created.id;
+              }
+              if (!tiersId && n.sens === 'fournisseur') {
+                const [created] = await tx.insert(fournisseurs).values({ entrepriseId: req.entrepriseId, raisonSociale: n.tiersNom, codeAuxiliaire: n.tiersCode || null }).returning();
+                const numeroFournisseur = formatSupplierNumberFromId(created.id);
+                await tx.update(fournisseurs).set({ numeroFournisseur, codeAuxiliaire: n.tiersCode || numeroFournisseur }).where(eq(fournisseurs.id, created.id));
+                tiersId = created.id;
+              }
+              const note = 'Facture ouverte migrée depuis Sage. Solde déjà inclus dans la balance d’ouverture : aucune écriture comptable créée lors de cet import.';
+              let invoice;
+              if (n.sens === 'client') {
+                [invoice] = await tx.insert(factures).values({
+                  entrepriseId: req.entrepriseId, numeroFacture: n.numeroFacture, clientId: tiersId, statut: 'envoyee',
+                  dateFacture: n.dateFacture, dateEcheance: n.dateEcheance, totalHT: n.totalHT.toFixed(2),
+                  totalTVA: n.totalTVA.toFixed(2), totalTTC: n.totalTTC.toFixed(2), montantPaye: n.montantPaye.toFixed(2),
+                  soldeRestant: n.soldeRestant.toFixed(2), notes: note, userId: req.userId,
+                }).returning();
+                await tx.insert(factureItems).values({ entrepriseId: req.entrepriseId, factureId: invoice.id, description: `Solde d’ouverture Sage ${n.numeroFacture}`, quantite: '1', prixUnitaire: n.totalHT.toFixed(2), totalLigne: n.totalHT.toFixed(2) });
+              } else {
+                [invoice] = await tx.insert(facturesAchat).values({
+                  entrepriseId: req.entrepriseId, numeroFacture: n.numeroFacture, numeroFactureFournisseur: n.numeroFacture,
+                  fournisseurId: tiersId, statut: 'validee', dateFacture: n.dateFacture, dateEcheance: n.dateEcheance,
+                  totalHT: n.totalHT.toFixed(2), totalTVA: n.totalTVA.toFixed(2), totalTTC: n.totalTTC.toFixed(2),
+                  montantPaye: n.montantPaye.toFixed(2), soldeRestant: n.soldeRestant.toFixed(2), notes: note, userId: req.userId,
+                }).returning();
+                await tx.insert(factureAchatItems).values({ entrepriseId: req.entrepriseId, factureId: invoice.id, description: `Solde d’ouverture Sage ${n.numeroFacture}`, quantite: '1', prixUnitaire: n.totalHT.toFixed(2), totalLigne: n.totalHT.toFixed(2) });
+              }
+              const balanceKey = `${n.sens}:${tiersId}`;
+              tiersBalances.set(balanceKey, (tiersBalances.get(balanceKey) || 0) + n.soldeRestant);
+              await tx.update(importRecords).set({ entiteCreeeId: invoice.id, entiteCreeeType: n.sens === 'client' ? 'factures' : 'factures_achat', statut: 'importe' }).where(eq(importRecords.id, item.record.id));
+              createdCount += 1; createdIds.push(invoice.id);
+            }
+            for (const [key, amount] of tiersBalances) {
+              const [sens, id] = key.split(':');
+              if (sens === 'client') await tx.update(clients).set({ soldeDu: amount.toFixed(2), updatedAt: new Date() }).where(and(eq(clients.id, Number(id)), eq(clients.entrepriseId, req.entrepriseId)));
+              else await tx.update(fournisseurs).set({ soldeDu: amount.toFixed(2), updatedAt: new Date() }).where(and(eq(fournisseurs.id, Number(id)), eq(fournisseurs.entrepriseId, req.entrepriseId)));
+            }
+          }
+
+          await tx.update(importBatches).set({
+            nombreLignesImportees: prepared.rows.length, nombreLignesErreurs: 0,
+            statut: 'termine', demarreAt: new Date(), termineAt: new Date(), messageErreur: null,
+          }).where(eq(importBatches.id, parseInt(id)));
+          await logAudit({
+            ...auditInfo, action: 'IMPORT_COMMIT', table: 'import_batches', recordId: parseInt(id),
+            newValues: { typeEntite: batch.typeEntite, lignes: prepared.rows.length, creations: createdCount, createdIds, summary: prepared.summary },
+            description: `Migration Sage ${batch.typeEntite} atomique`, executor: tx, required: true,
+          });
+          return { importes: prepared.rows.length, creations: createdCount, erreurs: [], total: prepared.rows.length, migration: prepared.summary };
+        });
+        return res.json({ success: true, data: result });
+      } catch (error) {
+        await db.update(importBatches).set({ statut: 'validation', messageErreur: error.message, updatedAt: new Date() }).where(eq(importBatches.id, parseInt(id)));
+        return res.status(error.status || 500).json({ success: false, error: error.message, erreursDetail: error.details || [] });
+      }
     }
     
     await db.update(importBatches)

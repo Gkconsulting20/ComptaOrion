@@ -36,8 +36,16 @@ const ENTITY_TYPES = [
   { id: 'clients', name: 'Clients', icon: '👥' },
   { id: 'fournisseurs', name: 'Fournisseurs', icon: '🏭' },
   { id: 'plan_comptable', name: 'Plan Comptable', icon: '📖' },
-  { id: 'produits', name: 'Produits/Services', icon: '📦' }
+  { id: 'produits', name: 'Produits/Services', icon: '📦' },
+  { id: 'ecritures_journal', name: 'Journal / écritures', icon: '🧾' },
+  { id: 'balance_ouverture', name: 'Balance d’ouverture', icon: '⚖️' },
+  { id: 'stock_initial', name: 'Stock initial', icon: '🏬' },
+  { id: 'factures_ouvertes', name: 'Factures ouvertes', icon: '📄' }
 ];
+const MIGRATION_TYPES = ['ecritures_journal','balance_ouverture','stock_initial','factures_ouvertes'];
+const HEADER_SYNONYMS = {
+  date:'dateEcriture', dateecriture:'dateEcriture', journal:'journalCode', codejournal:'journalCode', piece:'numeroPiece', numeropiece:'numeroPiece', reference:'referenceSource', compte:'compte', numerocompte:'compte', libellecompte:'libelleCompte', libelle:'libelle', debit:'debit', credit:'credit', montant:'montant', sens:'sens', tiers:'tiersCode', codetiers:'tiersCode', nomtiers:'tiersNom', solde:'solde', senssolde:'sensSolde', typetiers:'tiersType', referenceproduit:'referenceProduit', article:'referenceProduit', produit:'nomProduit', quantite:'quantite', coutunitaire:'coutUnitaire', prixunitaire:'coutUnitaire', valeurtotale:'valeurTotale', entrepot:'entrepot', numerofacture:'numeroFacture', datefacture:'dateFacture', echeance:'dateEcheance', dateecheance:'dateEcheance', totalht:'totalHT', totaltva:'totalTVA', totalttc:'totalTTC', montantpaye:'montantPaye', solderestant:'soldeRestant', resteapayer:'soldeRestant'
+};
 
 const FIELD_LABELS = {
   clients: {
@@ -70,7 +78,11 @@ const FIELD_LABELS = {
     uniteMesure: 'Unité de vente',
     poidsParUnite: 'Poids par unité',
     unitePoids: 'Unité de poids'
-  }
+  },
+  ecritures_journal: { dateEcriture:'Date', journalCode:'Code journal', journalNom:'Nom du journal', numeroPiece:'N° de pièce', referenceSource:'Référence source', compte:'N° de compte', libelleCompte:'Libellé du compte', typeCompte:'Type de compte', libelle:'Libellé', debit:'Débit', credit:'Crédit', montant:'Montant', sens:'Sens', tiersCode:'Code tiers', tiersNom:'Nom du tiers' },
+  balance_ouverture: { compte:'N° de compte', libelleCompte:'Libellé du compte', typeCompte:'Type de compte', debit:'Solde débiteur', credit:'Solde créditeur', solde:'Solde', sensSolde:'Sens du solde', tiersCode:'Code tiers', tiersNom:'Nom du tiers', tiersType:'Type de tiers' },
+  stock_initial: { referenceProduit:'Référence produit', nomProduit:'Nom du produit', quantite:'Quantité initiale', coutUnitaire:'Coût unitaire', valeurTotale:'Valeur totale', entrepot:'Entrepôt', uniteMesure:'Unité' },
+  factures_ouvertes: { sens:'Client ou fournisseur', tiersCode:'Code tiers', tiersNom:'Nom du tiers', numeroFacture:'N° de facture', dateFacture:'Date de facture', dateEcheance:'Échéance', totalHT:'Total HT', totalTVA:'Total TVA', totalTTC:'Total TTC', montantPaye:'Déjà payé', soldeRestant:'Solde restant' }
 };
 
 export default function ImportWizard({ onClose }) {
@@ -92,6 +104,7 @@ export default function ImportWizard({ onClose }) {
   const [commitResult, setCommitResult] = useState(null);
   
   const [batches, setBatches] = useState([]);
+  const [optionsImport, setOptionsImport] = useState({ dateBascule: '', dateDebut: '', dateFin: '', creerComptesManquants: false, autoriserAjoutStock: false });
   
   useEffect(() => {
     loadBatches();
@@ -147,7 +160,8 @@ export default function ImportWizard({ onClose }) {
       uploadData.headers.forEach(h => {
         const normalized = h.toLowerCase().replace(/[^a-z]/g, '');
         const fields = Object.keys(FIELD_LABELS[entityType] || {});
-        const match = fields.find(f => f.toLowerCase() === normalized);
+        const synonym = HEADER_SYNONYMS[normalized];
+        const match = fields.find(f => f.toLowerCase() === normalized) || (fields.includes(synonym) ? synonym : null);
         if (match) initialMapping[h] = match;
       });
       setMapping(initialMapping);
@@ -168,7 +182,7 @@ export default function ImportWizard({ onClose }) {
     try {
       await api.post(`/import/batches/${batchId}/mapping`, {
         mappingColonnes: mapping,
-        optionsImport: {}
+        optionsImport
       });
       
       const res = await api.post(`/import/batches/${batchId}/validate`);
@@ -327,6 +341,19 @@ export default function ImportWizard({ onClose }) {
           <p style={{ color: '#666' }}>
             Formats acceptés : CSV, Excel (.xlsx), ou fichier IIF (QuickBooks). Les fichiers XLS anciens doivent être convertis en XLSX.
           </p>
+          {source === 'sage100' && (
+            <div style={{ backgroundColor: '#eef6ff', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
+              <strong>Migration Sage :</strong> exportez depuis Sage en CSV ou Excel, importez d’abord le plan comptable, les clients, fournisseurs et produits, puis la balance d’ouverture, le journal, le stock initial et les factures ouvertes. Chaque import de migration est contrôlé puis enregistré en tout ou rien : aucune ligne partielle si une erreur subsiste. Les factures ouvertes et le stock initial ne créent pas de seconde écriture, leur valeur doit déjà figurer dans la balance d’ouverture.
+            </div>
+          )}
+          {MIGRATION_TYPES.includes(entityType) && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: '12px', marginBottom: '20px' }}>
+              {(entityType === 'balance_ouverture' || entityType === 'factures_ouvertes') && <label>Date de bascule<input type="date" value={optionsImport.dateBascule} onChange={e=>setOptionsImport({...optionsImport,dateBascule:e.target.value})} style={{display:'block',width:'100%',padding:'9px',marginTop:'5px'}} /></label>}
+              {entityType === 'ecritures_journal' && <><label>Début de période (optionnel)<input type="date" value={optionsImport.dateDebut} onChange={e=>setOptionsImport({...optionsImport,dateDebut:e.target.value})} style={{display:'block',width:'100%',padding:'9px',marginTop:'5px'}} /></label><label>Fin de période (optionnel)<input type="date" value={optionsImport.dateFin} onChange={e=>setOptionsImport({...optionsImport,dateFin:e.target.value})} style={{display:'block',width:'100%',padding:'9px',marginTop:'5px'}} /></label></>}
+              {(entityType === 'ecritures_journal' || entityType === 'balance_ouverture') && <label style={{alignSelf:'end'}}><input type="checkbox" checked={optionsImport.creerComptesManquants} onChange={e=>setOptionsImport({...optionsImport,creerComptesManquants:e.target.checked})} /> Créer les comptes absents du plan</label>}
+              {entityType === 'stock_initial' && <label style={{alignSelf:'end'}}><input type="checkbox" checked={optionsImport.autoriserAjoutStock} onChange={e=>setOptionsImport({...optionsImport,autoriserAjoutStock:e.target.checked})} /> Ajouter même si du stock existe déjà</label>}
+            </div>
+          )}
           
           <div style={{ 
             border: '2px dashed #e0e0e0', 
@@ -466,14 +493,15 @@ export default function ImportWizard({ onClose }) {
           
           {validationResult.erreurs > 0 && (
             <div style={{ backgroundColor: '#fff3e0', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
-              <strong>Attention :</strong> {validationResult.erreurs} lignes contiennent des erreurs et ne seront pas importées. 
-              Les lignes valides seront importées normalement.
+              <strong>Attention :</strong> {validationResult.erreurs} lignes contiennent des erreurs. {validationResult.toutOuRien ? 'Migration en tout ou rien : corrigez le fichier ou les correspondances, rien ne sera importé tant qu’une erreur subsiste.' : 'Les lignes valides seront importées normalement.'}
+              {validationResult.migration && <div style={{marginTop:'8px'}}>Contrôle : {validationResult.migration.ecritures ? `${validationResult.migration.ecritures} écriture(s), débit ${validationResult.migration.totalDebit} / crédit ${validationResult.migration.totalCredit}. ` : ''}{validationResult.migration.valeurStock !== undefined ? `Valeur du stock ${validationResult.migration.valeurStock}. ` : ''}{validationResult.migration.factures ? `${validationResult.migration.factures} facture(s), clients ${validationResult.migration.soldeClients}, fournisseurs ${validationResult.migration.soldeFournisseurs}.` : ''}</div>}
+              {validationResult.erreursDetail?.length > 0 && <ul>{validationResult.erreursDetail.slice(0,20).map((d,i)=><li key={i}>Ligne {d.ligne} : {d.erreurs.map(e=>e.message).join(' ; ')}</li>)}</ul>}
             </div>
           )}
           
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <Button variant="secondary" onClick={() => setStep(3)}>← Modifier le mapping</Button>
-            <Button variant="success" onClick={handleCommit} disabled={loading || validationResult.valides === 0}>
+            <Button variant="success" onClick={handleCommit} disabled={loading || validationResult.valides === 0 || (validationResult.toutOuRien && validationResult.erreurs > 0)}>
               {loading ? 'Import en cours...' : `Importer ${validationResult.valides} lignes ✓`}
             </Button>
           </div>
