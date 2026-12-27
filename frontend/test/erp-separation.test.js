@@ -19,15 +19,18 @@ test('l’ERP installe son propre service worker ComptaOrion (PWA, 3 déc. 2026)
   // depuis l'entrée JS. Il remplace l'ancien désinstallateur Lite : ce
   // n'est plus le worker Lite qui est installé, mais celui de ComptaOrion.
   assert.match(html, /manifest\.webmanifest/);
-  assert.match(main, /serviceWorker\.register\('\/sw\.js'\)/);
+  // Enregistrement délégué à pwaUpdate.js (vérification forcée, 27 déc. 2026).
+  assert.match(main, /registerPwaUpdates\(\)/);
+  const pwa = await read('../src/pwaUpdate.js');
+  assert.match(pwa, /register\('\/sw\.js', \{ scope: '\/', updateViaCache: 'none' \}\)/);
   assert.doesNotMatch(vite, /liteServiceWorkerPlugin/);
   const worker = await read('../public/sw.js');
-  assert.match(worker, /comptaorion-v1/);
+  assert.match(worker, /comptaorion-v2-20261227/);
   assert.match(worker, /addEventListener\('fetch'/);
   assert.doesNotMatch(worker, /orion-lite-shell-/);
   assert.doesNotMatch(worker, /registration\.unregister/);
   // L'API n'est jamais mise en cache par le worker.
-  assert.match(worker, /pathname\.startsWith\('\/api'\)/);
+  assert.match(worker, /pathname\.startsWith\('\/api\/'\)/);
 });
 
 test('l’IA reste cachée sans activation explicite', async () => {

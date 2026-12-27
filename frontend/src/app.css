@@ -956,8 +956,7 @@ body {
   top: 0;
   z-index: 20;
   padding: 19px 13px 16px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   color: #e7edf6;
   background: linear-gradient(180deg, #263a4d 0%, #1e2e3f 100%);
   border-right: 1px solid rgba(226, 236, 247, 0.14);
@@ -974,6 +973,7 @@ body {
 
 .app-sidebar-brand {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   min-width: 0;
   align-items: stretch;
@@ -1059,9 +1059,13 @@ body {
 }
 
 .app-sidebar-nav {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   padding-top: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .app-nav-group {
@@ -1143,7 +1147,8 @@ body {
 }
 
 .app-sidebar-foot {
-  margin-top: auto;
+  flex: 0 0 auto;
+  margin-top: 8px;
   padding: 12px 10px 0;
   border-top: 1px solid rgba(226, 236, 247, 0.14);
   color: #aebdca;

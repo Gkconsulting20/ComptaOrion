@@ -1,1 +1,16 @@
-{"background_color":"#ffffff","description":"Comptabilité et gestion d'entreprise pour les PME — SYSCOHADA, en XOF.","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"/icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"/icon-512.png","type":"image/png"}],"lang":"fr","name":"ComptaOrion","short_name":"ComptaOrion","start_url":"/","theme_color":"#172326"}
+{
+  "id": "/",
+  "scope": "/",
+  "start_url": "/",
+  "name": "ComptaOrion",
+  "short_name": "ComptaOrion",
+  "description": "Comptabilité et gestion d'entreprise pour les PME — SYSCOHADA, en XOF.",
+  "lang": "fr",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#172326",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

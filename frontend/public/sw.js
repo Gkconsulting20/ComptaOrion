@@ -1,17 +1,29 @@
-// ComptaOrion — service worker PWA (cache 'comptaorion-v1').
-// Remplace l'ancien désinstallateur (qui se désenregistrait lui-même) :
-// ce script étant différent octet par octet, les navigateurs qui avaient
-// l'ancien worker enregistré installent celui-ci au prochain contrôle de
-// mise à jour, puis il prend le relais (skipWaiting + claim).
-// - Navigations : network-first avec repli cache.
-// - Statics même origine : cache-first.
-// - /api, /uploads, /lite et autres origines : réseau uniquement, jamais en cache.
-const CACHE_NAME = 'comptaorion-v1';
-const PRECACHE_URLS = ['/'];
+// ComptaOrion — service worker PWA (cache 'comptaorion-v2-20261227').
+// Vérification forcée des mises à jour (27 déc. 2026) :
+// - HTML (navigations), CSS, JS et manifest : network-first, repli cache
+//   uniquement si le réseau échoue. HTML/manifest/sw.js sont demandés en
+//   'no-store' pour contourner aussi le cache HTTP ; les JS/CSS hashés de
+//   /assets/ gardent leur cache HTTP immutable (leur nom change à chaque
+//   contenu), mais le cache du service worker n'est jamais servi avant le
+//   réseau.
+// - Images/icônes même origine : cache-first.
+// - /api, /uploads, /lite et autres origines : réseau uniquement, jamais
+//   en cache (auth, démo fixe et portail commercial passent par /api).
+// - À l'activation : suppression de tous les anciens caches, puis
+//   clients.claim() ; skipWaiting dès l'installation.
+const CACHE_NAME = 'comptaorion-v2-20261227';
+const PRECACHE_URLS = ['/', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting()),
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(
+          PRECACHE_URLS.map((url) => cache.add(new Request(url, { cache: 'no-store' }))),
+        ),
+      )
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -24,36 +36,79 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+function isNetworkOnly(url) {
+  return (
+    url.origin !== self.location.origin ||
+    url.pathname === '/api' ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/uploads' ||
+    url.pathname.startsWith('/uploads/') ||
+    url.pathname === '/lite' ||
+    url.pathname.startsWith('/lite/')
+  );
+}
+
+function isNetworkFirst(request, url) {
+  if (request.mode === 'navigate') return true;
+  if (['document', 'script', 'style', 'manifest', 'worker'].includes(request.destination)) return true;
+  return /\.(?:html|js|mjs|css|webmanifest)$/.test(url.pathname);
+}
+
+function isCacheable(response) {
+  if (!response || !response.ok) return false;
+  const cacheControl = response.headers.get('Cache-Control') || '';
+  return !/no-store/i.test(cacheControl);
+}
+
+function putInCache(request, response) {
+  if (!isCacheable(response)) return;
+  const copy = response.clone();
+  caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  if (request.headers.has('range')) return;
   const url = new URL(request.url);
-  // API, téléversements et application Lite : réseau uniquement, jamais de cache.
-  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/uploads') || url.pathname.startsWith('/lite')) return;
-  // Autres origines : réseau uniquement.
-  if (url.origin !== self.location.origin) return;
-  if (request.mode === 'navigate') {
-    // Navigations : network-first, repli cache.
+  // API, téléversements, Lite et autres origines : réseau uniquement.
+  if (isNetworkOnly(url)) return;
+
+  if (isNetworkFirst(request, url)) {
+    // HTML/manifest/sw.js et tout fichier non hashé : 'no-store' pour ne
+    // jamais resservir une version périmée depuis le cache HTTP. Les
+    // assets Vite hashés (/assets/*) sont immutables : fetch normal, le
+    // cache HTTP peut répondre, le cache SW reste un simple repli.
+    const bypassHttpCache = !url.pathname.startsWith('/assets/');
     event.respondWith(
-      fetch(request)
+      fetch(request, bypassHttpCache ? { cache: 'no-store' } : undefined)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          putInCache(request, response);
           return response;
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match('/'))),
+        .catch(async () => {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            const shell = await caches.match('/');
+            if (shell) return shell;
+          }
+          throw new Error('Réseau indisponible et aucun cache pour ' + url.pathname);
+        }),
     );
     return;
   }
-  // Statics même origine : cache-first.
+
+  // Autres statics même origine (images, icônes) : cache-first.
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
+        putInCache(request, response);
         return response;
       });
     }),
