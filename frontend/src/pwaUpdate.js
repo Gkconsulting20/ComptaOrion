@@ -25,6 +25,8 @@
 //   bandeau recharge immédiatement, au choix de l'utilisateur. Aucune
 //   saisie n'est perdue sans son clic.
 
+import { hardReload } from './chunkRecovery.js';
+
 export const RELOAD_GUARD_MS = 15000;
 export const RECHECK_MS = 15000;
 export const UPDATE_INTERVAL_MS = 60 * 60 * 1000;
@@ -163,7 +165,9 @@ export function registerPwaUpdates(env = {}) {
     if (reloadDone) return;
     reloadDone = true;
     try { storage?.setItem(STORAGE_KEY, String(now())); } catch { /* stockage indisponible */ }
-    win.location.reload();
+    // Rechargement dur : un simple reload peut ramener l'ancienne page
+    // gardée par l'ancien service worker (application installée).
+    if (env.hardReload) env.hardReload(win); else hardReload(win);
   };
 
   const notifyPending = () => {

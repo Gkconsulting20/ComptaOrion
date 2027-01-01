@@ -8,6 +8,7 @@ import PeriodFilter, { getPeriodeDates } from '../components/PeriodFilter';
 import ReportPageHeader from '../components/ReportPageHeader';
 import api from '../api';
 import { entrepriseHeaderHtml, logoUrlSure } from '../utils/printHeader';
+import { exerciceEntreprise } from '../utils/exercice.js';
 
 const CLASSES_SYSCOHADA = {
   '1': { nom: 'Comptes de ressources durables', type: 'Bilan', color: '#e3f2fd' },
@@ -380,8 +381,12 @@ function PlanComptableTab({ data, loadAllData, openModal, api }) {
   );
 }
 
-function ClotureExerciceTab({ api }) {
-  const [annee, setAnnee] = useState(new Date().getFullYear());
+function ClotureExerciceTab({ api, entrepriseInfo }) {
+  const [annee, setAnnee] = useState(() => exerciceEntreprise(entrepriseInfo)?.annee || new Date().getFullYear());
+  useEffect(() => {
+    const exercice = exerciceEntreprise(entrepriseInfo);
+    if (exercice) setAnnee((current) => (current === new Date().getFullYear() ? exercice.annee : current));
+  }, [entrepriseInfo]);
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
@@ -836,6 +841,16 @@ export function ModuleComptabilite() {
   useEffect(() => {
     loadAllData();
   }, []);
+
+  // Période par défaut = exercice de l'entreprise dès qu'il est connu,
+  // tant que l'utilisateur n'a pas choisi d'autres dates.
+  const [periodeTouchee, setPeriodeTouchee] = useState(false);
+  useEffect(() => {
+    const exercice = exerciceEntreprise(entrepriseInfo);
+    if (exercice && !periodeTouchee) {
+      setPeriode({ dateDebut: exercice.dateDebut, dateFin: exercice.dateFin });
+    }
+  }, [entrepriseInfo, periodeTouchee]);
 
 
   const loadAllData = async () => {
@@ -1345,8 +1360,8 @@ export function ModuleComptabilite() {
             <PeriodFilter
               dateDebut={periode.dateDebut}
               dateFin={periode.dateFin}
-              onDateDebutChange={(val) => setPeriode((current) => ({ ...current, dateDebut: val }))}
-              onDateFinChange={(val) => setPeriode((current) => ({ ...current, dateFin: val }))}
+              onDateDebutChange={(val) => { setPeriodeTouchee(true); setPeriode((current) => ({ ...current, dateDebut: val })); }}
+              onDateFinChange={(val) => { setPeriodeTouchee(true); setPeriode((current) => ({ ...current, dateFin: val })); }}
               onApply={loadGrandLivre}
               compactSelector={true}
               ariaLabel="Période du grand livre"
@@ -1467,8 +1482,8 @@ export function ModuleComptabilite() {
             <PeriodFilter
               dateDebut={periode.dateDebut}
               dateFin={periode.dateFin}
-              onDateDebutChange={(val) => setPeriode((current) => ({ ...current, dateDebut: val }))}
-              onDateFinChange={(val) => setPeriode((current) => ({ ...current, dateFin: val }))}
+              onDateDebutChange={(val) => { setPeriodeTouchee(true); setPeriode((current) => ({ ...current, dateDebut: val })); }}
+              onDateFinChange={(val) => { setPeriodeTouchee(true); setPeriode((current) => ({ ...current, dateFin: val })); }}
               onApply={loadBalance}
               compactSelector={true}
               ariaLabel="Période de la balance"
@@ -1558,8 +1573,8 @@ export function ModuleComptabilite() {
             <PeriodFilter
               dateDebut={periode.dateDebut}
               dateFin={periode.dateFin}
-              onDateDebutChange={(val) => setPeriode((current) => ({ ...current, dateDebut: val }))}
-              onDateFinChange={(val) => setPeriode((current) => ({ ...current, dateFin: val }))}
+              onDateDebutChange={(val) => { setPeriodeTouchee(true); setPeriode((current) => ({ ...current, dateDebut: val })); }}
+              onDateFinChange={(val) => { setPeriodeTouchee(true); setPeriode((current) => ({ ...current, dateFin: val })); }}
               compactSelector={true}
               ariaLabel="Période des rapports financiers"
             />
@@ -1813,7 +1828,7 @@ export function ModuleComptabilite() {
           )}
 
           {parametresSubTab === 'cloture' && (
-            <ClotureExerciceTab api={api} />
+            <ClotureExerciceTab api={api} entrepriseInfo={entrepriseInfo} />
           )}
 
           {parametresSubTab === 'numerotation' && (

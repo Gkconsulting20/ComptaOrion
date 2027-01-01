@@ -5,7 +5,7 @@ import OrionIcon from './components/OrionIcon';
 import OrionLogo from './components/OrionLogo';
 import guideUrl from '../../docs/Guide-demarrage-ComptaOrion.html?url';
 import { roleCanAccessModule } from '@shared/access-policy.js';
-import { loadWithChunkRecovery, recoverFromChunkError } from './chunkRecovery.js';
+import { loadWithChunkRecovery, recoverFromChunkError, hardReload } from './chunkRecovery.js';
 
 // Fichier de module périmé après un déploiement : rechargement automatique
 // unique au lieu d'un écran blanc (1er janv. 2027, voir chunkRecovery.js).
@@ -82,7 +82,7 @@ class ModuleErrorBoundary extends React.Component {
         </p>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => hardReload()}
           style={{
             padding: '10px 18px', backgroundColor: '#1d4ed8', color: '#fff',
             border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold',

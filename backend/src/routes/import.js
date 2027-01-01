@@ -5,9 +5,10 @@ import {
   importBatches, importRecords, importMappingTemplates,
   clients, fournisseurs, comptesComptables, produits, journaux, ecritures,
   lignesEcritures, mouvementsStock, valorisationsStock, stockParEntrepot,
-  entrepots, factures, facturesAchat, factureItems, factureAchatItems
+  entrepots, factures, facturesAchat, factureItems, factureAchatItems, employes,
+  congesEmployes, parametresPaie
 } from '../schema.js';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { formatClientNumberFromId } from '../services/clientIdentity.js';
 import { formatSupplierNumberFromId } from '../services/supplierIdentity.js';
@@ -15,6 +16,9 @@ import { parseCSV, parseExcel, parseIIF, parseLocalizedNumber } from '../service
 import { getPlanCapabilities } from '../services/planEntitlements.js';
 import { MIGRATION_ENTITY_TYPES, isMigrationEntity, prepareMigration } from '../services/sageMigration.js';
 import { ajusterStockEntrepot } from '../services/stockMovement.js';
+import { creerComptesTresorerieOuverture } from '../services/tresorerieOuverture.js';
+import { EMPLOYES_IMPORT_COLUMNS, validerLigneEmploye, CONGES_REPRISE_MOTIF } from '../services/employesImport.js';
+import { leaveBalance } from '../services/paieService.js';
 
 const router = express.Router();
 
@@ -34,6 +38,7 @@ const ENTITY_TYPES = [
   { id: 'fournisseurs', name: 'Fournisseurs', champsRequis: ['raisonSociale'], champsOptionnels: ['codeAuxiliaire', 'email', 'telephone', 'adresse', 'ville', 'pays'] },
   { id: 'plan_comptable', name: 'Plan Comptable', champsRequis: ['numeroCompte', 'libelle'], champsOptionnels: ['typeCompte', 'classe'] },
   { id: 'produits', name: 'Produits/Services', champsRequis: ['nom'], champsOptionnels: ['description', 'prixVente', 'prixAchat', 'coutMoyen', 'reference', 'uniteMesure', 'poidsParUnite', 'unitePoids'] },
+  { id: 'employes', name: 'Employés / Paie', champsRequis: ['matricule', 'nom', 'salaireBase'], champsOptionnels: EMPLOYES_IMPORT_COLUMNS.filter((c) => !['matricule', 'nom', 'salaireBase'].includes(c)) },
   ...MIGRATION_ENTITY_TYPES
 ];
 const AUDIT_TABLE_BY_ENTITY = {
@@ -45,6 +50,7 @@ const AUDIT_TABLE_BY_ENTITY = {
   balance_ouverture: 'ecritures',
   stock_initial: 'mouvements_stock',
   factures_ouvertes: 'factures',
+  employes: 'employes',
 };
 
 function inferAccountType(accountNumber, accountClass) {
@@ -388,6 +394,10 @@ router.post('/batches/:id/validate', async (req, res) => {
       const rows = await db.select({ numero: comptesComptables.numero }).from(comptesComptables)
         .where(eq(comptesComptables.entrepriseId, req.entrepriseId));
       existingImportKeys = new Set(rows.map((row) => String(row.numero).trim()));
+    } else if (batch.typeEntite === 'employes') {
+      const rows = await db.select({ matricule: employes.matricule }).from(employes)
+        .where(eq(employes.entrepriseId, req.entrepriseId));
+      existingImportKeys = new Set(rows.map((row) => String(row.matricule || '').trim()).filter(Boolean));
     } else if (batch.typeEntite === 'clients' || batch.typeEntite === 'fournisseurs') {
       const table = batch.typeEntite === 'clients' ? clients : fournisseurs;
       const rows = await db.select({ codeAuxiliaire: table.codeAuxiliaire }).from(table)
@@ -439,6 +449,20 @@ router.post('/batches/:id/validate', async (req, res) => {
           if (existingImportKeys.has(code)) erreursValidation.push({ champ: 'codeAuxiliaire', message: `Le code tiers « ${code} » existe déjà dans cette entreprise` });
           if (seenImportKeys.has(code)) erreursValidation.push({ champ: 'codeAuxiliaire', message: `Le code tiers « ${code} » est en double dans le fichier` });
           seenImportKeys.add(code);
+        }
+      }
+
+      if (batch.typeEntite === 'employes') {
+        const { erreurs } = validerLigneEmploye(donneesTransformees);
+        // matricule/nom/salaireBase requis déjà signalés ci-dessus.
+        for (const e of erreurs) {
+          if (!erreursValidation.some((x) => x.champ === e.champ)) erreursValidation.push(e);
+        }
+        const matricule = String(donneesTransformees.matricule || '').trim();
+        if (matricule) {
+          if (existingImportKeys.has(matricule)) erreursValidation.push({ champ: 'matricule', message: `Le matricule « ${matricule} » existe déjà dans cette entreprise` });
+          if (seenImportKeys.has(matricule)) erreursValidation.push({ champ: 'matricule', message: `Le matricule « ${matricule} » est en double dans le fichier` });
+          seenImportKeys.add(matricule);
         }
       }
 
@@ -547,6 +571,7 @@ router.post('/batches/:id/commit', async (req, res) => {
               groups.get(key).push(item);
             }
             let groupIndex = 0;
+            const lignesOuvertureTresorerie = [];
             for (const items of groups.values()) {
               groupIndex += 1;
               const first = items[0].normalized;
@@ -567,9 +592,21 @@ router.post('/batches/:id/commit', async (req, res) => {
                   debit: n.debit.toFixed(2), credit: n.credit.toFixed(2),
                   libelle: [n.libelle, n.tiersNom || n.tiersCode].filter(Boolean).join(' — '),
                 });
+                if (batch.typeEntite === 'balance_ouverture') {
+                  lignesOuvertureTresorerie.push({
+                    compteComptableId, numero: n.compte.numero, nom: n.compte.nom,
+                    debit: n.debit, credit: n.credit,
+                  });
+                }
                 await tx.update(importRecords).set({ entiteCreeeId: entry.id, entiteCreeeType: 'ecritures', statut: 'importe' }).where(eq(importRecords.id, item.record.id));
               }
               createdCount += 1; createdIds.push(entry.id);
+            }
+            if (batch.typeEntite === 'balance_ouverture') {
+              // Banque/caisse/mobile money de la balance créés
+              // automatiquement, rattachés, solde d'ouverture repris,
+              // sans doublon (Cap, 1er janv. 2027).
+              await creerComptesTresorerieOuverture(tx, req.entrepriseId, lignesOuvertureTresorerie);
             }
           } else if (batch.typeEntite === 'stock_initial') {
             for (const item of prepared.rows) {
@@ -798,6 +835,54 @@ router.post('/batches/:id/commit', async (req, res) => {
               }).returning();
               break;
               }
+
+            case 'employes': {
+              const { erreurs, employe, reprise } = validerLigneEmploye(donnees);
+              if (erreurs.length) throw new Error(erreurs.map((e) => e.message).join(' ; '));
+              const [existant] = await tx.select({ id: employes.id }).from(employes)
+                .where(and(eq(employes.entrepriseId, req.entrepriseId), eq(employes.matricule, employe.matricule)))
+                .limit(1);
+              if (existant) throw new Error(`Le matricule « ${employe.matricule} » existe déjà dans cette entreprise`);
+              // Colonnes de reprise ajoutées sans migration manuelle.
+              await tx.execute(sql`ALTER TABLE employes ADD COLUMN IF NOT EXISTS reprise_cumuls jsonb`);
+              await tx.execute(sql`ALTER TABLE employes ADD COLUMN IF NOT EXISTS reprise_date date`);
+              [created] = await tx.insert(employes).values({
+                entrepriseId: req.entrepriseId,
+                ...employe,
+              }).returning();
+              // Solde de congés repris : ligne de congés déjà pris
+              // (motif reprise, exclue de l'allocation du mois) pour
+              // que le solde reparte juste sans ressaisie.
+              let pris = reprise?.congesPrisJours;
+              if (reprise?.congesSoldeJours != null && employe.dateEmbauche) {
+                const { acquis } = leaveBalance(
+                  { dateEmbauche: employe.dateEmbauche }, 0,
+                  reprise.dateArreteReprise, {},
+                );
+                pris = Math.max(0, Math.round((acquis - reprise.congesSoldeJours) * 10) / 10);
+              }
+              if (pris > 0) {
+                await tx.insert(congesEmployes).values({
+                  entrepriseId: req.entrepriseId,
+                  employeId: created.id,
+                  dateDebut: reprise.dateArreteReprise,
+                  dateFin: reprise.dateArreteReprise,
+                  jours: String(pris),
+                  motif: CONGES_REPRISE_MOTIF,
+                });
+              }
+              // Employeur : son n° CNSS vit dans les paramètres paie.
+              if (reprise?.employeurNumeroCnss) {
+                await tx.insert(parametresPaie).values({
+                  entrepriseId: req.entrepriseId, parametres: {},
+                  numeroCnss: reprise.employeurNumeroCnss,
+                }).onConflictDoUpdate({
+                  target: parametresPaie.entrepriseId,
+                  set: { numeroCnss: reprise.employeurNumeroCnss, updatedAt: new Date() },
+                });
+              }
+              break;
+            }
 
             default:
               throw new Error(`Type d'entité non supporté: ${batch.typeEntite}`);

@@ -35,6 +35,40 @@ export function isChunkLoadError(error) {
   return CHUNK_ERROR_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+// Rechargement DUR (1er janv. 2027, module Comptabilité/Dépenses bloqués
+// dans l'application installée de Cap) : un simple location.reload()
+// peut ramener la même ancienne page gardée par l'ancien service worker,
+// en boucle. On désenregistre les service workers et on purge les
+// caches avant de recharger : le navigateur repart du serveur, nouvel
+// index et nouveaux fichiers de modules. Le service worker se
+// réenregistre au chargement suivant.
+export function hardReload(win) {
+  const w = win ?? (typeof window !== 'undefined' ? window : undefined);
+  if (!w) return Promise.resolve(false);
+  const tasks = [];
+  try {
+    const sw = w.navigator?.serviceWorker;
+    if (sw?.getRegistrations) {
+      tasks.push(sw.getRegistrations().then((regs) =>
+        Promise.all(regs.map((r) => r.unregister()))));
+    }
+  } catch { /* service worker indisponible */ }
+  try {
+    if (w.caches?.keys) {
+      tasks.push(w.caches.keys().then((keys) =>
+        Promise.all(keys.map((k) => w.caches.delete(k)))));
+    }
+  } catch { /* caches indisponibles */ }
+  if (!tasks.length) {
+    w.location.reload();
+    return Promise.resolve(true);
+  }
+  return Promise.allSettled(tasks).then(() => {
+    w.location.reload();
+    return true;
+  });
+}
+
 export function decideChunkReload({ lastReloadAt, now }) {
   if (lastReloadAt && now - lastReloadAt < CHUNK_RELOAD_GUARD_MS) return 'skip-loop-guard';
   return 'reload';
@@ -53,7 +87,9 @@ export function recoverFromChunkError(error, env = {}) {
   try { lastReloadAt = Number(storage?.getItem(STORAGE_KEY)) || 0; } catch { /* stockage indisponible */ }
   if (decideChunkReload({ lastReloadAt, now: now() }) !== 'reload') return false;
   try { storage?.setItem(STORAGE_KEY, String(now())); } catch { /* idem */ }
-  win.location.reload();
+  // Rechargement dur : purger l'ancien service worker/cache, sinon la
+  // même ancienne page revient et le module reste bloqué.
+  if (env.hardReload) env.hardReload(win); else hardReload(win);
   return true;
 }
 

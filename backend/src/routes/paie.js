@@ -17,7 +17,7 @@ import {
   seniorityRate, seniorityYears, summarizePayslips,
 } from '../services/paieService.js';
 import {
-  cancelPeriod, employerHeader, generatePeriodBulletins, getPaieSettings,
+  cancelPeriod, employerHeader, ensureRepriseColumns, generatePeriodBulletins, getPaieSettings,
   payPeriod, recalculateBulletin, validatePeriod,
 } from '../services/paiePeriodService.js';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
@@ -115,6 +115,7 @@ function fail(res, error, fallback) {
 // trésorerie + en-tête employeur, en une réponse.
 router.get('/bootstrap', async (req, res) => {
   try {
+    await ensureRepriseColumns(db);
     const [settings, employees, periods, bankAccounts, employer, conges, depensesApprouvees] = await Promise.all([
       getPaieSettings(db, req.entrepriseId),
       db.select().from(employes)
@@ -235,6 +236,7 @@ router.post('/calculer', async (req, res) => {
 
 router.get('/employes', async (req, res) => {
   try {
+    await ensureRepriseColumns(db);
     const employees = await db.select().from(employes)
       .where(eq(employes.entrepriseId, req.entrepriseId))
       .orderBy(employes.nom, employes.prenom);

@@ -1115,6 +1115,12 @@ export const employes = pgTable('employes', {
   personnesACharge: integer('personnes_a_charge').default(0),
   modePaiement: varchar('mode_paiement', { length: 50 }).default('virement'),
   rubriquesRecurrentes: jsonb('rubriques_recurrentes').default([]),
+  // Reprise d'un dossier paie existant (import 1er janv. 2027) :
+  // cumuls de l'année en cours à la date d'arrêté, repris par le
+  // calcul IRPP cumulatif ; le solde de congés repris passe par
+  // conges_employes (motif REPRISE_IMPORT).
+  repriseCumuls: jsonb('reprise_cumuls'),
+  repriseDate: date('reprise_date'),
   documentsCNI: text('documents_cni'),
   documentsContrat: text('documents_contrat'),
   documentsCV: text('documents_cv'),

@@ -16,6 +16,7 @@ import { getCashDiscountPreview } from '../utils/cashDiscount';
 import { readApiList } from '../utils/apiList';
 import { buildTaxPresets } from '../utils/tauxTva';
 import { AvoirMotifField, formatAvoirMotif } from '../components/AvoirMotifField';
+import { defautsTiers, exempleTelephone, optionsPays, PAYS_DEFAUT } from '../utils/pays';
 
 export function ClientsModule() {
   const [activeTab, setActiveTab] = useState('devis');
@@ -2023,6 +2024,7 @@ function PaiementsTab() {
   const [depositData, setDepositData] = useState({ compteBancaireId: '', dateEncaissement: new Date().toISOString().slice(0, 10) });
   const [selectedFacture, setSelectedFacture] = useState(null);
   const [selectedClientId, setSelectedClientId] = useState('');
+  const [entreprise, setEntreprise] = useState(null);
   const [paymentData, setPaymentData] = useState({
     factureId: '',
     montant: 0,
@@ -2046,10 +2048,12 @@ function PaiementsTab() {
 
   const loadData = async () => {
     try {
-      const [facturesRes, clientsRes] = await Promise.all([
+      const [facturesRes, clientsRes, paramsRes] = await Promise.all([
         api.get('/factures'),
-        api.get('/clients')
+        api.get('/clients'),
+        api.get('/parametres/entreprise').catch(() => null)
       ]);
+      setEntreprise(paramsRes?.data || null);
       setFacturesList(facturesRes.data || []);
       setClients(clientsRes.data || []);
       setPaiementsList([]);
@@ -2340,7 +2344,7 @@ function PaiementsTab() {
                   label="Numéro de Téléphone"
                   value={paymentData.numeroTelephone}
                   onChange={(e) => setPaymentData({ ...paymentData, numeroTelephone: e.target.value })}
-                  placeholder="+225 XX XX XX XX XX"
+                  placeholder={exempleTelephone(entreprise?.pays)}
                 />
               </>
             )}
@@ -2682,6 +2686,7 @@ function ParametresTab() {
   const [taxes, setTaxes] = useState([]);
   const [codesComptables, setCodesComptables] = useState([]);
   const [tauxTvaEntreprise, setTauxTvaEntreprise] = useState(null);
+  const [entreprise, setEntreprise] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [modalType, setModalType] = useState('');
@@ -2696,7 +2701,7 @@ function ParametresTab() {
     categorieClient: 'standard',
     adresse: '',
     ville: '',
-    pays: 'Sénégal',
+    pays: PAYS_DEFAUT,
     delaiPaiement: 30,
     escomptePourcentage: 0,
     delaiEscompte: 0,
@@ -2732,6 +2737,7 @@ function ParametresTab() {
       // La liste reste modifiable ensuite (ajout / édition de taxes).
       setTaxes(buildTaxPresets(paramsRes?.data?.tauxTva));
       setTauxTvaEntreprise(paramsRes?.data?.tauxTva);
+      setEntreprise(paramsRes?.data || null);
       setCodesComptables(readApiList(accountsRes)
         .filter((compte) => compte.actif !== false && /^(41|443|445)/.test(String(compte.numero || '')))
         .map((compte) => ({ id: compte.id, code: compte.numero, libelle: compte.nom, type: compte.type })));
@@ -2750,8 +2756,8 @@ function ParametresTab() {
       type: 'particulier',
       categorieClient: 'standard',
       adresse: '',
-      ville: '',
-      pays: 'Sénégal',
+      ville: defautsTiers(entreprise).ville,
+      pays: defautsTiers(entreprise).pays,
       delaiPaiement: 30,
       escomptePourcentage: 0,
       delaiEscompte: 0,
@@ -3089,7 +3095,7 @@ function ParametresTab() {
                 label="Téléphone"
                 value={clientData.telephone}
                 onChange={(e) => setClientData({ ...clientData, telephone: e.target.value })}
-                placeholder="+221 77 123 45 67"
+                placeholder={exempleTelephone(clientData.pays || entreprise?.pays)}
               />
               <FormField
                 label="Type"
@@ -3129,13 +3135,14 @@ function ParametresTab() {
                 label="Ville"
                 value={clientData.ville}
                 onChange={(e) => setClientData({ ...clientData, ville: e.target.value })}
-                placeholder="Dakar"
+                placeholder={defautsTiers(entreprise).ville || 'Ville'}
               />
               <FormField
                 label="Pays"
-                value={clientData.pays}
+                type="select"
+                value={clientData.pays || defautsTiers(entreprise).pays}
                 onChange={(e) => setClientData({ ...clientData, pays: e.target.value })}
-                placeholder="Sénégal"
+                options={optionsPays(clientData.pays)}
               />
             </div>
           </div>

@@ -29,9 +29,12 @@ export function DepensesModule() {
     methodePaiement: 'especes',
   });
   
+  // getPeriodeDates renvoie { dateDebut, dateFin } en chaînes ISO —
+  // l'ancien accès .debut/.fin (undefined) plantait le module entier
+  // dès l'ouverture (barrière d'erreur, web et application installée).
   const fiscalDates = getPeriodeDates('fiscal_courant');
-  const [dateDebut, setDateDebut] = useState(fiscalDates.debut.toISOString().split('T')[0]);
-  const [dateFin, setDateFin] = useState(fiscalDates.fin.toISOString().split('T')[0]);
+  const [dateDebut, setDateDebut] = useState(fiscalDates.dateDebut);
+  const [dateFin, setDateFin] = useState(fiscalDates.dateFin);
   const [formData, setFormData] = useState({
     categorieId: '',
     projetId: '',

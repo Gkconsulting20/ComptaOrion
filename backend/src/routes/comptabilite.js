@@ -346,8 +346,8 @@ router.get('/rapports/bilan', async (req, res) => {
         AND le.entreprise_id = ${eId}
         AND cc.entreprise_id = ${eId}
         AND (cc.numero LIKE '6%' OR cc.numero LIKE '7%')
-        ${dateDebut ? sql`AND e.date_ecriture >= ${dateDebut}` : sql``}
         ${dateFin ? sql`AND e.date_ecriture <= ${dateFin}` : sql``}
+        ${opening ? sql`AND (e.id = ${opening.ecritureOuvertureId} OR e.date_ecriture > ${toDateOnly(opening.dateEcriture)})` : sql``}
       GROUP BY le.compte_comptable_id
     `);
     const soldesResultatPeriodeMap = {};
@@ -358,7 +358,11 @@ router.get('/rapports/bilan', async (req, res) => {
       };
     });
     
-    // Calculer le résultat net (Produits classe 7 - Charges classe 6)
+    // Calculer le résultat net porté au bilan (Produits classe 7 -
+    // Charges classe 6) sur la MÊME base que les soldes ci-dessus,
+    // jamais limité à dateDebut : sinon un bilan hors période de
+    // l'exercice (ex. 2027 pour un exercice 2026 non clôturé) sort
+    // déséquilibré. Voir calculerBilan dans bilanService.js.
     let totalCharges = 0;
     let totalProduits = 0;
     allComptes.forEach(compte => {

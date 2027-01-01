@@ -22,6 +22,7 @@ import { readApiList } from '../utils/apiList';
 import { buildTaxPresets } from '../utils/tauxTva';
 import SupplierInvoiceOcr from './SupplierInvoiceOcr';
 import { AvoirMotifField, formatAvoirMotif } from '../components/AvoirMotifField';
+import { defautsTiers, exempleTelephone, optionsPays } from '../utils/pays';
 
 function FacturationTab({ fournisseurs }) {
   const [subTab, setSubTab] = useState('stock');
@@ -1570,6 +1571,7 @@ export function GestionFournisseurs() {
         // usuels. La liste reste modifiable ensuite (ajout / édition).
         taxes: buildTaxPresets(paramsRes?.data?.tauxTva),
         tauxTvaEntreprise: paramsRes?.data?.tauxTva,
+        entreprise: paramsRes?.data || null,
         codesComptables: readApiList(comptesRes)
           .filter((compte) => compte.actif !== false && /^(40|443|445)/.test(String(compte.numero || '')))
           .map((compte) => ({ id: compte.id, code: compte.numero, libelle: compte.nom, type: compte.type }))
@@ -1670,7 +1672,8 @@ export function GestionFournisseurs() {
         delaiEscompte: Number(item.delaiEscompte || 0),
         modesPaiementPreferes: item.modesPaiementPreferes || [],
       } : {
-        nom: '', email: '', telephone: '', adresse: '', ville: '', pays: 'Côte d\'Ivoire',
+        nom: '', email: '', telephone: '', adresse: '',
+        ville: defautsTiers(data.entreprise).ville, pays: defautsTiers(data.entreprise).pays,
         delaiPaiement: 30, escomptePourcentage: 0, delaiEscompte: 0, modesPaiementPreferes: [], evaluation: 5
       });
     } else if (type === 'commande') {
@@ -2535,12 +2538,15 @@ export function GestionFournisseurs() {
                 <FormField label="Email" name="email" type="email" value={form.email}
                   onChange={(e) => setForm({...form, email: e.target.value})} />
                 <FormField label="Téléphone" name="telephone" value={form.telephone}
+                  placeholder={exempleTelephone(form.pays || data.entreprise?.pays)}
                   onChange={(e) => setForm({...form, telephone: e.target.value})} />
                 <FormField label="Adresse" name="adresse" value={form.adresse}
                   onChange={(e) => setForm({...form, adresse: e.target.value})} />
                 <FormField label="Ville" name="ville" value={form.ville}
+                  placeholder={defautsTiers(data.entreprise).ville || 'Ville'}
                   onChange={(e) => setForm({...form, ville: e.target.value})} />
-                <FormField label="Pays" name="pays" value={form.pays}
+                <FormField label="Pays" name="pays" type="select" value={form.pays || defautsTiers(data.entreprise).pays}
+                  options={optionsPays(form.pays)}
                   onChange={(e) => setForm({...form, pays: e.target.value})} />
                 <FormField label="Échéance de paiement" name="delaiPaiement" type="select" value={form.delaiPaiement ?? 30}
                   onChange={(e) => setForm({...form, delaiPaiement: Number(e.target.value)})}

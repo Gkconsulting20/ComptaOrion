@@ -5,6 +5,7 @@ import { transactionsTresorerie, comptesBancaires, factures, facturesAchat, comp
 import { eq, and, like, inArray, or, ne, notInArray, between, sql, desc } from 'drizzle-orm';
 import { logAudit, extractAuditInfo } from '../utils/auditLogger.js';
 import { synchroniserTransactionDepuisEcriture } from '../services/treasuryJournalSync.js';
+import { rattraperComptesTresorerie } from '../services/tresorerieOuverture.js';
 import {
   chargerPrevisionTresorerie,
   projectionParSemaine,
@@ -24,6 +25,13 @@ const router = Router();
 // GET solde caisse + banque avec solde initial
 router.get('/comptes', async (req, res) => {
   try {
+    // Rattrapage (Cap, 1er janv. 2027) : balance déjà importée sans
+    // comptes de trésorerie → création au premier accès, soldes repris,
+    // sans réimport. Idempotent, ne touche pas l'existant. En lecture
+    // seule (démo), l'échec éventuel ne bloque pas l'affichage.
+    if (req.entrepriseMeta?.isDemo !== true) {
+      try { await rattraperComptesTresorerie(db, req.entrepriseId); } catch { /* ne bloque pas l'affichage */ }
+    }
     const comptes = await db.select().from(comptesBancaires)
       .where(eq(comptesBancaires.entrepriseId, req.entrepriseId));
     

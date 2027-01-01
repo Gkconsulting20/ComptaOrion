@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import guideUrl from '../../../docs/Guide-demarrage-ComptaOrion.html?url';
 import { NumberInput } from '../components/NumberInput';
 import { resolveTauxTvaInscription } from '../utils/tauxTva';
-import { PAYS_OHADA, AUTRES_PAYS, PAYS_DEFAUT } from '../utils/pays';
+import { PAYS_OHADA, AUTRES_PAYS, PAYS_DEFAUT, exempleTelephone } from '../utils/pays';
 import { VerificationEmail } from './VerificationEmail';
 
 export function Inscription() {
@@ -488,7 +488,7 @@ export function Inscription() {
                     fontSize: '15px',
                     boxSizing: 'border-box'
                   }}
-                  placeholder="+228 XX XX XX XX"
+                  placeholder={exempleTelephone(formData.pays)}
                 />
               </div>
 

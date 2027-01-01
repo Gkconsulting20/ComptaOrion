@@ -27,6 +27,15 @@ export const PAIE_ACCOUNT_ROLES = [
   { key: 'advanceRecovery', roleKey: 'personnel_advance_recovery', numero: '422', label: 'Avances et acomptes au personnel (422)' },
 ];
 
+let repriseColumnsReady = false;
+/** Colonnes de reprise du dossier paie, ajoutées sans migration manuelle. */
+export async function ensureRepriseColumns(executor) {
+  if (repriseColumnsReady) return;
+  await executor.execute(sql`ALTER TABLE employes ADD COLUMN IF NOT EXISTS reprise_cumuls jsonb`);
+  await executor.execute(sql`ALTER TABLE employes ADD COLUMN IF NOT EXISTS reprise_date date`);
+  repriseColumnsReady = true;
+}
+
 export function lastDayOfMonth(annee, mois) {
   return new Date(Date.UTC(annee, mois, 0)).toISOString().slice(0, 10);
 }
@@ -95,6 +104,31 @@ export async function priorYearToDate(executor, entrepriseId, annee, mois) {
     current.net += Number(row.netAPayer) || 0;
     byEmployee.set(row.employeId, current);
   }
+  // Cumuls repris à l'import du dossier paie (1er janv. 2027) : ajoutés
+  // aux bulletins de l'année quand la date d'arrêté est dans la même
+  // année et avant la période calculée, pour que l'IRPP cumulatif
+  // reparte juste sans ressaisie des mois déjà payés ailleurs.
+  try {
+    await ensureRepriseColumns(executor);
+    const reprises = await executor.select({
+      id: employes.id, repriseCumuls: employes.repriseCumuls, repriseDate: employes.repriseDate,
+    }).from(employes).where(eq(employes.entrepriseId, Number(entrepriseId)));
+    for (const r of reprises) {
+      const cumuls = r.repriseCumuls;
+      const arrete = String(r.repriseDate || '');
+      if (!cumuls || Number(arrete.slice(0, 4)) !== annee) continue;
+      if (Number(arrete.slice(5, 7)) >= mois) continue;
+      const current = byEmployee.get(r.id) || {
+        months: 0, netBeforeAllowance: 0, irppWithheld: 0, brut: 0, net: 0,
+      };
+      current.months += Number(cumuls.months) || 0;
+      current.netBeforeAllowance += Number(cumuls.netBeforeAllowance) || 0;
+      current.irppWithheld += Number(cumuls.irppWithheld) || 0;
+      current.brut += Number(cumuls.brut) || 0;
+      current.net += Number(cumuls.net) || 0;
+      byEmployee.set(r.id, current);
+    }
+  } catch { /* colonnes absentes sur une base ancienne : cumuls ignorés */ }
   return byEmployee;
 }
 
@@ -125,7 +159,12 @@ export async function employeeLeaveContext(tx, entrepriseId, employee, parametre
     .filter((c) => String(c.dateFin) <= periodEnd)
     .reduce((sum, c) => sum + (Number(c.jours) || 0), 0);
   const balance = leaveBalance(employee, takenTotal, periodEnd, parametres);
-  const days = leaveDaysInMonth(conges, annee, mois);
+  // La ligne de reprise (congés déjà pris avant import) compte dans le
+  // solde mais ne déclenche pas l'allocation du mois d'arrêté.
+  const days = leaveDaysInMonth(
+    conges.filter((c) => !String(c.motif || '').startsWith('REPRISE_IMPORT')),
+    annee, mois,
+  );
   let allocation = null;
   if (days > 0) {
     const rows = await tx.select({ brut: bulletinsPaie.brut })

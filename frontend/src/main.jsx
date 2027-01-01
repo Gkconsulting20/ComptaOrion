@@ -2,7 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { registerPwaUpdates } from './pwaUpdate.js';
-import { installChunkRecovery, recoverFromChunkError } from './chunkRecovery.js';
+import { installChunkRecovery, recoverFromChunkError, hardReload } from './chunkRecovery.js';
 
 // PWA : enregistrement du service worker avec vérification forcée des
 // mises à jour (sw.js versionné à chaque build, updateViaCache 'none',
@@ -45,7 +45,7 @@ class AppErrorBoundary extends React.Component {
         </p>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => hardReload()}
           style={{
             padding: '10px 18px', backgroundColor: '#1d4ed8', color: '#fff',
             border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold',
@@ -74,7 +74,7 @@ import('./App.jsx')
       <div role="alert" style={{ padding: '24px', maxWidth: '560px', fontFamily: 'sans-serif' }}>
         <h2>ComptaOrion n’a pas pu démarrer</h2>
         <p>Une nouvelle version vient peut-être d’être déployée. Rechargez la page.</p>
-        <button type="button" onClick={() => window.location.reload()}>
+        <button type="button" onClick={() => hardReload()}>
           Recharger la page
         </button>
       </div>,

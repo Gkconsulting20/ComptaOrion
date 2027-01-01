@@ -271,15 +271,23 @@ export function calculerBilan({ comptes, lignes, opening, dateDebut, dateFin }) 
   const lignesPrises = filterLignesBilan(lignes, opening);
   const soldesMap = soldesParCompte(lignesPrises);
 
-  // Résultat de la période (classe 6 / 7) : il porte sur toutes les
-  // lignes de [dateDebut, dateFin], ouverture comprise ou non. Après
-  // une clôture, les lignes 6/7 d'avant-clôture sont annulées par
-  // celles de la clôture, donc le 129 reporté n'est pas double-compté.
+  // Résultat porté au bilan (classe 6 / 7) : MÊME base que les soldes
+  // du bilan (lignesPrises : ouverture active + lignes postérieures, ou
+  // tout jusqu'à dateFin sans clôture), JAMAIS limité à dateDebut.
+  // Avant le 1er janv. 2027, le résultat ne couvrait que [dateDebut,
+  // dateFin] alors que les soldes étaient cumulés : un bilan demandé
+  // sur 2027 pour un exercice 2026 non clôturé sortait déséquilibré
+  // (démo : actif 4 016 395,41, passif 5 039 845,41). Le compte de
+  // résultat, lui, reste sur la période demandée. Après une clôture,
+  // les lignes 6/7 d'avant-clôture sont exclues par lignesPrises et le
+  // résultat reporté vit dans l'ouverture (120/129) : pas de double
+  // comptage. dateDebut est conservé dans la signature pour les
+  // appelants, sans effet sur l'équilibre du bilan.
+  void dateDebut;
   let totalCharges = 0;
   let totalProduits = 0;
   const comptesById = new Map(comptes.map((c) => [c.id, c]));
-  for (const ligne of lignes) {
-    if (dateDebut && toTime(ligne.dateEcriture) < toTime(dateDebut)) continue;
+  for (const ligne of lignesPrises) {
     if (dateFin && toTime(ligne.dateEcriture) > toTime(dateFin)) continue;
     const compte = comptesById.get(ligne.compteId);
     if (!compte) continue;
