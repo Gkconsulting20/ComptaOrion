@@ -5,10 +5,14 @@ import OrionIcon from './components/OrionIcon';
 import OrionLogo from './components/OrionLogo';
 import guideUrl from '../../docs/Guide-demarrage-ComptaOrion.html?url';
 import { roleCanAccessModule } from '@shared/access-policy.js';
+import { loadWithChunkRecovery, recoverFromChunkError } from './chunkRecovery.js';
 
+// Fichier de module périmé après un déploiement : rechargement automatique
+// unique au lieu d'un écran blanc (1er janv. 2027, voir chunkRecovery.js).
 const loadNamed = (loader, exportName) => lazy(() =>
-  loader().then(module => ({ default: module[exportName] }))
+  loadWithChunkRecovery(loader).then(module => ({ default: module[exportName] }))
 );
+const loadDefault = (loader) => lazy(() => loadWithChunkRecovery(loader));
 
 const ClientsModule = loadNamed(() => import('./modules/ClientsModule'), 'ClientsModule');
 const GestionFournisseurs = loadNamed(() => import('./modules/GestionFournisseurs'), 'GestionFournisseurs');
@@ -20,12 +24,12 @@ const AuthenticationModule = loadNamed(() => import('./modules/AuthenticationMod
 const SaaSAdminModule = loadNamed(() => import('./modules/SaaSAdminModule'), 'SaaSAdminModule');
 const IAAssistantModule = loadNamed(() => import('./modules/IAAssistantModule'), 'IAAssistantModule');
 const ImpotsModule = loadNamed(() => import('./modules/ImpotsModule'), 'ImpotsModule');
-const IntegrationsModule = lazy(() => import('./modules/IntegrationsModule'));
+const IntegrationsModule = loadDefault(() => import('./modules/IntegrationsModule'));
 const Login = loadNamed(() => import('./pages/Login'), 'Login');
 const Inscription = loadNamed(() => import('./pages/Inscription'), 'Inscription');
 const CommercialPortal = loadNamed(() => import('./pages/CommercialPortal'), 'CommercialPortal');
 const ProspectDemo = loadNamed(() => import('./pages/ProspectDemo'), 'ProspectDemo');
-const CommercialOffers = lazy(() => import('./pages/CommercialOffers'));
+const CommercialOffers = loadDefault(() => import('./pages/CommercialOffers'));
 const AccountantInvitationAccept = loadNamed(
   () => import('./pages/AccountantInvitationAccept'),
   'AccountantInvitationAccept'
@@ -45,6 +49,57 @@ function LazyModuleFallback() {
     <div role="status" aria-live="polite" style={{ padding: '24px', color: '#64748b' }}>
       Chargement du module…
     </div>
+  );
+}
+
+// Barrière d'erreur (1er janv. 2027) : un module qui échoue au chargement
+// ou à l'affichage ne doit jamais laisser un écran blanc. Fichier périmé
+// après déploiement = rechargement automatique unique ; sinon message
+// clair, bouton Recharger, et la navigation reste utilisable.
+class ModuleErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error) {
+    recoverFromChunkError(error);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div role="alert" style={{ padding: '24px', maxWidth: '560px' }}>
+        <h2 style={{ marginTop: 0 }}>Ce module n’a pas pu s’afficher</h2>
+        <p style={{ color: '#475569' }}>
+          Une nouvelle version vient peut-être d’être déployée. Rechargez la
+          page pour récupérer la version à jour ; vos données enregistrées
+          ne sont pas perdues.
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          style={{
+            padding: '10px 18px', backgroundColor: '#1d4ed8', color: '#fff',
+            border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold',
+          }}
+        >
+          Recharger la page
+        </button>
+      </div>
+    );
+  }
+}
+
+function GuardedModule({ children }) {
+  return (
+    <ModuleErrorBoundary>
+      <Suspense fallback={<LazyModuleFallback />}>{children}</Suspense>
+    </ModuleErrorBoundary>
   );
 }
 
@@ -288,15 +343,15 @@ export default function App() {
   }
 
   if (showInscription) {
-    return <Suspense fallback={<LazyModuleFallback />}><Inscription /></Suspense>;
+    return <GuardedModule><Inscription /></GuardedModule>;
   }
 
   if (showCommercialPortal) {
-    return <Suspense fallback={<LazyModuleFallback />}><CommercialPortal /></Suspense>;
+    return <GuardedModule><CommercialPortal /></GuardedModule>;
   }
 
   if (showProspectDemo) {
-    return <Suspense fallback={<LazyModuleFallback />}><ProspectDemo /></Suspense>;
+    return <GuardedModule><ProspectDemo /></GuardedModule>;
   }
 
   if (publicPage === 'guide') {
@@ -322,18 +377,18 @@ export default function App() {
           <a href="/" style={{ marginLeft: 'auto' }}>Se connecter</a>
         </header>
         <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-          <Suspense fallback={<LazyModuleFallback />}><CommercialOffers /></Suspense>
+          <GuardedModule><CommercialOffers /></GuardedModule>
         </div>
       </main>
     );
   }
 
   if (showAccountantInvitation) {
-    return <Suspense fallback={<LazyModuleFallback />}><AccountantInvitationAccept /></Suspense>;
+    return <GuardedModule><AccountantInvitationAccept /></GuardedModule>;
   }
 
   if (!isAuthenticated) {
-    return <Suspense fallback={<LazyModuleFallback />}><Login onLoginSuccess={handleLogin} /></Suspense>;
+    return <GuardedModule><Login onLoginSuccess={handleLogin} /></GuardedModule>;
   }
 
   const renderView = () => {
@@ -518,9 +573,11 @@ export default function App() {
 
         <main className="app-content-scroll">
           <div className={`app-view-container${currentView === 'dashboard' ? ' is-dashboard-view' : ''}`}>
-            <Suspense fallback={<LazyModuleFallback />}>
-              {renderView()}
-            </Suspense>
+            <ModuleErrorBoundary key={currentView}>
+              <Suspense fallback={<LazyModuleFallback />}>
+                {renderView()}
+              </Suspense>
+            </ModuleErrorBoundary>
           </div>
         </main>
       </div>

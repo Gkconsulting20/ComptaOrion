@@ -112,9 +112,9 @@ test('saisie en cours : rechargement différé jusqu’au démontage du champ', 
   assert.equal(calls.reload, 1);
 });
 
-test('service worker v2 : network-first code, API jamais en cache, anciens caches supprimés', async () => {
+test('service worker v3 : network-first code, API jamais en cache, anciens caches supprimés', async () => {
   const worker = await read('../public/sw.js');
-  assert.match(worker, /comptaorion-v2-20261227/);
+  assert.match(worker, /comptaorion-v3-20270101/);
   assert.match(worker, /skipWaiting\(\)/);
   assert.match(worker, /clients\.claim\(\)/);
   assert.match(worker, /key !== CACHE_NAME/);

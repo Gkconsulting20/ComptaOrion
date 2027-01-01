@@ -6,6 +6,7 @@ import {
   facturesAchat,
   paiementsFournisseurs,
   fournisseurs,
+  clients,
   stockParEntrepot,
   produits,
   mouvementsStock,
@@ -404,7 +405,7 @@ async function getLedgerStockValue(entrepriseId, period, mapped = null) {
 // `shared.expenseAccountsPromise` permet de partager la lecture des
 // charges entre les KPI et la répartition par catégorie.
 async function computeDashboardGlobal(req, eId, period, shared = {}) {
-    const [salesHistory, purchasesHistory, clientPaymentHistory, supplierPaymentHistory, allProducts, valuationLayers, mapped] = await Promise.all([
+    const [salesHistory, purchasesHistory, clientPaymentHistory, supplierPaymentHistory, allProducts, valuationLayers, mapped, clientsCount, fournisseursCount] = await Promise.all([
       db.select({
         id: factures.id,
         numeroFacture: factures.numeroFacture,
@@ -462,6 +463,11 @@ async function computeDashboardGlobal(req, eId, period, shared = {}) {
         coutTotal: valorisationsStock.coutTotal,
       }).from(valorisationsStock).where(eq(valorisationsStock.entrepriseId, eId)),
       loadMappedAccounts(req, eId),
+      // Compteurs du tableau de bord (1er janv. 2027) : vrais nombres de
+      // l'entreprise, pour ne pas confondre « 0 produit en stock faible »
+      // avec « 0 produit au catalogue ».
+      db.select({ nombre: sql`COUNT(*)` }).from(clients).where(eq(clients.entrepriseId, eId)),
+      db.select({ nombre: sql`COUNT(*)` }).from(fournisseurs).where(eq(fournisseurs.entrepriseId, eId)),
     ]);
     const inPeriod = (date) => {
       const normalized = dateOnly(date);
@@ -557,6 +563,12 @@ async function computeDashboardGlobal(req, eId, period, shared = {}) {
       stockFaible: {
         nombre: produitsFaibles.length,
         produits: produitsFaibles.slice(0, 5)
+      },
+      compteurs: {
+        produits: allProducts.length,
+        clients: Number(clientsCount[0]?.nombre || 0),
+        fournisseurs: Number(fournisseursCount[0]?.nombre || 0),
+        factures: salesHistory.length + purchasesHistory.length,
       },
       margeBrute: grossMargin.marginPercent,
       cmv: grossMargin.cmv,

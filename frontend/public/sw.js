@@ -1,4 +1,4 @@
-// ComptaOrion — service worker PWA (cache 'comptaorion-v2-20261227').
+// ComptaOrion — service worker PWA (cache 'comptaorion-v3-20270101').
 // Vérification forcée des mises à jour (27 déc. 2026) :
 // - HTML (navigations), CSS, JS et manifest : network-first, repli cache
 //   uniquement si le réseau échoue. HTML/manifest/sw.js sont demandés en
@@ -11,7 +11,7 @@
 //   en cache (auth, démo fixe et portail commercial passent par /api).
 // - À l'activation : suppression de tous les anciens caches, puis
 //   clients.claim() ; skipWaiting dès l'installation.
-const CACHE_NAME = 'comptaorion-v2-20261227';
+const CACHE_NAME = 'comptaorion-v3-20270101';
 const PRECACHE_URLS = ['/', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -64,6 +64,21 @@ function isCacheable(response) {
   return !/no-store/i.test(cacheControl);
 }
 
+// Un fichier JS/CSS absent ne doit jamais être remplacé par la page HTML
+// du repli SPA, ni mis en cache sous son nom : l'import du module échoue
+// alors en écran blanc (constaté le 1er janv. 2027). On répond une vraie
+// erreur, que la récupération côté page transforme en rechargement unique.
+function isHtmlServedForCode(request, url, response) {
+  const contentType = response.headers.get('Content-Type') || '';
+  if (!/text\/html/i.test(contentType)) return false;
+  return (
+    request.destination === 'script' ||
+    request.destination === 'style' ||
+    request.destination === 'worker' ||
+    /\.(?:js|mjs|css)$/.test(url.pathname)
+  );
+}
+
 function putInCache(request, response) {
   if (!isCacheable(response)) return;
   const copy = response.clone();
@@ -87,6 +102,12 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request, bypassHttpCache ? { cache: 'no-store' } : undefined)
         .then((response) => {
+          if (isHtmlServedForCode(request, url, response)) {
+            return new Response('Fichier de module périmé ou absent', {
+              status: 404,
+              headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+            });
+          }
           putInCache(request, response);
           return response;
         })

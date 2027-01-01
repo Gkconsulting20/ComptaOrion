@@ -386,15 +386,16 @@ export function DashboardView({ entrepriseName }) {
         />
         <KpiCard 
           title="Factures en retard" 
-          value={`${kpis?.facturesEnRetard?.nombre || 0}`} 
-          subtitle={formatMoney(kpis?.facturesEnRetard?.montant)}
+          value={`${kpis?.facturesEnRetard?.nombre || 0}`}
+          subtitle={`${formatMoney(kpis?.facturesEnRetard?.montant)} · ${kpis?.compteurs?.factures ?? 0} facture(s) au total`}
           color="#ffc107"
           icon="invoice"
           onClick={() => openDrillDown('factures-retard', 'Factures en retard de paiement')}
         />
-        <KpiCard 
-          title="Stock faible" 
-          value={`${kpis?.stockFaible?.nombre || 0} produits`} 
+        <KpiCard
+          title="Stock faible"
+          value={`${kpis?.stockFaible?.nombre || 0} produits`}
+          subtitle={`sur ${kpis?.compteurs?.produits ?? 0} produit(s) au catalogue`}
           color="#6c757d"
           icon="stock"
           onClick={() => openDrillDown('stock-faible', 'Produits en stock faible')}

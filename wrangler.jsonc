@@ -20,7 +20,7 @@
     "directory": "./frontend/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*", "/uploads/*", "/lite", "/lite/*"]
+    "run_worker_first": ["/api", "/api/*", "/uploads/*", "/lite", "/lite/*", "/assets/*"]
   },
   "r2_buckets": [{
     "binding": "UPLOADS",

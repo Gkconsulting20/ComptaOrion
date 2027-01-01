@@ -131,6 +131,23 @@ export default {
         ctx.waitUntil(database.pool.end().catch(() => { /* pool déjà fermé */ }));
       }
     }
-    return env.ASSETS.fetch(request);
+    const assetResponse = await env.ASSETS.fetch(request);
+    // Fichier de module périmé après un déploiement (1er janv. 2027) :
+    // le repli SPA répondait la page HTML en 200 avec cache immutable
+    // d'un an pour un ancien /assets/*.js absent — l'import dynamique
+    // échouait et l'écran devenait blanc à chaque changement d'onglet.
+    // Un code absent répond maintenant une vraie 404 sans cache, que la
+    // récupération côté page transforme en rechargement automatique unique.
+    if (
+      url.pathname.startsWith('/assets/') &&
+      /\.(?:js|mjs|css)$/.test(url.pathname) &&
+      /text\/html/i.test(assetResponse.headers.get('Content-Type') || '')
+    ) {
+      return new Response('Fichier de module périmé ou absent', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    return assetResponse;
   },
 };
