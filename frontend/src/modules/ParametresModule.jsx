@@ -36,7 +36,7 @@ export function ParametresModule({ user }) {
         api.get('/parametres/taux-tva').then(r => r.data).catch(() => {})
       ]);
 
-      setData({ entreprise, devises, systemes, pays, tauxTva });
+      setData({ entreprise, devises: Array.isArray(devises) ? devises : [], systemes: Array.isArray(systemes) ? systemes : [], pays: Array.isArray(pays) ? pays : [], tauxTva: tauxTva && typeof tauxTva === 'object' ? tauxTva : {} });
     } catch (error) {
       console.error('Erreur chargement:', error);
     } finally {
@@ -964,7 +964,7 @@ function TauxChangeTab({ entreprise }) {
               onChange={(e) => setConverteur({ ...converteur, deviseSource: e.target.value, resultat: null })}
               style={{ padding: '8px 12px', border: '1px solid #ddd', borderRadius: '4px' }}
             >
-              {devises.filter(d => d.code !== deviseMaison).map(d => (
+              {devisesList.filter(d => d.code !== deviseMaison).map(d => (
                 <option key={d.code} value={d.code}>{libelleDevise(d.code)} - {d.nom}</option>
               ))}
             </select>
@@ -1007,7 +1007,7 @@ function TauxChangeTab({ entreprise }) {
                 style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}
                 required
               >
-                {devises.filter(d => d.code !== deviseMaison).map(d => (
+                {devisesList.filter(d => d.code !== deviseMaison).map(d => (
                   <option key={d.code} value={d.code}>{libelleDevise(d.code)} - {d.nom}</option>
                 ))}
               </select>
@@ -1067,7 +1067,7 @@ function TauxChangeTab({ entreprise }) {
           columns={[
             { key: 'deviseSource', label: 'Devise' },
             { key: 'deviseCible', label: 'Vers' },
-            { key: 'taux', label: 'Taux', render: (row) => formatMoney(row.taux, 4) },
+            { key: 'taux', label: 'Taux', render: (val) => formatMoney(val, 4) },
             { key: 'dateEffet', label: 'Date d\'effet' },
             { key: 'source', label: 'Source' },
             { key: 'notes', label: 'Notes' }
