@@ -1,4 +1,9 @@
-// ComptaOrion — service worker PWA (cache 'comptaorion-v3-20270101').
+// ComptaOrion — service worker PWA, versionné à chaque build.
+// __BUILD_ID__ est remplacé par l'identifiant du build dans dist/sw.js
+// (voir buildVersionPlugin dans vite.config.js) : chaque déploiement
+// change ce fichier, l'application installée détecte la mise à jour,
+// skipWaiting + clients.claim l'activent, l'ancien cache est purgé et
+// la page se recharge une fois (voir pwaUpdate.js).
 // Vérification forcée des mises à jour (27 déc. 2026) :
 // - HTML (navigations), CSS, JS et manifest : network-first, repli cache
 //   uniquement si le réseau échoue. HTML/manifest/sw.js sont demandés en
@@ -11,7 +16,8 @@
 //   en cache (auth, démo fixe et portail commercial passent par /api).
 // - À l'activation : suppression de tous les anciens caches, puis
 //   clients.claim() ; skipWaiting dès l'installation.
-const CACHE_NAME = 'comptaorion-v3-20270101';
+const BUILD_ID = '__BUILD_ID__';
+const CACHE_NAME = 'comptaorion-' + BUILD_ID;
 const PRECACHE_URLS = ['/', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -48,7 +54,9 @@ function isNetworkOnly(url) {
     url.pathname === '/uploads' ||
     url.pathname.startsWith('/uploads/') ||
     url.pathname === '/lite' ||
-    url.pathname.startsWith('/lite/')
+    url.pathname.startsWith('/lite/') ||
+    // Contrôle de version de la page : jamais servi depuis un cache.
+    url.pathname === '/version.json'
   );
 }
 

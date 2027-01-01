@@ -12,6 +12,8 @@
 # l'enregistrement utilise updateViaCache: 'none'.
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
+/version.json
+  Cache-Control: no-cache, no-store, must-revalidate
   Service-Worker-Allowed: /
 /manifest.webmanifest
   Cache-Control: no-cache, must-revalidate

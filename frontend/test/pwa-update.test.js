@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { decideReload, isFormField, registerPwaUpdates } from '../src/pwaUpdate.js';
+import { decideReload, isFormField, isStaleVersion, registerPwaUpdates, showUpdateBanner } from '../src/pwaUpdate.js';
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
@@ -24,9 +24,9 @@ test('isFormField reconnaît les champs de saisie, pas les boutons', () => {
   assert.equal(isFormField(null), false);
 });
 
-function fakeEnv({ hadController = true } = {}) {
+function fakeEnv({ hadController = true, buildId = 'build-page', serverVersion = 'build-page' } = {}) {
   const listeners = { doc: {}, win: {}, sw: {} };
-  const calls = { register: [], update: 0, reload: 0, timers: [] };
+  const calls = { register: [], update: 0, reload: 0, timers: [], fetch: [] };
   const registration = { update: async () => { calls.update += 1; } };
   const env = {
     navigator: {
@@ -46,7 +46,23 @@ function fakeEnv({ hadController = true } = {}) {
       readyState: 'complete',
       visibilityState: 'visible',
       addEventListener: (type, fn) => { listeners.doc[type] = fn; },
+      body: { children: [], appendChild(el) { this.children.push(el); } },
+      getElementById(id) { return this.body.children.find((el) => el.id === id) ?? null; },
+      createElement() {
+        return {
+          style: {}, children: [], listeners: {},
+          setAttribute() {},
+          appendChild(el) { this.children.push(el); },
+          addEventListener(type, fn) { this.listeners[type] = fn; },
+        };
+      },
     },
+    buildId,
+    fetch: async (url, options) => {
+      calls.fetch.push([url, options]);
+      return { ok: true, json: async () => ({ version: env.serverVersion }) };
+    },
+    serverVersion,
     storage: {
       data: {},
       getItem(key) { return this.data[key] ?? null; },
@@ -112,9 +128,12 @@ test('saisie en cours : rechargement différé jusqu’au démontage du champ', 
   assert.equal(calls.reload, 1);
 });
 
-test('service worker v3 : network-first code, API jamais en cache, anciens caches supprimés', async () => {
+test('service worker versionné à chaque build : network-first, API/version jamais en cache, anciens caches supprimés', async () => {
   const worker = await read('../public/sw.js');
-  assert.match(worker, /comptaorion-v3-20270101/);
+  assert.match(worker, /const BUILD_ID = '__BUILD_ID__';/);
+  assert.match(worker, /'comptaorion-' \+ BUILD_ID/);
+  assert.doesNotMatch(worker, /comptaorion-v3-20270101/);
+  assert.match(worker, /url\.pathname === '\/version\.json'/);
   assert.match(worker, /skipWaiting\(\)/);
   assert.match(worker, /clients\.claim\(\)/);
   assert.match(worker, /key !== CACHE_NAME/);
@@ -138,6 +157,78 @@ test('manifest et en-têtes : scope racine, sw/manifest/HTML jamais en cache HTT
   assert.equal(manifest.display, 'standalone');
   const headers = await read('../public/_headers');
   assert.match(headers, /\/sw\.js\n {2}Cache-Control: no-cache, no-store, must-revalidate/);
+  assert.match(headers, /\/version\.json\n {2}Cache-Control: no-cache, no-store, must-revalidate/);
   assert.match(headers, /\/manifest\.webmanifest\n {2}Cache-Control: no-cache/);
   assert.match(headers, /\/assets\/\*\n {2}Cache-Control: public, max-age=31536000, immutable/);
+});
+
+test('vite injecte un identifiant de build unique dans sw.js, version.json et la page', async () => {
+  const vite = await read('../vite.config.js');
+  assert.match(vite, /comptaorion-build-version/);
+  assert.match(vite, /__APP_BUILD_ID__/);
+  assert.match(vite, /split\('__BUILD_ID__'\)\.join\(BUILD_ID\)/);
+  assert.match(vite, /version\.json/);
+});
+
+test('isStaleVersion : page périmée seulement si les versions diffèrent', () => {
+  assert.equal(isStaleVersion('a', 'b'), true);
+  assert.equal(isStaleVersion('a', 'a'), false);
+  assert.equal(isStaleVersion(null, 'b'), false);
+  assert.equal(isStaleVersion('a', null), false);
+  assert.equal(isStaleVersion('__BUILD_ID__', 'b'), false);
+});
+
+test('contrôle de version : page périmée = rechargement automatique unique', async () => {
+  const { env, calls } = fakeEnv({ serverVersion: 'build-serveur' });
+  const handle = registerPwaUpdates(env);
+  await new Promise((resolve) => setImmediate(resolve));
+  // Le contrôle initial a déjà rechargé une fois.
+  assert.equal(calls.reload, 1);
+  assert.match(calls.fetch[0][0], /^\/version\.json\?t=/);
+  assert.equal(calls.fetch[0][1].cache, 'no-store');
+  // Même version serveur ensuite : anti-boucle, bandeau au lieu de recharger.
+  await handle.checkVersion();
+  assert.equal(calls.reload, 1);
+});
+
+test('contrôle de version : même version = aucun rechargement', async () => {
+  const { env, calls } = fakeEnv({ serverVersion: 'build-page' });
+  registerPwaUpdates(env);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.reload, 0);
+});
+
+test('saisie en cours + page périmée : bandeau visible, pas de report silencieux', async () => {
+  const { env, listeners, calls } = fakeEnv({ serverVersion: 'build-page' });
+  const handle = registerPwaUpdates(env);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.reload, 0); // contrôle initial, même version
+  const field = { tagName: 'SELECT', value: 'a', isConnected: true };
+  listeners.doc.change({ target: field }); // modifié sans focus préalable
+  assert.equal(handle.isDirty(), true);
+  env.serverVersion = 'build-plus-recent';
+  await handle.checkVersion();
+  assert.equal(calls.reload, 0); // différé, saisie protégée
+  const banner = env.document.getElementById('comptaorion-update-banner');
+  assert.ok(banner, 'bandeau visible affiché');
+  assert.match(banner.children[0].textContent, /Nouvelle version disponible/);
+  // Le bouton du bandeau recharge au choix de l'utilisateur.
+  banner.children[1].listeners.click();
+  assert.equal(calls.reload, 1);
+});
+
+test('showUpdateBanner : un seul bandeau, bouton Recharger', () => {
+  const { env, calls } = fakeEnv();
+  const banner = showUpdateBanner(env.document, () => { calls.reload += 1; });
+  assert.equal(showUpdateBanner(env.document, () => {}), banner);
+  assert.equal(banner.children[1].textContent, 'Recharger');
+  banner.children[1].listeners.click();
+  assert.equal(calls.reload, 1);
+});
+
+test('barrière d’erreur au niveau de toute l’application dans main.jsx', async () => {
+  const main = await read('../src/main.jsx');
+  assert.match(main, /class AppErrorBoundary extends React\.Component/);
+  assert.match(main, /<AppErrorBoundary>/);
+  assert.match(main, /problème d’affichage/);
 });

@@ -96,7 +96,8 @@ test('App : barrière d’erreur autour des modules, aucun écran blanc', async 
 
 test('service worker v3 : HTML jamais servi ni mis en cache pour un JS/CSS', async () => {
   const worker = await read('../public/sw.js');
-  assert.match(worker, /comptaorion-v3-20270101/);
+  assert.match(worker, /__BUILD_ID__/);
+  assert.match(worker, /'comptaorion-' \+ BUILD_ID/);
   assert.match(worker, /isHtmlServedForCode/);
   assert.match(worker, /status: 404/);
   assert.match(worker, /Cache-Control': 'no-store'/);

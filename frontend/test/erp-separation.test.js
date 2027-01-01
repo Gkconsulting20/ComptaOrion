@@ -25,7 +25,8 @@ test('l’ERP installe son propre service worker ComptaOrion (PWA, 3 déc. 2026)
   assert.match(pwa, /register\('\/sw\.js', \{ scope: '\/', updateViaCache: 'none' \}\)/);
   assert.doesNotMatch(vite, /liteServiceWorkerPlugin/);
   const worker = await read('../public/sw.js');
-  assert.match(worker, /comptaorion-v3-20270101/);
+  assert.match(worker, /__BUILD_ID__/);
+  assert.match(worker, /'comptaorion-' \+ BUILD_ID/);
   assert.match(worker, /addEventListener\('fetch'/);
   assert.doesNotMatch(worker, /orion-lite-shell-/);
   assert.doesNotMatch(worker, /registration\.unregister/);
