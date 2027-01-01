@@ -360,7 +360,7 @@ export default function ImportWizard({ onClose }) {
           </p>
           {source === 'sage100' && (
             <div style={{ backgroundColor: '#eef6ff', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
-              <strong>Migration Sage :</strong> exportez depuis Sage en CSV ou Excel, importez d’abord le plan comptable, les clients, fournisseurs et produits, puis la balance d’ouverture, le journal, le stock initial et les factures ouvertes. Chaque import de migration est contrôlé puis enregistré en tout ou rien : aucune ligne partielle si une erreur subsiste. Les factures ouvertes et le stock initial ne créent pas de seconde écriture, leur valeur doit déjà figurer dans la balance d’ouverture.
+              <strong>Migration Sage :</strong> exportez depuis Sage en CSV ou Excel, importez dans cet ordre : 1) clients, 2) fournisseurs, 3) produits/services, 4) balance d’ouverture, 5) stock initial, 6) factures ouvertes (le plan comptable avant la balance et le journal). La création automatique d’un tiers inconnu est un filet de sécurité, pas le parcours normal. Chaque import de migration est contrôlé puis enregistré en tout ou rien : aucune ligne partielle si une erreur subsiste. Les factures ouvertes et le stock initial ne créent pas de seconde écriture, leur valeur doit déjà figurer dans la balance d’ouverture.
             </div>
           )}
           {MIGRATION_TYPES.includes(entityType) && (
