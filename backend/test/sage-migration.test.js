@@ -51,3 +51,27 @@ test('factures ouvertes soldes cohérents sans double comptage',()=>{
   ],{clients:[{id:1,codeAuxiliaire:'C001',nom:'Client A'}],suppliers:[]},{dateBascule:'2026-01-01'});
   assert.equal(out.summary.erreurs,0);assert.equal(out.summary.soldeClients,100000);assert.equal(out.summary.soldeFournisseurs,50000);
 });
+test('factures ouvertes : tiers inconnu signalé à créer, une seule fois par tiers',()=>{
+  const out=prepareMigration('factures_ouvertes',[
+    rec(2,{sens:'client',tiersNom:'Nouveau Client',numeroFacture:'FAC-1',soldeRestant:'10000'}),
+    rec(3,{sens:'client',tiersNom:'nouveau-client',numeroFacture:'FAC-2',soldeRestant:'20000'}),
+  ],{clients:[],suppliers:[]},{dateBascule:'2026-01-01'});
+  assert.equal(out.summary.erreurs,0);
+  assert.equal(out.summary.tiersACreer.length,1);
+  assert.equal(out.summary.tiersACreer[0].nom,'Nouveau Client');
+});
+test('factures ouvertes : rattachement par nom normalisé même avec code inconnu',()=>{
+  const out=prepareMigration('factures_ouvertes',[
+    rec(2,{sens:'client',tiersCode:'C999',tiersNom:'Société Générale',numeroFacture:'FAC-3',soldeRestant:'5000'}),
+  ],{clients:[{id:7,codeAuxiliaire:'C001',nom:'societe generale'}],suppliers:[]},{dateBascule:'2026-01-01'});
+  assert.equal(out.summary.erreurs,0);
+  assert.equal(out.rows[0].normalized.tiersId,7);
+  assert.equal(out.summary.tiersACreer.length,0);
+});
+test('factures ouvertes : code et nom de deux fiches différentes refusés',()=>{
+  const out=prepareMigration('factures_ouvertes',[
+    rec(2,{sens:'client',tiersCode:'C001',tiersNom:'Client B',numeroFacture:'FAC-4',soldeRestant:'5000'}),
+  ],{clients:[{id:1,codeAuxiliaire:'C001',nom:'Client A'},{id:2,codeAuxiliaire:'C002',nom:'Client B'}],suppliers:[]},{dateBascule:'2026-01-01'});
+  assert.equal(out.summary.erreurs,1);
+  assert.match(out.rows[0].errors.map(e=>e.message).join(' '),/deux fiches différentes/);
+});

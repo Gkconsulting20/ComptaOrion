@@ -608,20 +608,25 @@ router.post('/batches/:id/commit', async (req, res) => {
             }
           } else if (batch.typeEntite === 'factures_ouvertes') {
             const tiersBalances = new Map();
+            const tiersCrees = new Map();
+            const normNom = (v) => String(v || '').trim().toLocaleLowerCase('fr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
             for (const item of prepared.rows) {
               const n = item.normalized;
-              let tiersId = n.tiersId;
+              const cleTiers = `${n.sens}|${n.tiersCode || normNom(n.tiersNom)}`;
+              let tiersId = n.tiersId || tiersCrees.get(cleTiers) || null;
               if (!tiersId && n.sens === 'client') {
                 const [created] = await tx.insert(clients).values({ entrepriseId: req.entrepriseId, nom: n.tiersNom, codeAuxiliaire: n.tiersCode || null }).returning();
                 const numeroClient = formatClientNumberFromId(created.id);
                 await tx.update(clients).set({ numeroClient, codeAuxiliaire: n.tiersCode || numeroClient }).where(eq(clients.id, created.id));
                 tiersId = created.id;
+                tiersCrees.set(cleTiers, tiersId);
               }
               if (!tiersId && n.sens === 'fournisseur') {
                 const [created] = await tx.insert(fournisseurs).values({ entrepriseId: req.entrepriseId, raisonSociale: n.tiersNom, codeAuxiliaire: n.tiersCode || null }).returning();
                 const numeroFournisseur = formatSupplierNumberFromId(created.id);
                 await tx.update(fournisseurs).set({ numeroFournisseur, codeAuxiliaire: n.tiersCode || numeroFournisseur }).where(eq(fournisseurs.id, created.id));
                 tiersId = created.id;
+                tiersCrees.set(cleTiers, tiersId);
               }
               const note = 'Facture ouverte migrée depuis Sage. Solde déjà inclus dans la balance d’ouverture : aucune écriture comptable créée lors de cet import.';
               let invoice;

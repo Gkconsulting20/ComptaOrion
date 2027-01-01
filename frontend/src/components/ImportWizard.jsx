@@ -532,6 +532,12 @@ export default function ImportWizard({ onClose }) {
             </div>
           </div>
           
+          {validationResult.migration?.tiersACreer?.length > 0 && (
+            <div style={{ backgroundColor: '#fff3e0', color: '#7a4a00', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
+              <strong>Attention :</strong> {validationResult.migration.tiersACreer.length} tiers n’existe{validationResult.migration.tiersACreer.length > 1 ? 'nt' : ''} pas encore et sera{validationResult.migration.tiersACreer.length > 1 ? 'nt' : ''} créé{validationResult.migration.tiersACreer.length > 1 ? 's' : ''} automatiquement à partir du nom, avec une fiche incomplète à compléter : {validationResult.migration.tiersACreer.map(t => `${t.nom} (${t.sens})`).join(', ')}. Pour des fiches complètes et éviter les doublons, importez d’abord les clients et les fournisseurs, puis relancez cet import.
+            </div>
+          )}
+
           {validationResult.erreurs > 0 && (
             <div style={{ backgroundColor: '#fff3e0', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
               <strong>Attention :</strong> {validationResult.erreurs} lignes contiennent des erreurs. {validationResult.toutOuRien ? 'Migration en tout ou rien : corrigez le fichier ou les correspondances, rien ne sera importé tant qu’une erreur subsiste.' : 'Les lignes valides seront importées normalement.'}

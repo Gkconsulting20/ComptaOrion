@@ -111,14 +111,18 @@ export function prepareMigration(type,records,context={},options={}){
     }
     summary.valeurStock=money(cents(valeur));summary.produits=rows.length;
   } else if(type==='factures_ouvertes'){
-    const seen=new Set();let clients=0,fournisseurs=0;
+    const seen=new Set();let clients=0,fournisseurs=0;const tiersACreer=new Map();
     for(const item of rows){const r=item.data,e=item.errors;const sensRaw=norm(r.sens);const sens=['client','vente','c'].includes(sensRaw)?'client':(['fournisseur','achat','f'].includes(sensRaw)?'fournisseur':null);
       if(!sens)e.push({champ:'sens',message:'Sens attendu : client ou fournisseur'});
       const numero=clean(r.numeroFacture);if(!numero)e.push({champ:'numeroFacture',message:'Numéro de facture requis'});
       const tiersCode=clean(r.tiersCode),tiersNom=clean(r.tiersNom);if(!tiersCode&&!tiersNom)e.push({champ:'tiersNom',message:'Code ou nom du tiers requis'});
       const list=sens==='client'?context.clients:context.suppliers;
-      const tiers=list.find(t=>(tiersCode&&(clean(t.codeAuxiliaire)===tiersCode||clean(t.numeroClient)===tiersCode||clean(t.numeroFournisseur)===tiersCode))||(!tiersCode&&norm(t.nom||t.raisonSociale)===norm(tiersNom)));
+      const parCode=tiersCode?list.find(t=>clean(t.codeAuxiliaire)===tiersCode||clean(t.numeroClient)===tiersCode||clean(t.numeroFournisseur)===tiersCode):null;
+      const parNom=tiersNom?list.find(t=>norm(t.nom||t.raisonSociale)===norm(tiersNom)):null;
+      if(parCode&&parNom&&parCode.id!==parNom.id)e.push({champ:'tiersCode',message:`Code ${tiersCode} et nom « ${tiersNom} » désignent deux fiches différentes : corrigez le fichier pour éviter un doublon`});
+      const tiers=parCode||parNom||null;
       if(!tiers&&!tiersNom)e.push({champ:'tiersCode',message:`Tiers ${tiersCode} introuvable : importez les tiers ou fournissez son nom`});
+      if(!tiers&&tiersNom){const cle=`${sens}|${tiersCode||norm(tiersNom)}`;if(!tiersACreer.has(cle))tiersACreer.set(cle,{sens,code:tiersCode||null,nom:tiersNom});}
       const solde=num(r,'soldeRestant',e,{required:true});if(solde!==null&&solde<=0)e.push({champ:'soldeRestant',message:'Le solde restant d’une facture ouverte doit être positif'});
       let totalTTC=num(r,'totalTTC',e,{min:0});const paye=num(r,'montantPaye',e,{min:0})||0;const ht=num(r,'totalHT',e,{min:0});const tva=num(r,'totalTVA',e,{min:0});
       if(totalTTC===null)totalTTC=(solde||0)+paye;
@@ -134,7 +138,7 @@ export function prepareMigration(type,records,context={},options={}){
       item.normalized={sens,tiersId:tiers?.id||null,tiersCode,tiersNom:tiersNom||tiers?.nom||tiers?.raisonSociale,numeroFacture:numero,dateFacture,dateEcheance,totalHT:ht??totalTTC,totalTVA:tva??0,totalTTC,montantPaye:paye,soldeRestant:solde};
       if(sens==='client')clients+=solde||0;else if(sens==='fournisseur')fournisseurs+=solde||0;
     }
-    summary.soldeClients=money(cents(clients));summary.soldeFournisseurs=money(cents(fournisseurs));summary.factures=rows.length;
+    summary.soldeClients=money(cents(clients));summary.soldeFournisseurs=money(cents(fournisseurs));summary.factures=rows.length;summary.tiersACreer=[...tiersACreer.values()];
   }
   summary.totalDebit=money(cents(summary.totalDebit));summary.totalCredit=money(cents(summary.totalCredit));
   summary.erreurs=rows.filter(r=>r.errors.length).length;
