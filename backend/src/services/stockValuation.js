@@ -683,7 +683,7 @@ export async function applySupplierInvoiceCostsToRemainingLayers(executor, {
   if (!automaticCosting) {
     return {
       ajustementStock: 0,
-      avertissements: ['Le coût de revient reste à saisir manuellement avec ce forfait.'],
+      avertissements: ['Le coût unitaire reste à saisir manuellement avec ce forfait.'],
       produitsRevalorises: [],
       couchesRevalorisees: [],
     };

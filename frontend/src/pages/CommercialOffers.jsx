@@ -31,7 +31,7 @@ const OFFERS = [
     description: 'Les fonctions essentielles pour suivre l’activité et tenir les comptes.',
     features: [
       ...CORE_FEATURES,
-      'Coût de revient et prix de vente définis manuellement',
+      'Coût unitaire et prix de vente définis manuellement',
       'Support par courriel'
     ],
     usersIncluded: 3,

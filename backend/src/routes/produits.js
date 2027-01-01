@@ -209,7 +209,7 @@ router.post('/', async (req, res) => {
     if (coutMoyen !== undefined && (!Number.isFinite(Number(coutMoyen)) || Number(coutMoyen) < 0)) {
       return res.status(400).json({
         success: false,
-        message: 'Le coût de revient manuel doit être un nombre positif ou nul.',
+        message: 'Le coût unitaire saisi manuellement doit être un nombre positif ou nul.',
       });
     }
     const { automaticCosting } = await getPlanCapabilities(db, req.entrepriseId, { cache: false });
@@ -222,7 +222,7 @@ router.post('/', async (req, res) => {
     if (automaticCosting && coutMoyen !== undefined && Number(coutMoyen) > 0) {
       return res.status(403).json({
         success: false,
-        message: 'Le coût de revient est calculé automatiquement avec le forfait Premium.',
+        message: 'Le coût unitaire est calculé automatiquement avec le forfait Premium.',
       });
     }
     const normalizedWeight = poidsParUnite === undefined || poidsParUnite === null || poidsParUnite === ''
@@ -370,7 +370,7 @@ router.put('/:id', async (req, res) => {
     if (automaticCosting && (prixVente !== undefined || coutMoyen !== undefined)) {
       return res.status(403).json({
         success: false,
-        message: 'Le coût de revient et le prix de vente sont gérés automatiquement avec le forfait Premium.',
+        message: 'Le coût unitaire et le prix de vente sont gérés automatiquement avec le forfait Premium.',
       });
     }
 
@@ -405,7 +405,7 @@ router.put('/:id', async (req, res) => {
     if (coutMoyen !== undefined && (!Number.isFinite(Number(coutMoyen)) || Number(coutMoyen) < 0)) {
       return res.status(400).json({
         success: false,
-        message: 'Le coût de revient manuel doit être un nombre positif ou nul.',
+        message: 'Le coût unitaire saisi manuellement doit être un nombre positif ou nul.',
       });
     }
     if (valorisationMethod !== undefined && !isValidValorisationMethod(valorisationMethod)) {

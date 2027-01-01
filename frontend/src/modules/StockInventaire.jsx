@@ -526,7 +526,7 @@ function ProduitDetailsModal({ produit, categories, automaticCosting, onClose, o
               <div style={{ marginBottom: '10px' }}><strong>Stock Minimum:</strong> {`${produit.stockMinimum || 0} ${produit.uniteMesure || 'pièce'}`}</div>
               {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Méthode de Valorisation:</strong> {produit.valorisationMethod || 'CMP'}</div>}
               <div style={{ marginBottom: '10px' }}><strong>Coût standard (devis):</strong> {`${Number(produit.prixAchat || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`}</div>
-              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Coût calculé (CMV)' : 'Coût de revient manuel'}:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${Number(produit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir'}</div>
+              <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Coût unitaire calculé' : 'Coût unitaire (saisi manuellement)'}:</strong> {Number(produit.coutMoyen || 0) > 0 ? `${Number(produit.coutMoyen).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'En attente de réception fournisseur' : 'À saisir'}</div>
               <div style={{ marginBottom: '10px' }}><strong>{automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel'}:</strong> {Number(produit.prixVente || 0) > 0 ? `${Number(produit.prixVente).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : automaticCosting ? 'Non calculé' : 'À saisir'}</div>
               {automaticCosting && <div style={{ marginBottom: '10px' }}><strong>Marge ajoutée:</strong> {Number(produit.coutMoyen || 0) > 0 && Number(produit.prixVente || 0) > 0 ? `${(Number(produit.prixVente) - Number(produit.coutMoyen)).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` : '— (majoration à définir)'}</div>}
             </div>
@@ -1060,7 +1060,7 @@ export function StockInventaire() {
                     </span>;
                   }},
                   { key: 'prixAchat', label: 'Coût standard', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-                  { key: 'coutMoyen', label: automaticCosting ? 'Coût calculé' : 'Coût de revient manuel', render: (val) => Number(val || 0) > 0
+                  { key: 'coutMoyen', label: automaticCosting ? 'Coût unitaire calculé' : 'Coût unitaire (saisi manuellement)', render: (val) => Number(val || 0) > 0
                     ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
                     : automaticCosting ? 'En attente de réception' : 'À saisir' },
                   { key: 'prixVente', label: automaticCosting ? 'Prix de vente calculé' : 'Prix de vente manuel', render: (val, row) => Number(val || 0) > 0
@@ -1571,7 +1571,7 @@ export function StockInventaire() {
               ) : (
                 <>
                   <FormField
-                    label="Coût de revient manuel"
+                    label="Coût unitaire (saisi manuellement)"
                     type="number"
                     value={form.coutMoyen ?? 0}
                     onChange={(e) => setForm({ ...form, coutMoyen: e.target.value })}

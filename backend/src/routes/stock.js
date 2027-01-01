@@ -177,7 +177,7 @@ router.post('/produits', async (req, res) => {
       });
     }
     if (automaticCosting && Number(coutMoyen || 0) > 0) {
-      return res.status(403).json({ error: 'Le coût de revient est calculé automatiquement avec le forfait Premium.' });
+      return res.status(403).json({ error: 'Le coût unitaire est calculé automatiquement avec le forfait Premium.' });
     }
     const result = await db.insert(produits).values({
       entrepriseId: req.entrepriseId,

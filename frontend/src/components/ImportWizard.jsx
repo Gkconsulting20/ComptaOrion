@@ -36,15 +36,15 @@ const ENTITY_TYPES = [
   { id: 'clients', name: 'Clients', icon: '👥' },
   { id: 'fournisseurs', name: 'Fournisseurs', icon: '🏭' },
   { id: 'plan_comptable', name: 'Plan Comptable', icon: '📖' },
-  { id: 'produits', name: 'Produits/Services', icon: '📦' },
+  { id: 'produits', name: 'Produits/Services', icon: '📦', description: 'Fiches produits, sans quantités' },
   { id: 'ecritures_journal', name: 'Journal / écritures', icon: '🧾' },
   { id: 'balance_ouverture', name: 'Balance d’ouverture', icon: '⚖️' },
-  { id: 'stock_initial', name: 'Stock initial', icon: '🏬' },
+  { id: 'stock_initial', name: 'Stock initial', icon: '🏬', description: 'Quantités et coûts de départ' },
   { id: 'factures_ouvertes', name: 'Factures ouvertes', icon: '📄' }
 ];
 const MIGRATION_TYPES = ['ecritures_journal','balance_ouverture','stock_initial','factures_ouvertes'];
 const HEADER_SYNONYMS = {
-  date:'dateEcriture', dateecriture:'dateEcriture', journal:'journalCode', codejournal:'journalCode', piece:'numeroPiece', numeropiece:'numeroPiece', reference:'referenceSource', compte:'compte', numerocompte:'compte', libellecompte:'libelleCompte', libelle:'libelle', debit:'debit', credit:'credit', montant:'montant', sens:'sens', tiers:'tiersCode', codetiers:'tiersCode', codeclient:'codeAuxiliaire', codefournisseur:'codeAuxiliaire', codetierssage:'codeAuxiliaire', nomtiers:'tiersNom', solde:'solde', senssolde:'sensSolde', typetiers:'tiersType', referenceproduit:'referenceProduit', article:'referenceProduit', produit:'nomProduit', quantite:'quantite', coutunitaire:'coutUnitaire', prixunitaire:'coutUnitaire', valeurtotale:'valeurTotale', entrepot:'entrepot', numerofacture:'numeroFacture', datefacture:'dateFacture', echeance:'dateEcheance', dateecheance:'dateEcheance', totalht:'totalHT', totaltva:'totalTVA', totalttc:'totalTTC', montantpaye:'montantPaye', solderestant:'soldeRestant', resteapayer:'soldeRestant'
+  date:'dateEcriture', dateecriture:'dateEcriture', journal:'journalCode', codejournal:'journalCode', piece:'numeroPiece', numeropiece:'numeroPiece', reference:'referenceSource', compte:'compte', numerocompte:'compte', libellecompte:'libelleCompte', libelle:'libelle', debit:'debit', credit:'credit', montant:'montant', sens:'sens', tiers:'tiersCode', codetiers:'tiersCode', codeclient:'codeAuxiliaire', codefournisseur:'codeAuxiliaire', codetierssage:'codeAuxiliaire', nomtiers:'tiersNom', solde:'solde', senssolde:'sensSolde', typetiers:'tiersType', referenceproduit:'referenceProduit', article:'referenceProduit', produit:'nomProduit', nomproduit:'nomProduit', quantite:'quantite', quantiteinitiale:'quantite', qty:'quantite', qte:'quantite', stock:'quantite', coutunitaire:'coutUnitaire', prixunitaire:'coutUnitaire', cout:'coutUnitaire', coutrevient:'coutUnitaire', valeurtotale:'valeurTotale', valeur:'valeurTotale', montanttotal:'valeurTotale', entrepot:'entrepot', depot:'entrepot', magasin:'entrepot', unite:'uniteMesure', numerofacture:'numeroFacture', datefacture:'dateFacture', echeance:'dateEcheance', dateecheance:'dateEcheance', totalht:'totalHT', totaltva:'totalTVA', totalttc:'totalTTC', montantpaye:'montantPaye', solderestant:'soldeRestant', resteapayer:'soldeRestant'
 };
 
 const FIELD_LABELS = {
@@ -73,7 +73,7 @@ const FIELD_LABELS = {
     description: 'Description',
     prixVente: 'Prix de vente',
     prixAchat: 'Prix d\'achat',
-    coutMoyen: 'Coût de revient initial',
+    coutMoyen: 'Coût unitaire',
     reference: 'Référence',
     uniteMesure: 'Unité de vente',
     poidsParUnite: 'Poids par unité',
@@ -81,8 +81,25 @@ const FIELD_LABELS = {
   },
   ecritures_journal: { dateEcriture:'Date', journalCode:'Code journal', journalNom:'Nom du journal', numeroPiece:'N° de pièce', referenceSource:'Référence source', compte:'N° de compte', libelleCompte:'Libellé du compte', typeCompte:'Type de compte', libelle:'Libellé', debit:'Débit', credit:'Crédit', montant:'Montant', sens:'Sens', tiersCode:'Code tiers', tiersNom:'Nom du tiers' },
   balance_ouverture: { compte:'N° de compte', libelleCompte:'Libellé du compte', typeCompte:'Type de compte', debit:'Solde débiteur', credit:'Solde créditeur', solde:'Solde', sensSolde:'Sens du solde', tiersCode:'Code tiers', tiersNom:'Nom du tiers', tiersType:'Type de tiers' },
-  stock_initial: { referenceProduit:'Référence produit', nomProduit:'Nom du produit', quantite:'Quantité initiale', coutUnitaire:'Coût unitaire', valeurTotale:'Valeur totale', entrepot:'Entrepôt', uniteMesure:'Unité' },
+  stock_initial: { referenceProduit:'Référence produit', nomProduit:'Nom du produit', quantite:'Quantité initiale', coutUnitaire:'Coût unitaire (par unité)', valeurTotale:'Valeur totale de la ligne', entrepot:'Entrepôt', uniteMesure:'Unité' },
   factures_ouvertes: { sens:'Client ou fournisseur', tiersCode:'Code tiers', tiersNom:'Nom du tiers', numeroFacture:'N° de facture', dateFacture:'Date de facture', dateEcheance:'Échéance', totalHT:'Total HT', totalTVA:'Total TVA', totalTTC:'Total TTC', montantPaye:'Déjà payé', soldeRestant:'Solde restant' }
+};
+
+const normalizeHeader = (value) => String(value || '')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Groupes de champs indispensables : au moins un champ de chaque groupe
+// doit être associé avant de pouvoir valider l'import.
+const REQUIRED_GROUPS = {
+  clients: [['nom']],
+  fournisseurs: [['raisonSociale']],
+  plan_comptable: [['numeroCompte'], ['libelle']],
+  produits: [['nom']],
+  ecritures_journal: [['dateEcriture'], ['numeroPiece', 'referenceSource'], ['compte'], ['debit', 'credit', 'montant']],
+  balance_ouverture: [['compte'], ['debit', 'credit', 'solde']],
+  stock_initial: [['referenceProduit', 'nomProduit'], ['quantite'], ['coutUnitaire', 'valeurTotale']],
+  factures_ouvertes: [['sens'], ['numeroFacture'], ['soldeRestant'], ['tiersCode', 'tiersNom']],
 };
 
 export default function ImportWizard({ onClose }) {
@@ -158,10 +175,10 @@ export default function ImportWizard({ onClose }) {
       
       const initialMapping = {};
       uploadData.headers.forEach(h => {
-        const normalized = h.toLowerCase().replace(/[^a-z]/g, '');
+        const normalized = normalizeHeader(h);
         const fields = Object.keys(FIELD_LABELS[entityType] || {});
         const synonym = HEADER_SYNONYMS[normalized];
-        const match = fields.find(f => f.toLowerCase() === normalized) || (fields.includes(synonym) ? synonym : null);
+        const match = fields.find(f => normalizeHeader(f) === normalized) || (fields.includes(synonym) ? synonym : null);
         if (match) initialMapping[h] = match;
       });
       setMapping(initialMapping);
@@ -322,7 +339,7 @@ export default function ImportWizard({ onClose }) {
                 }}
               >
                 <div style={{ fontSize: '24px' }}>{e.icon}</div>
-                <div style={{ fontWeight: 'bold', marginTop: '5px' }}>{e.name}</div>
+                <div style={{ fontWeight: 'bold', marginTop: '5px' }}>{e.name}</div>{e.description && <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>{e.description}</div>}
               </div>
             ))}
           </div>
@@ -404,9 +421,28 @@ export default function ImportWizard({ onClose }) {
         <div style={cardStyle}>
           <h3 style={{ marginTop: 0 }}>Mapping des colonnes</h3>
           <p style={{ color: '#666' }}>
-            Associez les colonnes de votre fichier aux champs ComptaOrion. 
+            Import : <strong>{ENTITY_TYPES.find(e => e.id === entityType)?.name}</strong>. Associez les colonnes de votre fichier aux champs ComptaOrion.
             <strong> {totalRows} lignes</strong> détectées.
           </p>
+          {entityType === 'produits' && headers.some(h => ['quantite','quantiteinitiale','qty','qte'].includes(normalizeHeader(h))) && (
+            <div style={{ backgroundColor: '#fff3e0', color: '#7a4a00', padding: '12px 15px', borderRadius: '8px', marginBottom: '15px' }}>
+              <strong>Attention :</strong> ce fichier contient une colonne quantité. L’import « Produits/Services » crée seulement les fiches produits, sans quantités. Pour importer les quantités et coûts de départ, revenez à la première étape et choisissez <strong>« Stock initial »</strong>.
+            </div>
+          )}
+          {(() => {
+            const mapped = new Set(Object.values(mapping).filter(Boolean));
+            const missing = (REQUIRED_GROUPS[entityType] || []).filter(group => !group.some(f => mapped.has(f)));
+            const missingDate = entityType === 'balance_ouverture' && !optionsImport.dateBascule;
+            if (!missing.length && !missingDate) return null;
+            return (
+              <div style={{ backgroundColor: '#ffebee', color: '#c62828', padding: '12px 15px', borderRadius: '8px', marginBottom: '15px' }}>
+                <strong>Champs indispensables non associés :</strong>{' '}
+                {missing.map(group => group.map(f => FIELD_LABELS[entityType]?.[f] || f).join(' ou ')).join(' ; ')}
+                {missingDate ? ' ; Date de bascule (à choisir à l’étape du fichier)' : ''}
+                . Associez-les avant de valider, sinon l’import serait incomplet.
+              </div>
+            );
+          })()}
           
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 30px 1fr', gap: '10px', alignItems: 'center', marginBottom: '20px' }}>
             <div style={{ fontWeight: 'bold', color: '#666' }}>Colonne du fichier</div>
@@ -465,7 +501,7 @@ export default function ImportWizard({ onClose }) {
           
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <Button variant="secondary" onClick={() => setStep(2)}>← Retour</Button>
-            <Button onClick={handleValidate} disabled={loading || Object.values(mapping).filter(v => v).length === 0}>
+            <Button onClick={handleValidate} disabled={loading || Object.values(mapping).filter(v => v).length === 0 || (REQUIRED_GROUPS[entityType] || []).some(group => !group.some(f => Object.values(mapping).includes(f))) || (entityType === 'balance_ouverture' && !optionsImport.dateBascule)}>
               {loading ? 'Validation...' : 'Valider les données →'}
             </Button>
           </div>

@@ -3966,8 +3966,8 @@ function TablePrixTab() {
       <div style={{ padding: 24, background: '#f4f7fa', borderRadius: 10 }}>
         <h3>Prix de vente saisis manuellement</h3>
         <p>
-          Le calcul automatique du coût de revient et la bibliothèque de prix sont réservés au forfait Premium.
-          Pour les autres forfaits, renseignez le coût de revient et le prix de vente dans Stock → Produits.
+          Le calcul automatique du coût unitaire et la bibliothèque de prix sont réservés au forfait Premium.
+          Pour les autres forfaits, renseignez le coût unitaire et le prix de vente dans Stock → Produits.
         </p>
       </div>
     );
@@ -4000,7 +4000,7 @@ function TablePrixTab() {
             { key: 'produitNom', label: 'Produit' },
             { key: 'produitReference', label: 'Référence' },
             { key: 'coutStandard', label: 'Coût standard', render: (val) => `${Number(val || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
-            { key: 'coutCMV', label: 'Coût calculé (CMV)', render: (val) => Number(val || 0) > 0
+            { key: 'coutCMV', label: 'Coût unitaire calculé', render: (val) => Number(val || 0) > 0
               ? `${Number(val).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF`
               : 'En attente de réception' },
             { key: 'margeBruteCible', label: 'Majoration CMV', render: (val) => `${val}%` },

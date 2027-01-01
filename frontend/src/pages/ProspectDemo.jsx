@@ -170,7 +170,7 @@ function DemoPanel({ section }) {
             ))}</tbody>
           </table>
         </div>
-        <p className="prospect-demo-note">Prix d’exemple calculés avec une marge de démonstration de 30 % du coût de revient.</p>
+        <p className="prospect-demo-note">Prix d’exemple calculés avec une marge de démonstration de 30 % du coût unitaire.</p>
       </section>
     );
   }
@@ -422,7 +422,7 @@ export function ProspectDemo() {
     clients: 'Clients, devis, factures et règlements.',
     fournisseurs: 'Achats, dettes fournisseurs et échéances.',
     tresorerie: 'Comptes de banque et de caisse et mouvements.',
-    stock: 'Articles, quantités, coût de revient et prix de vente.',
+    stock: 'Articles, quantités, coût unitaire et prix de vente.',
     comptabilite: 'Journaux, écritures comptables et contrôles.',
     associations: 'Budgets, financements et dépenses par projet.',
     impots: 'Suivi indicatif des taxes et de la TVA.',

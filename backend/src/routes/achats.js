@@ -1679,7 +1679,7 @@ router.post('/factures-avec-rapprochement', async (req, res) => {
                 coutTotal: layer.nouveauCoutTotal,
                 factureFournisseurId: newFacture.id,
               },
-              description: `Correction du coût de revient du stock restant pour la facture ${numeroFacture}`,
+              description: `Correction du coût unitaire du stock restant pour la facture ${numeroFacture}`,
               executor: tx,
               required: true,
             });
@@ -1936,7 +1936,7 @@ router.post('/factures/:id/reprendre-comptabilisation', async (req, res) => {
             coutTotal: layer.nouveauCoutTotal,
             factureFournisseurId: invoice.id,
           },
-          description: `Reprise de la correction du coût de revient pour la facture ${invoice.numeroFacture}`,
+          description: `Reprise de la correction du coût unitaire pour la facture ${invoice.numeroFacture}`,
           executor: tx,
           required: true,
         });

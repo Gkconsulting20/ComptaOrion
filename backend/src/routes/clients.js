@@ -604,7 +604,7 @@ router.get('/prix-produits', async (req, res) => {
     if (!automaticCosting) {
       return res.status(403).json({
         success: false,
-        error: 'La bibliothèque de prix calculée est réservée au forfait Premium. Saisissez le coût de revient et le prix de vente dans la fiche produit.',
+        error: 'La bibliothèque de prix calculée est réservée au forfait Premium. Saisissez le coût unitaire et le prix de vente dans la fiche produit.',
       });
     }
     const { categorieClient, canalVente, actifOnly } = req.query;
@@ -674,7 +674,7 @@ router.post('/prix-produits/calculer', async (req, res) => {
     if (!automaticCosting) {
       return res.status(403).json({
         success: false,
-        error: 'Le calcul automatique du coût de revient et du prix est réservé au forfait Premium.',
+        error: 'Le calcul automatique du coût unitaire et du prix est réservé au forfait Premium.',
       });
     }
     const { produitId, margeBruteCible } = req.body;
@@ -702,7 +702,7 @@ router.post('/prix-produits/calculer', async (req, res) => {
     if (!Number.isFinite(cout) || cout <= 0) {
       return res.status(409).json({
         success: false,
-        error: 'Le prix de vente sera calculable après la première réception fournisseur, quand le système aura établi le coût de revient réel.'
+        error: 'Le prix de vente sera calculable après la première réception fournisseur, quand le système aura établi le coût unitaire réel.'
       });
     }
 
@@ -886,7 +886,7 @@ router.put('/prix-produits/:id', async (req, res) => {
       if (!Number.isFinite(cmv) || cmv <= 0) {
         return {
           status: 409,
-          error: 'Impossible de recalculer le prix de vente : aucune réception fournisseur n’a encore établi le coût de revient réel.'
+          error: 'Impossible de recalculer le prix de vente : aucune réception fournisseur n’a encore établi le coût unitaire réel.'
         };
       }
       const calculatedPrice = calculateSellingPriceFromMarkup(cmv, margin);
