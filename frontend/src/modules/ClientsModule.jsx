@@ -15,6 +15,7 @@ import { addDaysToIsoDate, formatPeriodeFR } from '../utils/dateUtils';
 import { getCashDiscountPreview } from '../utils/cashDiscount';
 import { readApiList } from '../utils/apiList';
 import { buildTaxPresets } from '../utils/tauxTva';
+import { AvoirMotifField, formatAvoirMotif } from '../components/AvoirMotifField';
 
 export function ClientsModule() {
   const [activeTab, setActiveTab] = useState('devis');
@@ -768,7 +769,7 @@ function FacturesClientTab() {
   const [wizardStep, setWizardStep] = useState(1);
   const [selectedFacture, setSelectedFacture] = useState(null);
   const [showFactureDetails, setShowFactureDetails] = useState(false);
-  const [avoirModal, setAvoirModal] = useState({ open: false, invoice: null, lines: [], motif: '', saving: false });
+  const [avoirModal, setAvoirModal] = useState({ open: false, invoice: null, lines: [], motif: 'Retour marchandise', precision: '', saving: false });
   const [debitNoteModal, setDebitNoteModal] = useState({ open: false, invoice: null, montantHT: '', motif: '', saving: false });
   const [factureData, setFactureData] = useState({
     clientId: '',
@@ -850,7 +851,8 @@ function FacturesClientTab() {
       setAvoirModal({
         open: true,
         invoice,
-        motif: '',
+        motif: 'Retour marchandise',
+        precision: '',
         saving: false,
         lines: items.map(item => ({
           factureItemId: item.id,
@@ -873,8 +875,8 @@ function FacturesClientTab() {
     if (!items.length) return alert('Indiquez la quantité retournée pour au moins un article.');
     setAvoirModal(current => ({ ...current, saving: true }));
     try {
-      await api.post(`/factures/${avoirModal.invoice.id}/avoir`, { items, motif: avoirModal.motif });
-      setAvoirModal({ open: false, invoice: null, lines: [], motif: '', saving: false });
+      await api.post(`/factures/${avoirModal.invoice.id}/avoir`, { items, motif: formatAvoirMotif(avoirModal.motif, avoirModal.precision) });
+      setAvoirModal({ open: false, invoice: null, lines: [], motif: 'Retour marchandise', precision: '', saving: false });
       await loadData();
       alert('Avoir créé. Le compte client, le stock et la comptabilité ont été mis à jour.');
     } catch (error) {
@@ -1308,12 +1310,12 @@ function FacturesClientTab() {
               />
             </div>
           ))}
-          <label style={{ display: 'block', margin: '16px 0 6px', fontWeight: 600 }}>Motif du retour</label>
-          <textarea
-            value={avoirModal.motif}
-            onChange={event => setAvoirModal(current => ({ ...current, motif: event.target.value }))}
-            rows={3}
-            style={{ width: '100%' }}
+          <AvoirMotifField
+            motif={avoirModal.motif}
+            precision={avoirModal.precision}
+            disabled={avoirModal.saving}
+            onMotifChange={motif => setAvoirModal(current => ({ ...current, motif }))}
+            onPrecisionChange={precision => setAvoirModal(current => ({ ...current, precision }))}
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
             <Button variant="secondary" disabled={avoirModal.saving} onClick={() => setAvoirModal({ open: false, invoice: null, lines: [], motif: '', saving: false })}>Annuler</Button>

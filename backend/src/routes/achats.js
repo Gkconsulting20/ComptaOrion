@@ -30,7 +30,7 @@ import {
   createEcritureFactureAchat,
   createEcriturePaiementFournisseur,
   createEcritureAvoirFournisseur,
-  createEcritureAvoirQualiteFournisseur,
+  createEcritureAvoirFournisseurSansRetour,
 } from '../services/comptabiliteService.js';
 import { addDaysToIsoDate, calculateCashDiscount } from '../services/paymentTerms.js';
 import { getNextPurchaseInvoiceNumber } from '../services/purchaseInvoiceNumber.js';
@@ -139,7 +139,7 @@ router.get('/factures', async (req, res) => {
         fournisseur: fournisseurs,
       })
       .from(facturesAchat)
-      .leftJoin(fournisseurs, eq(facturesAchat.fournisseurId, fournisseurs.id))
+      .leftJoin(fournisseurs, and(eq(facturesAchat.fournisseurId, fournisseurs.id), eq(fournisseurs.entrepriseId, req.entrepriseId)))
       .where(and(...whereConditions))
       .orderBy(desc(facturesAchat.createdAt))
       .limit(parseInt(limit))
@@ -225,7 +225,7 @@ router.get('/factures/:id', async (req, res) => {
         fournisseur: fournisseurs,
       })
       .from(facturesAchat)
-      .leftJoin(fournisseurs, eq(facturesAchat.fournisseurId, fournisseurs.id))
+      .leftJoin(fournisseurs, and(eq(facturesAchat.fournisseurId, fournisseurs.id), eq(fournisseurs.entrepriseId, req.entrepriseId)))
       .where(
         and(
           eq(facturesAchat.id, parseInt(id)),
@@ -1183,7 +1183,7 @@ router.get('/echeances', async (req, res) => {
         fournisseur: fournisseurs,
       })
       .from(facturesAchat)
-      .leftJoin(fournisseurs, eq(facturesAchat.fournisseurId, fournisseurs.id))
+      .leftJoin(fournisseurs, and(eq(facturesAchat.fournisseurId, fournisseurs.id), eq(fournisseurs.entrepriseId, req.entrepriseId)))
       .where(and(...whereConditions))
       .orderBy(facturesAchat.dateEcheance);
 
@@ -2059,14 +2059,16 @@ router.get('/ecarts-costing', async (req, res) => {
   }
 });
 
-router.post('/factures/:id/avoir-qualite', async (req, res) => {
+// Avoir fournisseur sans retour physique (erreur de prix/quantité, remise,
+// annulation…) : l'ancienne route /avoir-qualite reste acceptée en alias.
+router.post(['/factures/:id/avoir-sans-retour', '/factures/:id/avoir-qualite'], async (req, res) => {
   try {
     const factureId = Number(req.params.id);
     const requestedLines = Array.isArray(req.body.items) ? req.body.items : [];
-    const motif = String(req.body.motif || '').trim();
+    const motif = String(req.body.motif || 'Autre').trim() || 'Autre';
     const dateAvoir = String(req.body.dateAvoir || new Date().toISOString().slice(0, 10)).slice(0, 10);
-    if (!Number.isSafeInteger(factureId) || factureId <= 0 || requestedLines.length === 0 || !motif) {
-      return res.status(400).json({ success: false, message: 'Facture, lignes d’ajustement et motif sont obligatoires.' });
+    if (!Number.isSafeInteger(factureId) || factureId <= 0 || requestedLines.length === 0) {
+      return res.status(400).json({ success: false, message: 'Facture et lignes d’avoir sont obligatoires.' });
     }
     const ids = requestedLines.map(line => Number(line.factureAchatItemId));
     if (ids.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(ids).size !== ids.length ||
@@ -2146,7 +2148,7 @@ router.post('/factures/:id/avoir-qualite', async (req, res) => {
         entrepriseId: req.entrepriseId,
         type: 'fournisseur',
         operation: 'avoir',
-        nature: 'qualite',
+        nature: 'ajustement',
         ...number,
         fournisseurId: supplier.id,
         factureAchatId: invoice.id,
@@ -2173,7 +2175,7 @@ router.post('/factures/:id/avoir-qualite', async (req, res) => {
             recordId: line.layer.id,
             ancienneValeur: { coutTotal: line.layer.coutTotal },
             nouvelleValeur: { coutTotal: nextCost.toFixed(2), noteCreditId: note.id },
-            description: `Coût du stock restant corrigé par avoir qualité ${note.numero}`,
+            description: `Coût du stock restant corrigé par avoir ${note.numero} (${motif})`,
             executor: tx,
             required: true,
           });
@@ -2206,7 +2208,7 @@ router.post('/factures/:id/avoir-qualite', async (req, res) => {
         .where(and(eq(facturesAchat.id, invoice.id), eq(facturesAchat.entrepriseId, req.entrepriseId)));
       await tx.update(fournisseurs).set({ soldeDu: nextSupplierBalance.toFixed(2), updatedAt: new Date() })
         .where(and(eq(fournisseurs.id, supplier.id), eq(fournisseurs.entrepriseId, req.entrepriseId)));
-      const entry = await createEcritureAvoirQualiteFournisseur({
+      const entry = await createEcritureAvoirFournisseurSansRetour({
         entrepriseId: req.entrepriseId,
         numeroAvoir: note.numero,
         dateAvoir,
@@ -2219,14 +2221,14 @@ router.post('/factures/:id/avoir-qualite', async (req, res) => {
         sourceId: note.id,
         executor: tx,
       });
-      if (!entry) throw new Error('L’écriture de l’avoir qualité fournisseur n’a pas été créée.');
+      if (!entry) throw new Error('L’écriture de l’avoir fournisseur n’a pas été créée.');
       await logAudit({
         ...extractAuditInfo(req),
         action: 'CREATE',
         table: 'notes_credit',
         recordId: note.id,
         nouvelleValeur: { note, lignes: noteLines, ecritureId: entry.id },
-        description: `Avoir qualité fournisseur ${note.numero} enregistré sans retour physique`,
+        description: `Avoir fournisseur ${note.numero} enregistré sans retour physique (${motif})`,
         executor: tx,
         required: true,
       });
@@ -2234,8 +2236,8 @@ router.post('/factures/:id/avoir-qualite', async (req, res) => {
     });
     return res.status(201).json({ success: true, data: result });
   } catch (error) {
-    console.error('Erreur avoir qualité fournisseur:', error);
-    return res.status(error.status || 500).json({ success: false, message: error.message || 'Erreur lors de la création de l’avoir qualité.' });
+    console.error('Erreur avoir fournisseur sans retour:', error);
+    return res.status(error.status || 500).json({ success: false, message: error.message || 'Erreur lors de la création de l’avoir.' });
   }
 });
 

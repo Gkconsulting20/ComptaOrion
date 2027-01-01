@@ -21,6 +21,7 @@ import {
 import { readApiList } from '../utils/apiList';
 import { buildTaxPresets } from '../utils/tauxTva';
 import SupplierInvoiceOcr from './SupplierInvoiceOcr';
+import { AvoirMotifField, formatAvoirMotif } from '../components/AvoirMotifField';
 
 function FacturationTab({ fournisseurs }) {
   const [subTab, setSubTab] = useState('stock');
@@ -1203,10 +1204,10 @@ export function GestionFournisseurs() {
     memo: ''
   });
   const [supplierAvoirModal, setSupplierAvoirModal] = useState({
-    open: false, invoice: null, lines: [], motif: '', saving: false,
+    open: false, invoice: null, lines: [], motif: 'Retour marchandise', precision: '', saving: false,
   });
   const [supplierQualityCreditModal, setSupplierQualityCreditModal] = useState({
-    open: false, invoice: null, lines: [], motif: '', saving: false,
+    open: false, invoice: null, lines: [], motif: 'Erreur de prix', precision: '', saving: false,
   });
   const [supplierPaymentModal, setSupplierPaymentModal] = useState({
     open: false, invoice: null, montant: '', modePaiement: 'virement',
@@ -1298,7 +1299,8 @@ export function GestionFournisseurs() {
       setSupplierAvoirModal({
         open: true,
         invoice: facture,
-        motif: '',
+        motif: 'Retour marchandise',
+        precision: '',
         saving: false,
         lines: items.map(item => ({
           factureAchatItemId: item.id,
@@ -1322,9 +1324,9 @@ export function GestionFournisseurs() {
     try {
       await api.post(`/achats/factures/${supplierAvoirModal.invoice.id}/avoir`, {
         items,
-        motif: supplierAvoirModal.motif,
+        motif: formatAvoirMotif(supplierAvoirModal.motif, supplierAvoirModal.precision),
       });
-      setSupplierAvoirModal({ open: false, invoice: null, lines: [], motif: '', saving: false });
+      setSupplierAvoirModal({ open: false, invoice: null, lines: [], motif: 'Retour marchandise', precision: '', saving: false });
       await loadData();
       alert('Avoir fournisseur créé. Le stock, le solde fournisseur et la comptabilité ont été mis à jour.');
     } catch (error) {
@@ -1347,7 +1349,8 @@ export function GestionFournisseurs() {
       setSupplierQualityCreditModal({
         open: true,
         invoice: facture,
-        motif: '',
+        motif: 'Erreur de prix',
+        precision: '',
         saving: false,
         lines: items.map(item => ({
           factureAchatItemId: item.id,
@@ -1365,21 +1368,21 @@ export function GestionFournisseurs() {
     const items = supplierQualityCreditModal.lines
       .filter(line => Number(line.montantHT) > 0)
       .map(line => ({ factureAchatItemId: line.factureAchatItemId, montantHT: Number(line.montantHT) }));
-    if (!items.length || !supplierQualityCreditModal.motif.trim()) {
-      return alert('Indiquez un montant HT sur au moins une ligne et le motif qualité.');
+    if (!items.length) {
+      return alert('Indiquez un montant HT sur au moins une ligne.');
     }
     setSupplierQualityCreditModal(current => ({ ...current, saving: true }));
     try {
-      await api.post(`/achats/factures/${supplierQualityCreditModal.invoice.id}/avoir-qualite`, {
+      await api.post(`/achats/factures/${supplierQualityCreditModal.invoice.id}/avoir-sans-retour`, {
         items,
-        motif: supplierQualityCreditModal.motif.trim(),
+        motif: formatAvoirMotif(supplierQualityCreditModal.motif, supplierQualityCreditModal.precision),
       });
-      setSupplierQualityCreditModal({ open: false, invoice: null, lines: [], motif: '', saving: false });
+      setSupplierQualityCreditModal({ open: false, invoice: null, lines: [], motif: 'Erreur de prix', precision: '', saving: false });
       await loadAllData();
-      alert('Avoir qualité créé. Aucun mouvement de quantité en stock n’a été enregistré.');
+      alert('Avoir créé. Aucun mouvement de quantité en stock n’a été enregistré.');
     } catch (error) {
       setSupplierQualityCreditModal(current => ({ ...current, saving: false }));
-      alert(`Avoir qualité non créé : ${error.message}`);
+      alert(`Avoir non créé : ${error.message}`);
     }
   };
 
@@ -1491,7 +1494,7 @@ export function GestionFournisseurs() {
           <div style="margin-top: 20mm;">
             <div class="ligne">
               <span class="label">Payez contre ce chèque à</span>
-              <span class="valeur">${fournisseur.nom || ''}</span>
+              <span class="valeur">${fournisseur.raisonSociale || fournisseur.nom || ''}</span>
             </div>
             
             <div class="montant-lettres">
@@ -1991,7 +1994,7 @@ export function GestionFournisseurs() {
               columns={[
                 { key: 'numeroFacture', label: 'N° Compta' },
                 { key: 'numeroFactureFournisseur', label: 'N° fournisseur' },
-                { key: 'fournisseur', label: 'Fournisseur', render: value => value?.nom || '—' },
+                { key: 'fournisseur', label: 'Fournisseur', render: value => value?.raisonSociale || value?.nom || '—' },
                 { key: 'dateFacture', label: 'Date' },
                 { key: 'totalHT', label: 'HT', render: value => `${Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
                 { key: 'totalTVA', label: 'TVA', render: value => `${Number(value || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} XOF` },
@@ -2023,7 +2026,7 @@ export function GestionFournisseurs() {
                     disabled={String(facture.statut).toLowerCase() === 'annulee'}
                     onClick={() => handleOpenSupplierQualityCredit(facture)}
                   >
-                    Avoir qualité
+                    Avoir
                   </Button>
                   {Number(facture.soldeRestant || 0) > 0 && String(facture.statut).toLowerCase() !== 'annulee' && (
                     <Button
@@ -2160,7 +2163,7 @@ export function GestionFournisseurs() {
           {supplierAvoirModal.open && (
             <Modal
               isOpen={supplierAvoirModal.open}
-              onClose={() => !supplierAvoirModal.saving && setSupplierAvoirModal({ open: false, invoice: null, lines: [], motif: '', saving: false })}
+              onClose={() => !supplierAvoirModal.saving && setSupplierAvoirModal({ open: false, invoice: null, lines: [], motif: 'Retour marchandise', precision: '', saving: false })}
               title={`Retour / avoir fournisseur — ${supplierAvoirModal.invoice?.numeroFacture || ''}`}
               size="large"
             >
@@ -2185,15 +2188,15 @@ export function GestionFournisseurs() {
                   />
                 </div>
               ))}
-              <label style={{ display: 'block', margin: '16px 0 6px', fontWeight: 600 }}>Motif du retour</label>
-              <textarea
-                value={supplierAvoirModal.motif}
-                onChange={event => setSupplierAvoirModal(current => ({ ...current, motif: event.target.value }))}
-                rows={3}
-                style={{ width: '100%' }}
+              <AvoirMotifField
+                motif={supplierAvoirModal.motif}
+                precision={supplierAvoirModal.precision}
+                disabled={supplierAvoirModal.saving}
+                onMotifChange={motif => setSupplierAvoirModal(current => ({ ...current, motif }))}
+                onPrecisionChange={precision => setSupplierAvoirModal(current => ({ ...current, precision }))}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <Button variant="secondary" disabled={supplierAvoirModal.saving} onClick={() => setSupplierAvoirModal({ open: false, invoice: null, lines: [], motif: '', saving: false })}>Annuler</Button>
+                <Button variant="secondary" disabled={supplierAvoirModal.saving} onClick={() => setSupplierAvoirModal({ open: false, invoice: null, lines: [], motif: 'Retour marchandise', precision: '', saving: false })}>Annuler</Button>
                 <Button variant="success" disabled={supplierAvoirModal.saving} onClick={handleSubmitSupplierAvoir}>{supplierAvoirModal.saving ? 'Création…' : 'Créer l’avoir'}</Button>
               </div>
             </Modal>
@@ -2201,11 +2204,11 @@ export function GestionFournisseurs() {
           {supplierQualityCreditModal.open && (
             <Modal
               isOpen={supplierQualityCreditModal.open}
-              onClose={() => !supplierQualityCreditModal.saving && setSupplierQualityCreditModal({ open: false, invoice: null, lines: [], motif: '', saving: false })}
-              title={`Avoir fournisseur — ajustement qualité`}
+              onClose={() => !supplierQualityCreditModal.saving && setSupplierQualityCreditModal({ open: false, invoice: null, lines: [], motif: 'Erreur de prix', precision: '', saving: false })}
+              title={`Créer un avoir fournisseur — ${supplierQualityCreditModal.invoice?.numeroFacture || ''}`}
               size="large"
             >
-              <p>En cas de défaut ou de baisse de qualité sans retour physique, indiquez le crédit HT par ligne. La quantité en stock ne change pas; le coût des articles encore en stock est corrigé, et le reste est imputé en ajustement de coût.</p>
+              <p>Pour un avoir sans retour physique — erreur de prix ou de quantité, remise, annulation ou autre motif — indiquez le crédit HT par ligne. La quantité en stock ne change pas ; le coût des articles encore en stock est corrigé, et le reste est imputé en ajustement de coût.</p>
               {supplierQualityCreditModal.lines.map(line => (
                 <div key={line.factureAchatItemId} style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) 140px 160px', gap: 12, alignItems: 'center', marginBottom: 10 }}>
                   <span>{line.description}</span>
@@ -2226,16 +2229,16 @@ export function GestionFournisseurs() {
                   />
                 </div>
               ))}
-              <label style={{ display: 'block', margin: '16px 0 6px', fontWeight: 600 }}>Motif de qualité</label>
-              <textarea
-                value={supplierQualityCreditModal.motif}
-                onChange={event => setSupplierQualityCreditModal(current => ({ ...current, motif: event.target.value }))}
-                rows={3}
-                style={{ width: '100%' }}
+              <AvoirMotifField
+                motif={supplierQualityCreditModal.motif}
+                precision={supplierQualityCreditModal.precision}
+                disabled={supplierQualityCreditModal.saving}
+                onMotifChange={motif => setSupplierQualityCreditModal(current => ({ ...current, motif }))}
+                onPrecisionChange={precision => setSupplierQualityCreditModal(current => ({ ...current, precision }))}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <Button variant="secondary" disabled={supplierQualityCreditModal.saving} onClick={() => setSupplierQualityCreditModal({ open: false, invoice: null, lines: [], motif: '', saving: false })}>Annuler</Button>
-                <Button variant="success" disabled={supplierQualityCreditModal.saving} onClick={handleSubmitSupplierQualityCredit}>{supplierQualityCreditModal.saving ? 'Création…' : 'Créer l’avoir qualité'}</Button>
+                <Button variant="secondary" disabled={supplierQualityCreditModal.saving} onClick={() => setSupplierQualityCreditModal({ open: false, invoice: null, lines: [], motif: 'Erreur de prix', precision: '', saving: false })}>Annuler</Button>
+                <Button variant="success" disabled={supplierQualityCreditModal.saving} onClick={handleSubmitSupplierQualityCredit}>{supplierQualityCreditModal.saving ? 'Création…' : 'Créer l’avoir'}</Button>
               </div>
             </Modal>
           )}
@@ -2970,7 +2973,7 @@ export function GestionFournisseurs() {
               title: 'Informations Générales',
               fields: [
                 { label: 'N° Commande', value: selectedCommande.commande?.numeroCommande },
-                { label: 'Fournisseur', value: selectedCommande.fournisseur?.nom || '-' },
+                { label: 'Fournisseur', value: selectedCommande.fournisseur?.raisonSociale || selectedCommande.fournisseur?.nom || '-' },
                 { label: 'Date Commande', value: selectedCommande.commande?.dateCommande?.split('T')[0] },
                 { label: 'Livraison Prévue', value: selectedCommande.commande?.dateLivraisonPrevue?.split('T')[0] || '-' },
                 { label: 'Statut', value: selectedCommande.commande?.statut }

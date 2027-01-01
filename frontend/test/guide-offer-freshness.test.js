@@ -42,7 +42,7 @@ test('le guide décrit la vérification de l’adresse e-mail par code', () => {
 
 test('le guide couvre commandes de stock, retours, chèques et rapports', () => {
   assert.match(guide, /Commandes fournisseur, réceptions de stock/);
-  assert.match(guide, /Retours et avoirs, notes de débit client/);
+  assert.match(guide, /Retours et avoirs client et fournisseur, avec motif au choix/);
   assert.match(guide, /Saisie directe des factures pour les services et achats sans stock/);
   assert.match(guide, /réception et dépôt des chèques clients/);
   assert.match(guide, /Rapports de stock \(situation actuelle\)/);

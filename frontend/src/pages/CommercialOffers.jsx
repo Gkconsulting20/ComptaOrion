@@ -5,7 +5,7 @@ const CORE_FEATURES = [
   'Clients et fournisseurs avec identifiant unique et état de compte',
   'Devis transformables en facture, factures comptabilisées à l’enregistrement et envoyables au client par courriel, règlements, échéances et escompte de règlement',
   'Relances clients automatiques par courriel : factures échues relancées selon le retard (J+3, J+7, J+14, J+30, ton adapté), envoi quotidien automatique ou manuel, journal des relances, désactivation par client',
-  'Retours et avoirs, notes de débit client et avoirs qualité fournisseur',
+  'Retours et avoirs client et fournisseur (retour, erreur de prix ou de quantité, remise, annulation), notes de débit client',
   'Commandes fournisseur, réceptions de stock et factures directes pour les services sans stock',
   'Trésorerie : banque, caisse, prévisions, réception et dépôt des chèques clients',
   'Trésorerie prévisionnelle 30 jours au tableau de bord : solde projeté jour par jour depuis les soldes restants clients et fournisseurs à échéance, minimum sur la période et alertes de tension (solde négatif ou chute forte)',

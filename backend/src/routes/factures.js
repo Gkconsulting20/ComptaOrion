@@ -153,7 +153,7 @@ router.get('/', async (req, res) => {
         }
       })
       .from(factures)
-      .leftJoin(clients, eq(factures.clientId, clients.id))
+      .leftJoin(clients, and(eq(factures.clientId, clients.id), eq(clients.entrepriseId, req.entrepriseId)))
       .where(eq(factures.entrepriseId, req.entrepriseId))
       .orderBy(desc(factures.createdAt))
       .limit(limit)
@@ -198,7 +198,7 @@ router.get('/:id', async (req, res) => {
         client: clients,
       })
       .from(factures)
-      .leftJoin(clients, eq(factures.clientId, clients.id))
+      .leftJoin(clients, and(eq(factures.clientId, clients.id), eq(clients.entrepriseId, req.entrepriseId)))
       .where(and(
         eq(factures.id, parseInt(id)),
         eq(factures.entrepriseId, req.entrepriseId)
@@ -779,7 +779,7 @@ router.post('/:id/send-email', async (req, res) => {
         client: clients,
       })
       .from(factures)
-      .leftJoin(clients, eq(factures.clientId, clients.id))
+      .leftJoin(clients, and(eq(factures.clientId, clients.id), eq(clients.entrepriseId, req.entrepriseId)))
       .where(and(
         eq(factures.id, parseInt(id)),
         eq(factures.entrepriseId, req.entrepriseId)
@@ -861,7 +861,7 @@ router.get('/export/csv', async (req, res) => {
         client: { nom: clients.nom }
       })
       .from(factures)
-      .leftJoin(clients, eq(factures.clientId, clients.id))
+      .leftJoin(clients, and(eq(factures.clientId, clients.id), eq(clients.entrepriseId, req.entrepriseId)))
       .where(eq(factures.entrepriseId, req.entrepriseId))
       .orderBy(desc(factures.createdAt));
 

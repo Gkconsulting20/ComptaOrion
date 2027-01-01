@@ -1203,7 +1203,7 @@ export async function createEcritureAvoirFournisseur({
   });
 }
 
-export async function createEcritureAvoirQualiteFournisseur({
+export async function createEcritureAvoirFournisseurSansRetour({
   entrepriseId, numeroAvoir, dateAvoir, fournisseurNom, totalHT, totalTVA,
   totalTTC, reductionStock = 0, reductionCoutVendu = 0, sourceId, executor = db,
 }) {
@@ -1220,10 +1220,10 @@ export async function createEcritureAvoirQualiteFournisseur({
   if (!supplier || (Number(reductionStock) > 0 && !stock) ||
       (Number(reductionCoutVendu) > 0 && !purchaseAdjustment) ||
       (Number(totalTVA) > 0 && !vatDeductible)) {
-    throw new Error('Configurez les comptes 401, 31, 609 et 445 avant de créer un avoir qualité fournisseur.');
+    throw new Error('Configurez les comptes 401, 31, 609 et 445 avant de créer un avoir fournisseur.');
   }
   const lines = [
-    { compteComptableId: supplier.id, debit: totalTTC, credit: 0, libelle: `Avoir qualité fournisseur ${fournisseurNom} - ${numeroAvoir}` },
+    { compteComptableId: supplier.id, debit: totalTTC, credit: 0, libelle: `Avoir fournisseur ${fournisseurNom} - ${numeroAvoir}` },
   ];
   if (stock) lines.push({
     compteComptableId: stock.id,
@@ -1249,7 +1249,7 @@ export async function createEcritureAvoirQualiteFournisseur({
     journalNom: 'Journal des Achats',
     journalType: 'achats',
     dateEcriture: dateAvoir,
-    libelle: `Avoir qualité fournisseur ${fournisseurNom} - ${numeroAvoir}`,
+    libelle: `Avoir fournisseur ${fournisseurNom} - ${numeroAvoir}`,
     numeroPiece: numeroAvoir,
     sourceType: 'note_credit',
     sourceId,
