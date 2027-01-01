@@ -52,7 +52,14 @@ class ApiClient {
       },
     };
 
-    if (options.body && typeof options.body === 'object') {
+    if (typeof FormData !== 'undefined' && options.body instanceof FormData) {
+      // Téléversement de fichier : envoyer le FormData tel quel et laisser
+      // le navigateur poser Content-Type multipart avec sa frontière.
+      // JSON.stringify(FormData) donnait {} et un Content-Type manuel sans
+      // frontière rendait le fichier illisible côté serveur (logo refusé).
+      config.body = options.body;
+      delete config.headers['Content-Type'];
+    } else if (options.body && typeof options.body === 'object') {
       config.body = JSON.stringify(options.body);
     }
 
@@ -64,10 +71,9 @@ class ApiClient {
         if (refreshed) {
           const retryConfig = {
             ...config,
-            headers: {
-              ...config.headers,
-              ...this.getHeaders()
-            }
+            headers: (typeof FormData !== 'undefined' && config.body instanceof FormData)
+              ? { ...config.headers }
+              : { ...config.headers, ...this.getHeaders() }
           };
           const retryResponse = await fetch(url, retryConfig);
           const retryData = await retryResponse.json();

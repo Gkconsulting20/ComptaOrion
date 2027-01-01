@@ -77,7 +77,7 @@ function DrillDownModal({ isOpen, onClose, title, loading, data, columns, render
   );
 }
 
-export function DashboardView() {
+export function DashboardView({ entrepriseName }) {
   const [loading, setLoading] = useState(true);
   const [kpis, setKpis] = useState(null);
   const [ventesMensuelles, setVentesMensuelles] = useState([]);
@@ -99,6 +99,18 @@ export function DashboardView() {
   const [dateFin, setDateFin] = useState(initialDates.dateFin);
   
   const [drillDown, setDrillDown] = useState({ open: false, type: null, title: '', data: [], loading: false });
+  // Nom de l'entreprise cliente en en-tête. Décision Cap, 1er janv. 2027 :
+  // pas de logo sur l'interface, le nom suffit à l'écran ; le logo reste
+  // sur les factures, rapports financiers et bulletins de paie.
+  const [entrepriseInfo, setEntrepriseInfo] = useState(null);
+  useEffect(() => {
+    let annule = false;
+    api.get('/parametres/entreprise')
+      .then((r) => { if (!annule && r?.data) setEntrepriseInfo(r.data); })
+      .catch(() => {});
+    return () => { annule = true; };
+  }, []);
+  const nomEntreprise = entrepriseInfo?.nom || entrepriseName || '';
 
   // Label dynamique selon la période
   const getDynamicPeriodeLabel = () => {
@@ -317,9 +329,11 @@ export function DashboardView() {
   return (
     <div className="dashboard-page">
       <div className="dashboard-page-header">
-        <div>
-          <h1 className="dashboard-page-title">Vue d’ensemble</h1>
-          <p className="dashboard-page-subtitle">Votre activité financière sur la période sélectionnée</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', minWidth: 0 }}>
+          <div style={{ minWidth: 0 }}>
+            <h1 className="dashboard-page-title">Vue d’ensemble{nomEntreprise ? ` — ${nomEntreprise}` : ''}</h1>
+            <p className="dashboard-page-subtitle">Votre activité financière sur la période sélectionnée</p>
+          </div>
         </div>
         
         {/* Composant PeriodFilter avec toutes les périodes fiscales */}

@@ -20,6 +20,26 @@ export function ParametresModule({ user }) {
   });
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState({ open: false, type: null });
+  const [paysTvaChoisi, setPaysTvaChoisi] = useState(null);
+  const [uploadingLogoInfo, setUploadingLogoInfo] = useState(false);
+
+  const handleLogoUploadInfo = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const formDataUpload = new FormData();
+    formDataUpload.append('logo', file);
+    setUploadingLogoInfo(true);
+    try {
+      await api.post('/upload/logo', formDataUpload);
+      alert('Logo enregistré. Il apparaît sur les factures, les rapports comptables et les bulletins de paie.');
+      loadAllData();
+    } catch (error) {
+      alert("Erreur lors du téléversement du logo : " + error.message);
+    } finally {
+      setUploadingLogoInfo(false);
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     if (hasSettingsAccess) loadAllData();
@@ -108,10 +128,23 @@ export function ParametresModule({ user }) {
           </div>
 
           {data.entreprise ? (
+            <>
+            <div style={{ padding: '20px', background: '#f8f9fa', borderRadius: '8px', border: '1px solid #e0e0e0', marginBottom: '20px' }}>
+              <h4 style={{ margin: '0 0 10px 0', color: '#2c3e50' }}>Logo de l'entreprise</h4>
+              {data.entreprise.logoUrl ? (
+                <img src={data.entreprise.logoUrl} alt="Logo de l'entreprise" style={{ maxWidth: '220px', maxHeight: '110px', border: '1px solid #ddd', borderRadius: '4px', background: '#fff', display: 'block', marginBottom: '10px' }} />
+              ) : (
+                <p style={{ margin: '0 0 10px 0', color: '#666' }}>Aucun logo pour le moment.</p>
+              )}
+              <label htmlFor="logo-entreprise-info" style={{ display: 'block', fontWeight: '600', marginBottom: '8px' }}>{data.entreprise.logoUrl ? 'Remplacer le logo (PNG ou JPEG)' : 'Téléverser le logo (PNG ou JPEG)'}</label>
+              <input id="logo-entreprise-info" type="file" accept="image/png,image/jpeg" onChange={handleLogoUploadInfo} disabled={uploadingLogoInfo} style={{ padding: '8px', border: '1px solid #ddd', borderRadius: '4px', maxWidth: '100%' }} />
+              {uploadingLogoInfo && <span style={{ marginLeft: '10px' }}>Téléversement en cours…</span>}
+              <p style={{ margin: '10px 0 0 0', color: '#666', fontSize: '13px' }}>Le logo apparaît sur les factures, les rapports comptables et les bulletins de paie.</p>
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
               <InfoCard label="Nom" value={data.entreprise.nom} />
               <InfoCard label="Raison Sociale" value={data.entreprise.raisonSociale} />
-              <InfoCard label="SIRET" value={data.entreprise.numeroSiret} />
+              <InfoCard label="NIF (numéro d’identification fiscale)" value={data.entreprise.numeroSiret} />
               <InfoCard label="Téléphone" value={data.entreprise.telephone} />
               <InfoCard label="Email" value={data.entreprise.email} />
               <InfoCard label="Pays" value={data.entreprise.pays} />
@@ -122,6 +155,8 @@ export function ParametresModule({ user }) {
               <InfoCard label="Année Fiscale" value={`${data.entreprise.debutAnneeFiscale} → ${data.entreprise.finAnneeFiscale}`} />
               <InfoCard label="Forme Juridique" value={data.entreprise.formeJuridique} />
             </div>
+            <p style={{ color: '#666', marginTop: '15px' }}>Exercice comptable : modifiable dans Modifier (début et fin d'année fiscale). Pour reprendre une balance d'ouverture au 1er janvier d'une année passée, mettez l'année fiscale sur cette année-là avant de saisir vos opérations.</p>
+            </>
           ) : (
             <div style={{ padding: '50px', textAlign: 'center', background: '#f8f9fa', borderRadius: '8px' }}>
               <p style={{ color: '#7f8c8d', margin: 0 }}>Aucune entreprise configurée</p>
@@ -201,25 +236,56 @@ export function ParametresModule({ user }) {
         </div>
       )}
 
-      {activeTab === 'taxes' && (
+      {activeTab === 'taxes' && (() => {
+        // Liste déroulante (décision Cap, 1er janv. 2027) : la personne
+        // choisit le pays, le taux s'affiche. Pays de l'entreprise
+        // présélectionné par défaut.
+        const entrees = Object.entries(data.tauxTva || {});
+        const paysEntreprise = data.entreprise?.pays;
+        const paysChoisi = paysTvaChoisi
+          || (paysEntreprise && data.tauxTva?.[paysEntreprise] ? paysEntreprise : 'Togo');
+        const entree = data.tauxTva?.[paysChoisi] || {};
+        const tauxAffiche = typeof entree === 'object' ? entree.taux : entree;
+        const note = typeof entree === 'object' ? entree.note : null;
+        const groupes = ['OHADA', 'Autres pays'];
+        return (
         <div>
           <h3>💰 Taux de TVA par Pays</h3>
-          <p style={{ color: '#666', marginBottom: '20px' }}>Configuration des taux de TVA standards par pays</p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '15px', marginTop: '20px' }}>
-            {Object.entries(data.tauxTva).map(([pays, taux]) => (
-              <div key={pays} style={{
-                padding: '15px',
-                background: '#f8f9fa',
-                borderRadius: '8px',
-                border: '1px solid #ddd'
-              }}>
-                <h4 style={{ margin: '0 0 5px 0', color: '#2c3e50' }}>{pays.toUpperCase()}</h4>
-                <p style={{ margin: 0, fontSize: '20px', fontWeight: 'bold', color: '#3498db' }}>{taux}%</p>
-              </div>
+          <p style={{ color: '#666', marginBottom: '20px' }}>Choisissez un pays : le taux normal indicatif s'affiche. Le taux de votre entreprise reste modifiable (0 %, 18 % ou taux personnalisé, 18 % par défaut) dans Modifier l'entreprise.</p>
+          <label htmlFor="pays-tva" style={{ display: 'block', fontWeight: 'bold', marginBottom: '8px' }}>Pays</label>
+          <select
+            id="pays-tva"
+            aria-label="Choisir le pays pour afficher son taux de TVA"
+            value={paysChoisi}
+            onChange={(e) => setPaysTvaChoisi(e.target.value)}
+            style={{ width: '100%', maxWidth: '420px', padding: '12px', fontSize: '16px', borderRadius: '8px', border: '1px solid #ccc', background: '#fff' }}
+          >
+            {groupes.map((groupe) => (
+              <optgroup key={groupe} label={groupe === 'OHADA' ? 'Pays OHADA / SYSCOHADA' : 'Autres pays'}>
+                {entrees
+                  .filter(([, v]) => (typeof v === 'object' ? v.groupe : null) === groupe)
+                  .map(([pays]) => (
+                    <option key={pays} value={pays}>{pays === 'default' ? 'Autre pays (par défaut)' : pays}</option>
+                  ))}
+              </optgroup>
             ))}
+          </select>
+          <div style={{ marginTop: '20px', padding: '20px', background: '#f8f9fa', borderRadius: '8px', border: '1px solid #ddd', maxWidth: '420px' }}>
+            <h4 style={{ margin: '0 0 5px 0', color: '#2c3e50' }}>{paysChoisi === 'default' ? 'AUTRE PAYS (PAR DÉFAUT)' : paysChoisi.toUpperCase()}</h4>
+            {tauxAffiche === null || tauxAffiche === undefined ? (
+              <p style={{ margin: 0, fontSize: '20px', fontWeight: 'bold', color: '#e67e22' }}>Pas de taux unique</p>
+            ) : (
+              <p style={{ margin: 0, fontSize: '32px', fontWeight: 'bold', color: '#3498db' }}>{String(tauxAffiche).replace('.', ',')} %</p>
+            )}
+            {note && <p style={{ margin: '10px 0 0 0', color: '#555' }}>{note}</p>}
+            <p style={{ margin: '10px 0 0 0', color: '#777', fontSize: '13px' }}>Taux normal indicatif vérifié le 1er janvier 2027. Des taux réduits et des exonérations peuvent s'appliquer : vérifiez le taux de votre opération auprès de votre administration fiscale.</p>
+            {data.entreprise?.tauxTva !== undefined && data.entreprise?.tauxTva !== null && (
+              <p style={{ margin: '10px 0 0 0', color: '#555' }}>Taux actuel de votre entreprise : <strong>{String(data.entreprise.tauxTva).replace('.', ',')} %</strong></p>
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {activeTab === 'audit' && <AuditLogTab />}
 
@@ -301,11 +367,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
 
     setUploadingLogo(true);
     try {
-      const response = await api.post('/upload/logo', formDataUpload, {
-        headers: {
-          'Content-Type': 'multipart/form-data'
-        }
-      });
+      const response = await api.post('/upload/logo', formDataUpload);
       setFormData({ ...formData, logoUrl: response.data.logoUrl });
       alert('Logo uploadé avec succès!');
     } catch (error) {
@@ -358,7 +420,7 @@ function EntrepriseForm({ initialData, devises, systemes, pays, onSave, onCancel
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
         <div>
-          <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '600' }}>SIRET</label>
+          <label style={{ display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '600' }}>NIF (numéro d’identification fiscale)</label>
           <input
             type="text"
             value={formData.numeroSiret}

@@ -23,7 +23,8 @@ export function Inscription() {
     planId: '',
     motDePasse: '',
     confirmationMotDePasse: '',
-    commercialId: null
+    commercialId: null,
+    exerciceComptable: new Date().getFullYear()
   });
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -543,6 +544,27 @@ export function Inscription() {
                 />
               </div>
             )}
+
+            <div style={{ marginBottom: '20px' }}>
+              <label htmlFor="trial-exercice" style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#333' }}>
+                Exercice comptable (année)
+              </label>
+              <p style={{ margin: '0 0 8px', fontSize: '13px', color: '#666' }}>
+                L'année sur laquelle vous allez travailler. Si vous reprenez une balance d'ouverture au 1er janvier d'une année passée, choisissez cette année-là. Modifiable ensuite dans les paramètres.
+              </p>
+              <select
+                id="trial-exercice"
+                name="exerciceComptable"
+                value={formData.exerciceComptable}
+                onChange={handleChange}
+                required
+                style={{ width: '100%', padding: '10px 12px', border: '1px solid #ddd', borderRadius: '6px', fontSize: '15px', boxSizing: 'border-box' }}
+              >
+                {Array.from({ length: 12 }, (_, i) => new Date().getFullYear() + 1 - i).map((annee) => (
+                  <option key={annee} value={annee}>{annee}</option>
+                ))}
+              </select>
+            </div>
 
             <div style={{ marginBottom: '20px' }}>
               <label htmlFor="trial-logo" style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#333' }}>

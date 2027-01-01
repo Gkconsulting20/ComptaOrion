@@ -426,7 +426,12 @@ export default function ImportWizard({ onClose }) {
           </p>
           {entityType === 'produits' && headers.some(h => ['quantite','quantiteinitiale','qty','qte'].includes(normalizeHeader(h))) && (
             <div style={{ backgroundColor: '#fff3e0', color: '#7a4a00', padding: '12px 15px', borderRadius: '8px', marginBottom: '15px' }}>
-              <strong>Attention :</strong> ce fichier contient une colonne quantité. L’import « Produits/Services » crée seulement les fiches produits, sans quantités. Pour importer les quantités et coûts de départ, revenez à la première étape et choisissez <strong>« Stock initial »</strong>.
+              <strong>Attention :</strong> ce fichier contient une colonne quantité. L’import « Produits/Services » crée seulement les fiches produits, sans quantités, sans coût unitaire, sans valeur et sans entrepôt. Pour importer les quantités et coûts de départ, utilisez <strong>« Stock initial »</strong>.
+              <div style={{ marginTop: '10px' }}>
+                <Button onClick={() => { setEntityType('stock_initial'); setError(null); setStep(2); }}>
+                  Basculer vers « Stock initial » (quantité, coût unitaire, valeur, entrepôt)
+                </Button>
+              </div>
             </div>
           )}
           {(() => {

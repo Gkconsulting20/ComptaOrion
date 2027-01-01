@@ -225,6 +225,7 @@ router.post('/inscription', async (req, res) => {
       codeCommercial,
       tauxTva,
       logoDataUrl,
+      exerciceComptable,
     } = req.body;
 
     // Taux de TVA choisi à l'inscription (18 % par défaut, 0 % exonéré,
@@ -334,8 +335,18 @@ router.post('/inscription', async (req, res) => {
 
     const now = new Date();
     const trialExpiration = getTrialExpirationDate(now);
-    // Année fiscale = année civile en cours (avant : défaut base 2025 → dashboard à 0)
-    const fiscalYear = now.getFullYear();
+    // Année fiscale : année civile en cours par défaut, mais l'entreprise
+    // qui migre avec une balance d'ouverture au 1er janvier d'une année
+    // passée choisit son exercice à l'inscription (1er janv. 2027).
+    // Modifiable ensuite dans Paramètres → Modifier.
+    let fiscalYear = now.getFullYear();
+    if (exerciceComptable !== undefined && exerciceComptable !== null && exerciceComptable !== '') {
+      const annee = Number(exerciceComptable);
+      if (!Number.isInteger(annee) || annee < 2000 || annee > now.getFullYear() + 1) {
+        return res.status(400).json({ error: 'Exercice comptable invalide : choisissez une année entre 2000 et ' + (now.getFullYear() + 1) + '.' });
+      }
+      fiscalYear = annee;
+    }
     const debutAnneeFiscale = `${fiscalYear}-01-01`;
     const finAnneeFiscale = `${fiscalYear}-12-31`;
     const usernameStem = normalizedEmail.split('@')[0].replace(/[^a-z0-9]/g, '').slice(0, 24) || 'client';

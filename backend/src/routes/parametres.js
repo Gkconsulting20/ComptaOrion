@@ -95,47 +95,54 @@ const SYSTEMES_COMPTABLES = [
   }
 ];
 
-// Taux de TVA par pays/région
+// Taux de TVA par pays/région — taux normal indicatif, vérifié le
+// 1er janvier 2027 contre des sources datées (administrations fiscales,
+// PwC Worldwide Tax Summaries, Commission européenne). taux: null quand
+// le pays n'a pas de taux standard unique : on affiche la note, jamais
+// un chiffre inventé. Le taux de l'entreprise reste modifiable
+// (0 %, 18 % ou personnalisé, défaut 18 %).
 const TAUX_TVA = {
-  // Afrique (Zone UEMOA/CEMAC - SYSCOHADA)
-  'Bénin': 18,
-  'Burkina Faso': 18,
-  'Côte d\'Ivoire': 18,
-  'Mali': 18,
-  'Niger': 19,
-  'Sénégal': 18,
-  'Togo': 18,
-  'Cameroun': 19.25,
-  'Gabon': 18,
-  
-  // Afrique du Nord
-  'Maroc': 20,
-  'Tunisie': 19,
-  'Algérie': 19,
-  'Égypte': 14,
-  
-  // Afrique subsaharienne
-  'Afrique du Sud': 15,
-  'Nigeria': 7.5,
-  'Ghana': 12.5,
-  'Kenya': 16,
-  
-  // Europe
-  'France': 20,
-  'Belgique': 21,
-  'Allemagne': 19,
-  'Espagne': 21,
-  'Italie': 22,
-  'Royaume-Uni': 20,
-  'Suisse': 8.1,
-  
-  // Amérique
-  'États-Unis': 0, // Varie par État
-  'Canada': 5, // TPS fédérale (+ taxes provinciales)
-  'Brésil': 17,
-  
-  // Par défaut
-  'default': 18
+  // Pays OHADA / SYSCOHADA (17)
+  'Bénin': { taux: 18, groupe: 'OHADA' },
+  'Burkina Faso': { taux: 18, groupe: 'OHADA' },
+  'Cameroun': { taux: 19.25, groupe: 'OHADA', note: '17,5 % de TVA + 10 % de centimes additionnels communaux sur le principal = 19,25 % facturés.' },
+  'Centrafrique': { taux: 19, groupe: 'OHADA' },
+  'Comores': { taux: 10, groupe: 'OHADA', note: 'Taxe sur la consommation de 10 %, pas une TVA déductible comme dans les autres pays OHADA.' },
+  'Congo': { taux: 18.9, groupe: 'OHADA', note: '18 % de TVA + 5 % de centimes additionnels sur la TVA = 18,9 % au total.' },
+  "Côte d'Ivoire": { taux: 18, groupe: 'OHADA' },
+  'Gabon': { taux: 18, groupe: 'OHADA' },
+  'Guinée': { taux: 18, groupe: 'OHADA' },
+  'Guinée-Bissau': { taux: 19, groupe: 'OHADA', note: 'IVA au taux normal de 19 % depuis le 1er janvier 2025.' },
+  'Guinée équatoriale': { taux: 15, groupe: 'OHADA' },
+  'Mali': { taux: 18, groupe: 'OHADA' },
+  'Niger': { taux: 19, groupe: 'OHADA' },
+  'RD Congo': { taux: 16, groupe: 'OHADA' },
+  'Sénégal': { taux: 18, groupe: 'OHADA' },
+  'Tchad': { taux: 18, groupe: 'OHADA' },
+  'Togo': { taux: 18, groupe: 'OHADA' },
+
+  // Autres pays
+  'Afrique du Sud': { taux: 15, groupe: 'Autres pays' },
+  'Algérie': { taux: 19, groupe: 'Autres pays' },
+  'Allemagne': { taux: 19, groupe: 'Autres pays' },
+  'Belgique': { taux: 21, groupe: 'Autres pays' },
+  'Brésil': { taux: null, groupe: 'Autres pays', note: "Pas de taux unique : réforme en transition (CBS fédérale + IBS des États et municipalités, anciens impôts remplacés progressivement jusqu'en 2033). Saisissez le taux applicable à votre opération en taux personnalisé." },
+  'Canada': { taux: 5, groupe: 'Autres pays', note: 'TPS fédérale de 5 % seulement : la taxe provinciale ou harmonisée (TVH/TVQ/TVP) s’ajoute selon la province, total de 5 % à 15 %.' },
+  'Égypte': { taux: 14, groupe: 'Autres pays' },
+  'Espagne': { taux: 21, groupe: 'Autres pays' },
+  'États-Unis': { taux: null, groupe: 'Autres pays', note: "Pas de TVA fédérale : taxe de vente par État et collectivité locale, taux variable. Saisissez le taux applicable en taux personnalisé." },
+  'France': { taux: 20, groupe: 'Autres pays' },
+  'Ghana': { taux: 20, groupe: 'Autres pays', note: 'Depuis le 1er janvier 2026 : TVA 15 % + NHIL 2,5 % + GETFund 2,5 % sur la même base = 20 % au total.' },
+  'Italie': { taux: 22, groupe: 'Autres pays' },
+  'Kenya': { taux: 16, groupe: 'Autres pays' },
+  'Maroc': { taux: 20, groupe: 'Autres pays' },
+  'Nigeria': { taux: 7.5, groupe: 'Autres pays' },
+  'Royaume-Uni': { taux: 20, groupe: 'Autres pays' },
+  'Suisse': { taux: 8.1, groupe: 'Autres pays' },
+  'Tunisie': { taux: 19, groupe: 'Autres pays' },
+
+  // Par défaut (autre pays non listé)
+  'default': { taux: 18, groupe: 'Autres pays', note: 'Taux indicatif par défaut de ComptaOrion pour un pays non listé : vérifiez le taux en vigueur auprès de votre administration fiscale.' }
 };
 
 // GET /api/parametres/entreprise - Récupérer les paramètres de l'entreprise courante
@@ -361,10 +368,10 @@ router.get('/taux-tva', (req, res) => {
   const { pays } = req.query;
   
   if (pays) {
-    const taux = TAUX_TVA[pays] || TAUX_TVA.default;
-    return res.json({ 
-      success: true, 
-      data: { pays, taux } 
+    const entree = TAUX_TVA[pays] || TAUX_TVA.default;
+    return res.json({
+      success: true,
+      data: { pays, taux: entree.taux, note: entree.note || null, groupe: entree.groupe || null }
     });
   }
   

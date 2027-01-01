@@ -21,7 +21,12 @@ export function imageType(buffer) {
 
 router.post('/logo', (req, res, next) => {
   upload.single('logo')(req, res, error => {
-    if (error) return res.status(400).json({ error: 'Image invalide ou supérieure à 5 Mo' });
+    if (error) {
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: 'Logo trop volumineux : 5 Mo maximum. Réduisez la taille de l’image puis réessayez.' });
+      }
+      return res.status(400).json({ error: 'Fichier illisible : envoyez une image PNG, JPEG ou GIF de 5 Mo maximum.' });
+    }
     next();
   });
 }, async (req, res) => {
@@ -31,7 +36,7 @@ router.post('/logo', (req, res, next) => {
     await assertNotDemoEntreprise(req.entrepriseId);
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
     const type = imageType(req.file.buffer);
-    if (!type) return res.status(400).json({ error: 'Utilisez une image PNG, JPEG ou GIF valide (SVG non accepté).' });
+    if (!type) return res.status(400).json({ error: 'Format refusé : utilisez une image PNG, JPEG ou GIF valide (SVG non accepté).' });
     const key = `logos/entreprise-${req.entrepriseId}-logo-${randomUUID()}.${type[0]}`;
     logoUrl = `/uploads/${key}`;
     await putFile(key, req.file.buffer, type[1]);
@@ -59,7 +64,7 @@ router.post('/logo', (req, res, next) => {
     res.json({ message: 'Logo enregistré', logoUrl });
   } catch (error) {
     if (logoUrl) await deleteFile(logoUrl).catch(() => {});
-    res.status(error.status || 500).json({ error: error.status === 403 ? error.message : error.status === 404 ? error.message : 'Impossible d’enregistrer le logo' });
+    res.status(error.status || 500).json({ error: error.status === 403 ? error.message : error.status === 404 ? error.message : 'Échec serveur pendant l’enregistrement du logo. Réessayez ; si cela persiste, signalez-le.' });
   }
 });
 

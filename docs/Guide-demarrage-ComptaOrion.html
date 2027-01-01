@@ -130,7 +130,7 @@
       <h2>Identité de l&#8217;entreprise : logo et pays</h2>
       <ul>
         <li>Le logo de l&#8217;entreprise peut être ajouté dès la création du compte (image PNG ou JPEG, 2 Mo maximum, optionnel et jamais bloquant pour l&#8217;inscription), puis modifié ou supprimé à tout moment dans les paramètres.</li>
-        <li>Le logo et le nom de l&#8217;entreprise apparaissent en en-tête des documents imprimables : factures (lien PDF sécurisé, avec un réglage pour l&#8217;afficher ou non), rapports comptables (bilan, compte de résultat, grand livre, balance, journaux, flux de trésorerie), bulletins et livre de paie, états de compte clients et fournisseurs, rapports de stock et résumé TVA.</li>
+        <li>Le logo se téléverse ou se remplace directement dans Paramètres → Informations Entreprise (PNG ou JPEG, aperçu immédiat), ou à l&#8217;inscription. Le logo et le nom de l&#8217;entreprise apparaissent en en-tête des documents imprimables : factures (lien PDF sécurisé, avec un réglage pour l&#8217;afficher ou non), rapports comptables (bilan, compte de résultat, grand livre, balance, journaux, flux de trésorerie), bulletins et livre de paie, états de compte clients et fournisseurs, rapports de stock et résumé TVA.</li>
         <li>Le pays de l&#8217;entreprise est le Togo par défaut. Les 17 pays OHADA/SYSCOHADA sont sélectionnables à l&#8217;inscription et dans les paramètres (Bénin, Burkina Faso, Cameroun, Centrafrique, Comores, Congo, Côte d&#8217;Ivoire, Gabon, Guinée, Guinée-Bissau, Guinée équatoriale, Mali, Niger, RD Congo, Sénégal, Tchad, Togo) ; d&#8217;autres pays restent proposés et un pays libre peut être saisi, sans blocage.</li>
       </ul>
     </section>
@@ -142,7 +142,9 @@
         <li>Devis transformables en facture, factures envoyables au client par courriel, bons de livraison, règlements (partiels ou totaux), échéances et escompte de règlement. Une facture client enregistrée est comptabilisée immédiatement, avec sortie de stock le cas échéant, et peut être encaissée aussitôt ; une facture non enregistrée n&#8217;est pas conservée.</li>
         <li>Relances clients automatiques, incluses dans les forfaits Base et Premium : les factures échues non réglées sont relancées par courriel chaque jour selon le retard (niveau 1 à J+3, niveau 2 à J+7, niveau 3 à J+14, niveau 4 à J+30, avec un ton de plus en plus ferme), ou à la demande depuis l&#8217;onglet Relances du module Clients. Le courriel indique le nom de l&#8217;entreprise, le numéro de facture, le solde restant en XOF et la date d&#8217;échéance. Un même niveau n&#8217;est jamais envoyé deux fois pour une facture ; chaque tentative est journalisée (envoyée, échec ou ignorée avec la raison) et les relances peuvent être désactivées client par client.</li>
         <li>Retours et avoirs, notes de débit client.</li>
-        <li>TVA : taux de l&#8217;entreprise choisi à l&#8217;inscription (0 %, 18 % ou taux personnalisé), appliqué aux devis, factures et achats, avec aperçu TVA sur les ventes.</li>
+        <li>TVA : taux de l&#8217;entreprise choisi à l&#8217;inscription (0 %, 18 % ou taux personnalisé, 18 % par défaut), appliqué aux devis, factures et achats, avec aperçu TVA sur les ventes. Dans Paramètres → Taxes (TVA), une liste déroulante affiche le taux normal indicatif du pays choisi (les 17 pays OHADA/SYSCOHADA et d&#8217;autres pays, vérifiés le 1er janvier 2027 ; pays de l&#8217;entreprise présélectionné). Certains pays n&#8217;ont pas de taux unique (États-Unis, Brésil en réforme) ou ajoutent des centimes additionnels (Cameroun 19,25 %, Congo 18,9 %) : la note affichée l&#8217;explique, et le taux personnalisé permet de saisir le taux applicable.</li>
+        <li>Exercice comptable : l&#8217;année de travail se choisit à l&#8217;inscription (année en cours par défaut) et se modifie ensuite dans Paramètres → Modifier (début et fin d&#8217;année fiscale). Une entreprise qui migre avec une balance d&#8217;ouverture au 1er janvier d&#8217;une année passée choisit cette année-là pour travailler sur cet exercice.</li>
+        <li>Identification de l&#8217;entreprise : le champ NIF (numéro d&#8217;identification fiscale) se renseigne dans Paramètres → Informations Entreprise.</li>
       </ul>
     </section>
 
@@ -314,7 +316,7 @@
       <ul>
         <li>Le relevé bancaire s’importe en <strong>CSV ou TXT</strong>, 5 Mo maximum et 5 000 lignes valides maximum. Un fichier Excel XLSX n’est pas accepté pour le relevé : exportez ou enregistrez le relevé en CSV.</li>
         <li>Colonnes attendues : <strong>Date, Libellé, et Débit/Crédit ou Montant signé</strong>. Une colonne Référence est facultative. Les séparateurs point-virgule, virgule, tabulation et barre verticale sont détectés.</li>
-        <li>Dates acceptées : JJ/MM/AAAA, JJ-MM-AAAA, JJ.MM.AAAA, JJ/MM/AA ou AAAA-MM-JJ. Montants français acceptés, avec espaces, virgule décimale et mention XOF ou FCFA ; un montant négatif peut porter le signe moins ou être entre parenthèses.</li>
+        <li>Dates acceptées : JJ/MM/AAAA, JJ-MM-AAAA, JJ.MM.AAAA, JJ/MM/AA ou AAAA-MM-JJ. Montants français acceptés, avec espaces, virgule décimale et mention XOF ; un montant négatif peut porter le signe moins ou être entre parenthèses.</li>
         <li>Les lignes illisibles sont signalées sans perdre les lignes valides. Le logiciel propose ensuite les transactions correspondantes et l’utilisateur valide chaque pointage manuellement.</li>
       </ul>
 

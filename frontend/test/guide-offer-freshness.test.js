@@ -21,7 +21,7 @@ test('le guide explique les forfaits, le test de 30 jours et les règles de coû
   assert.match(guide, /Deux forfaits payants/);
   assert.match(guide, /Essai gratuit de 30 jours/);
   assert.match(guide, /2 mois gratuits sur l’abonnement/);
-  assert.match(guide, /En Base : coût de revient et prix de vente saisis manuellement/);
+  assert.match(guide, /Coût unitaire et prix de vente saisis manuellement/);
   assert.match(guide, /En Premium et pendant l’essai : calcul automatique du coût réel/);
   assert.match(guide, /prix de vente calculé depuis le coût réel et la majoration choisie/);
 });
@@ -54,7 +54,7 @@ test('le guide décrit la clôture et la réouverture d’exercice', () => {
 });
 
 test('l’offre distingue la saisie manuelle, l’OCR et le calcul Premium', () => {
-  assert.match(offer, /Coût de revient et prix de vente définis manuellement/);
+  assert.match(offer, /Coût unitaire et prix de vente définis manuellement/);
   assert.match(offer, /Lecture OCR des factures fournisseurs par photo/);
   assert.match(offer, /Coût moyen pondéré calculé depuis les réceptions/);
   assert.match(offer, /29 900,00 XOF/);
